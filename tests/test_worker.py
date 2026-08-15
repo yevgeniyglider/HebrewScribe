@@ -17,7 +17,7 @@ from hebrewscribe.worker import (
     _batched_pipeline_cache, preconvert_audio,
     _is_ct2_corruption_error, _find_hf_cache_dir,
     _model_bin_status, _download_with_progress, _discard_short_model_bin,
-    _MIN_MODEL_BIN_BYTES,
+    _MIN_MODEL_BIN_BYTES, _locked_model_bin, _purge_and_reload,
 )
 
 
@@ -855,6 +855,175 @@ class TestDownloadCacheCheck(unittest.TestCase):
                 if c.args and c.args[0] == "log"
             ]
             self.assertTrue(any("already cached" in m.lower() for m in messages))
+
+
+def _make_hf_cache(tmpdir, size=11 * 1024 * 1024, with_model_bin=True):
+    """Build a minimal models--org--model/snapshots/<rev>/ tree."""
+    cache = Path(tmpdir) / "models--org--model"
+    snap = cache / "snapshots" / "abc123"
+    snap.mkdir(parents=True)
+    if with_model_bin:
+        (snap / "model.bin").write_bytes(b"x" * size)
+    return cache, snap
+
+
+def _deny_open(target, exc=None):
+    """Return an `open` replacement that fails only for *target*.
+
+    Note `OSError(13, ...)` auto-promotes to PermissionError via errno mapping,
+    so a non-permission failure must use a different errno (EIO here).
+    """
+    real_open = open
+    failure = exc if exc is not None else PermissionError(13, "Permission denied")
+
+    def fake_open(file, *args, **kwargs):
+        if Path(file) == Path(target):
+            raise failure
+        return real_open(file, *args, **kwargs)
+
+    return fake_open
+
+
+class TestLockedModelBin(unittest.TestCase):
+    """A locked model.bin must be told apart from a corrupt one."""
+
+    def test_none_when_readable(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache, _ = _make_hf_cache(tmpdir)
+            self.assertIsNone(_locked_model_bin(cache))
+
+    def test_none_when_no_snapshots_dir(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache = Path(tmpdir) / "models--org--model"
+            cache.mkdir()
+            self.assertIsNone(_locked_model_bin(cache))
+
+    def test_none_when_model_bin_absent(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache, _ = _make_hf_cache(tmpdir, with_model_bin=False)
+            self.assertIsNone(_locked_model_bin(cache))
+
+    def test_returns_path_when_open_is_denied(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache, snap = _make_hf_cache(tmpdir)
+            target = snap / "model.bin"
+            with patch("builtins.open", _deny_open(target)):
+                self.assertEqual(_locked_model_bin(cache), target)
+
+    def test_other_oserror_is_not_treated_as_a_lock(self):
+        """A non-permission failure must still fall through to the purge."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache, snap = _make_hf_cache(tmpdir)
+            target = snap / "model.bin"
+            io_error = OSError(5, "I/O error")   # EIO stays a plain OSError
+            self.assertNotIsInstance(io_error, PermissionError)
+            with patch("builtins.open", _deny_open(target, exc=io_error)):
+                self.assertIsNone(_locked_model_bin(cache))
+
+
+class TestPurgeAndReloadRespectsLocks(unittest.TestCase):
+    """_purge_and_reload must never delete a cache that is merely locked."""
+
+    def _opts(self):
+        return RunOptions(
+            backend="faster-whisper", model_spec="org/model", output_dir=".",
+            language="he", task="transcribe", device="cpu",
+            compute_type="int8", beam_size=1, vad_filter=False,
+            condition_on_previous_text=False, batch_size=0, formats=["txt"],
+        )
+
+    def test_locked_cache_is_not_purged(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache, snap = _make_hf_cache(tmpdir)
+            target = snap / "model.bin"
+            host = MagicMock()
+            with patch("builtins.open", _deny_open(target)), \
+                 patch("hebrewscribe.worker._find_hf_cache_dir",
+                       return_value=cache), \
+                 patch("hebrewscribe.worker.shutil.rmtree") as rmtree, \
+                 patch("hebrewscribe.worker.load_model") as fake_load:
+                with self.assertRaises(RuntimeError) as ctx:
+                    _purge_and_reload(host, self._opts())
+
+            rmtree.assert_not_called()
+            fake_load.assert_not_called()
+            self.assertTrue(target.exists())
+
+            # The message must explain and offer a way out, not just name the file.
+            message = str(ctx.exception)
+            self.assertIn("model.bin", message)
+            self.assertIn("not allowed to open it", message)  # observation
+            self.assertIn("left untouched", message)          # reassurance
+            self.assertIn("delete", message)                  # way out
+            self.assertIn(str(cache), message)                # what to delete
+
+            # And the GUI must be told, at warning level.
+            warnings = [
+                c for c in host.post_event.call_args_list
+                if c.args and c.args[0] == "log"
+                and c.kwargs.get("level") == "warning"
+            ]
+            self.assertTrue(warnings, "no warning-level log event was posted")
+            self.assertIn("nothing was deleted",
+                          warnings[0].kwargs.get("message", "").lower())
+
+    def test_flat_cache_without_snapshots_dir_is_still_protected(self):
+        """A cache with model.bin directly under it must not be purged either."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache = Path(tmpdir) / "models--org--model"
+            cache.mkdir(parents=True)
+            target = cache / "model.bin"
+            target.write_bytes(b"x" * (11 * 1024 * 1024))
+            host = MagicMock()
+            with patch("builtins.open", _deny_open(target)), \
+                 patch("hebrewscribe.worker._find_hf_cache_dir",
+                       return_value=cache), \
+                 patch("hebrewscribe.worker.shutil.rmtree") as rmtree, \
+                 patch("hebrewscribe.worker.load_model") as fake_load:
+                with self.assertRaises(RuntimeError):
+                    _purge_and_reload(host, self._opts())
+
+            rmtree.assert_not_called()
+            fake_load.assert_not_called()
+            self.assertTrue(target.exists())
+
+    def test_readable_cache_is_still_purged(self):
+        """The corrupt path must keep working — this is the regression guard."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache, _ = _make_hf_cache(tmpdir)
+            host = MagicMock()
+            with patch("hebrewscribe.worker._find_hf_cache_dir",
+                       return_value=cache), \
+                 patch("hebrewscribe.worker.shutil.rmtree") as rmtree, \
+                 patch("hebrewscribe.worker.load_model",
+                       return_value=("model", "cpu")) as fake_load:
+                model, device = _purge_and_reload(host, self._opts())
+
+            # Assert WHAT is deleted, not merely that a delete happened —
+            # this is the most destructive line in the module.
+            rmtree.assert_called_once()
+            deleted = Path(rmtree.call_args.args[0])
+            self.assertEqual(deleted, cache)
+            self.assertEqual(deleted.name, "models--org--model")
+            fake_load.assert_called_once()
+            self.assertEqual((model, device), ("model", "cpu"))
+
+    def test_lock_on_a_stale_revision_also_holds_off_the_purge(self):
+        """Documented limit: the scan is not scoped to one revision."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache, _ = _make_hf_cache(tmpdir)
+            stale = cache / "snapshots" / "old000"
+            stale.mkdir(parents=True)
+            stale_bin = stale / "model.bin"
+            stale_bin.write_bytes(b"x" * (11 * 1024 * 1024))
+            host = MagicMock()
+            with patch("builtins.open", _deny_open(stale_bin)), \
+                 patch("hebrewscribe.worker._find_hf_cache_dir",
+                       return_value=cache), \
+                 patch("hebrewscribe.worker.shutil.rmtree") as rmtree:
+                with self.assertRaises(RuntimeError):
+                    _purge_and_reload(host, self._opts())
+            rmtree.assert_not_called()
 
 
 class TestFindHfCacheDir(unittest.TestCase):

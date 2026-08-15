@@ -297,6 +297,9 @@ def _is_ct2_corruption_error(exc: Exception) -> bool:
        read a model.bin written by an older version).  Re-downloading forces
        huggingface_hub to fetch files compatible with the current library.
 
+       A merely locked ``model.bin`` gives this same message, so
+       :func:`_locked_model_bin` re-checks before anything is deleted.
+
     3. **Load-time "is incomplete" errors** — raised when ``model.bin`` exists
        but is shorter than its header claims (download killed, disk full,
        antivirus truncation).  CTranslate2 reports the byte offset it could not
@@ -383,6 +386,40 @@ def _discard_short_model_bin(model_dir: Path) -> bool:
     return True
 
 
+def _locked_model_bin(cache_dir: Path) -> Optional[Path]:
+    """Return a ``model.bin`` under *cache_dir* that exists but won't open.
+
+    A locked file and a corrupt one raise the same CTranslate2 error, but only
+    the lock clears by itself. So only ``PermissionError`` counts as locked;
+    anything else falls through to the normal purge.
+
+    Limits: scans every revision, not just the one that failed, and reads only
+    the first 16 bytes.
+    """
+    snapshots = cache_dir / "snapshots"
+    if snapshots.is_dir():
+        try:
+            revisions = sorted(snapshots.iterdir())
+        except OSError:
+            return None
+    else:
+        # No snapshots/ level: model.bin may sit directly under cache_dir.
+        revisions = [cache_dir]
+
+    for revision in revisions:
+        model_bin = revision / "model.bin"
+        try:
+            if not model_bin.is_file():
+                continue
+            with open(model_bin, "rb") as fh:
+                fh.read(16)
+        except PermissionError:
+            return model_bin
+        except OSError:
+            continue
+    return None
+
+
 def _find_hf_cache_dir(model_spec: str) -> Optional[Path]:
     """Locate the HuggingFace cache directory for *model_spec*.
 
@@ -431,14 +468,32 @@ def _purge_and_reload(host: WorkerHost, opts: RunOptions):
     """Delete a corrupt model cache, re-download, and reload.
 
     Returns ``(model, resolved_device)`` — same as :func:`load_model`.
-    Raises if the cache directory cannot be found (model is user-managed)
-    or if re-download / reload fails.
+    Raises if the cache directory cannot be found (model is user-managed),
+    if ``model.bin`` is only locked rather than corrupt, or if re-download /
+    reload fails.
     """
     cache_dir = _find_hf_cache_dir(opts.model_spec)
     if cache_dir is None:
         raise RuntimeError(
             f"Cannot locate HuggingFace cache for '{opts.model_spec}'. "
             f"Manual recovery required: delete the cached model and restart."
+        )
+
+    # A locked model.bin looks exactly like a corrupt one. Never purge it.
+    locked = _locked_model_bin(cache_dir)
+    if locked is not None:
+        host.post_event(
+            "log", level="warning",
+            message=("Model file could not be opened — nothing was deleted, "
+                     "the cache was left alone."))
+        logger.warning("Refusing to purge; model.bin is unreadable: %s", locked)
+        raise RuntimeError(
+            f"'{locked}' exists but this app is not allowed to open it. "
+            f"Another program may be holding it (backup, cloud sync, "
+            f"antivirus), or its permissions may have changed. The model "
+            f"cache was left untouched. Wait a moment and start the run "
+            f"again; if it keeps happening, delete {cache_dir} manually "
+            f"and restart."
         )
 
     host.post_event("log",
