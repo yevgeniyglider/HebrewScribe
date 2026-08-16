@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.1.1 (2026-08-16)
+
+- Seven more video formats accepted (MOV, AVI, WMV, MPG, M4V, 3GP, FLV) —
+  21 formats total; audio is extracted from video automatically, as before.
+- Fixed: pausing a run and then pressing "Stop after current" left it paused
+  forever. Stop now ends a paused run.
+- Fixed: after stopping live recording, the status could stay on a red
+  "Transcribing…" indefinitely.
+- The file being transcribed right now can no longer be removed from the
+  queue — it used to vanish from the list while transcription carried on
+  invisibly and still wrote its output. Waiting files can still be removed at
+  any time during a run.
+- Fixed: "Retry failed" while a job was running cleared the stored error
+  messages and disturbed the running batch. It now declines and keeps them.
+- The main window names the model it will use and its download size, instead
+  of only mentioning it in a tooltip, and asks once before a first download.
+- Controls that can't be used during a run (Add, Clear, reorder, Retry,
+  Advanced Settings) are now consistently unavailable and say why.
+- "Open output folder" is disabled until there is an output folder to open.
+- Assorted wording fixes: no more "1 file(s)", one name for Clear session,
+  speaker labels described accurately for Hebrew.
+
 ## 2.1.0 (2026-08-15)
 
 - **Speaker diarization**: new "Identify speakers" checkbox labels each
