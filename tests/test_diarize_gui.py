@@ -82,6 +82,7 @@ class TestGetRunOptions:
 class _ReadinessHarness:
     def __init__(self):
         self.worker_thread = None
+        self._run_locked = False
         self.file_paths = ["/a/x.wav"]
         self.model_var = _FakeVar("Tiny")
         self.model_map = {"Tiny": "tiny"}
@@ -109,6 +110,7 @@ class _FakeLabel:
 
 
 _ReadinessHarness._check_readiness = TranscriberApp._check_readiness
+_ReadinessHarness._run_active = TranscriberApp._run_active
 
 
 class TestReadiness:

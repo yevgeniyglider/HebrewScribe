@@ -80,6 +80,10 @@ class RemoveHarness:
 
         # Log messages captured
         self._log_messages = []
+        self._deferred = []
+        self._no_files_notice_pending = False
+        self._run_locked = False
+        self._current_file_path = None
 
         # Stubs for _append_files
         self.output_dir_var = type("Var", (), {"get": lambda s: "/tmp", "set": lambda s, v: None})()
@@ -144,6 +148,15 @@ class RemoveHarness:
     def log(self, msg, **kw):
         self._log_messages.append(msg)
 
+    def after(self, delay, callback=None):
+        """Run deferred callbacks immediately so tests observe their effect."""
+        self._deferred.append(callback)
+        if callback is not None:
+            callback()
+
+    def bell(self):
+        pass
+
 
 # Bind the real method
 from hebrewscribe.app import TranscriberApp
@@ -151,6 +164,11 @@ from hebrewscribe.app import TranscriberApp
 RemoveHarness.remove_selected_files = TranscriberApp.remove_selected_files
 RemoveHarness._count_by_status = TranscriberApp._count_by_status
 RemoveHarness._append_files = TranscriberApp._append_files
+RemoveHarness._notify_no_files = TranscriberApp._notify_no_files
+RemoveHarness._run_active = TranscriberApp._run_active
+RemoveHarness._active_file_path = TranscriberApp._active_file_path
+RemoveHarness._removable_selection = TranscriberApp._removable_selection
+RemoveHarness._on_dnd_drop = TranscriberApp._on_dnd_drop
 
 
 # ---------------------------------------------------------------------------
@@ -201,7 +219,7 @@ class TestRemoveSelectedFiles:
         h = RemoveHarness(["a.wav", "b.wav", "c.wav"])
         h.select(["a.wav", "c.wav"])
         h.remove_selected_files()
-        assert any("2 file(s)" in msg for msg in h._log_messages)
+        assert any("2 files" in msg for msg in h._log_messages)
 
     def test_remove_uses_queue_lock(self):
         """Verify that _queue_lock is held during file_paths mutation."""
@@ -383,3 +401,200 @@ class TestRemoveEdgeCases:
         h.select(["b.wav", "d.wav"])
         h.remove_selected_files()
         assert h.file_paths == []
+
+
+# ---------------------------------------------------------------------------
+# Tests: drag-and-drop rejection paths
+# ---------------------------------------------------------------------------
+
+class _Drop:
+    """Stand-in for the tkinterdnd2 <<Drop>> event."""
+
+    def __init__(self, *paths):
+        self.data = " ".join("{%s}" % p for p in paths)
+
+
+def _capture_notices(harness):
+    """Collect the messages sent to the deferred "No files added" dialog."""
+    notices = []
+    harness._notify_no_files = notices.append
+    return notices
+
+
+def test_drop_folder_is_not_called_unsupported(tmp_path):
+    """A dropped folder must not be described as an unsupported file."""
+    folder = tmp_path / "interviews"
+    folder.mkdir()
+    (folder / "a.mp3").write_bytes(b"x")
+
+    h = RemoveHarness([])
+    notices = _capture_notices(h)
+    h._on_dnd_drop(_Drop(str(folder)))
+
+    assert h.file_paths == []
+    assert len(notices) == 1
+    assert "unsupported" not in notices[0].lower()
+    assert "Add folder" in notices[0]
+
+
+def test_drop_unsupported_file_explains(tmp_path):
+    doc = tmp_path / "notes.docx"
+    doc.write_bytes(b"x")
+
+    h = RemoveHarness([])
+    notices = _capture_notices(h)
+    h._on_dnd_drop(_Drop(str(doc)))
+
+    assert h.file_paths == []
+    assert "supported audio/video" in notices[0]
+
+
+def test_drop_video_is_accepted(tmp_path):
+    clip = tmp_path / "clip.mov"
+    clip.write_bytes(b"x")
+
+    h = RemoveHarness([])
+    h._on_dnd_drop(_Drop(str(clip)))
+
+    assert h.file_paths == [str(clip)]
+
+
+def test_drop_mixed_folder_and_file_mentions_the_folder(tmp_path):
+    """A folder alongside a good file must still produce the folder hint."""
+    folder = tmp_path / "more"
+    folder.mkdir()
+    clip = tmp_path / "clip.mp3"
+    clip.write_bytes(b"x")
+
+    h = RemoveHarness([])
+    h._on_dnd_drop(_Drop(str(clip), str(folder)))
+
+    assert h.file_paths == [str(clip)]
+    assert any("Add folder" in m for m in h._log_messages)
+
+
+def test_drop_during_run_does_not_claim_partial_success(tmp_path):
+    """While a job runs nothing is added, so no 'Skipped N' may be logged."""
+    clip = tmp_path / "clip.mp3"
+    clip.write_bytes(b"x")
+    doc = tmp_path / "notes.docx"
+    doc.write_bytes(b"x")
+
+    h = RemoveHarness([])
+    h.worker_thread = type("T", (), {"is_alive": lambda self: True})()
+    h._on_dnd_drop(_Drop(str(clip), str(doc)))
+
+    assert h.file_paths == []
+    assert not any("Skipped" in m for m in h._log_messages)
+
+
+def test_repeated_bad_drops_queue_one_dialog(tmp_path):
+    """A burst of bad drops must not stack identical modals."""
+    doc = tmp_path / "notes.docx"
+    doc.write_bytes(b"x")
+
+    h = RemoveHarness([])
+    pending = []
+    h.after = lambda delay, cb=None: pending.append(cb)  # never runs them
+
+    for _ in range(3):
+        h._on_dnd_drop(_Drop(str(doc)))
+
+    assert len(pending) == 1
+
+
+# ---------------------------------------------------------------------------
+# Tests: run-state lock
+# ---------------------------------------------------------------------------
+
+def test_retry_failed_midrun_keeps_the_error_text():
+    """Retrying during a run must refuse BEFORE touching any row.
+
+    It used to re-queue the rows and drop their stored errors first, so the
+    failure text was destroyed even though the retry was then rejected.
+    """
+    from hebrewscribe.app import TranscriberApp
+
+    h = RemoveHarness(["a.wav"], statuses={"a.wav": "Failed"})
+    h.file_errors["a.wav"] = "no audio stream"
+    h.worker_thread = type("T", (), {"is_alive": lambda self: True})()
+    h.set_tree_row = lambda *a, **kw: (_ for _ in ()).throw(
+        AssertionError("set_tree_row must not run while a job is active"))
+    shown = []
+    h.start_transcription = lambda: shown.append("started")
+
+    with patch("hebrewscribe.app.messagebox.showinfo",
+               side_effect=lambda t, m, **k: shown.append(t)):
+        TranscriberApp._retry_failed(h)
+
+    assert h.file_errors["a.wav"] == "no audio stream"
+    assert "started" not in shown
+    assert any("progress" in s.lower() or "running" in s.lower() for s in shown)
+
+
+def test_retry_failed_when_idle_still_works():
+    from hebrewscribe.app import TranscriberApp
+
+    h = RemoveHarness(["a.wav"], statuses={"a.wav": "Failed"})
+    h.file_errors["a.wav"] = "boom"
+    started = []
+    h.start_transcription = lambda: started.append(True)
+    h.set_tree_row = lambda path, **kw: None
+
+    with patch("hebrewscribe.app.messagebox.showinfo"):
+        TranscriberApp._retry_failed(h)
+
+    assert started == [True]
+    assert "a.wav" not in h.file_errors
+
+
+# ---------------------------------------------------------------------------
+# Tests: the actively-transcribing row is the only one Remove refuses
+# ---------------------------------------------------------------------------
+
+def _running_on(harness, path):
+    harness.worker_thread = type("T", (), {"is_alive": lambda self: True})()
+    harness._current_file_path = path
+
+
+def test_waiting_files_are_removable_mid_run():
+    h = RemoveHarness(["a.wav", "b.wav", "c.wav"])
+    _running_on(h, "a.wav")
+    h.select(["b.wav", "c.wav"])
+    with patch("hebrewscribe.app.messagebox.showinfo"):
+        h.remove_selected_files()
+    assert h.file_paths == ["a.wav"]
+
+
+def test_the_active_row_alone_is_refused():
+    h = RemoveHarness(["a.wav", "b.wav"])
+    _running_on(h, "a.wav")
+    h.select(["a.wav"])
+    shown = []
+    with patch("hebrewscribe.app.messagebox.showinfo",
+               side_effect=lambda t, m, **k: shown.append((t, m))):
+        h.remove_selected_files()
+    assert h.file_paths == ["a.wav", "b.wav"], "the running file was removed"
+    assert shown and shown[0][0] == "File in progress"
+    assert "a.wav" in shown[0][1]
+
+
+def test_mixed_selection_removes_the_rest_and_keeps_the_active_row():
+    h = RemoveHarness(["a.wav", "b.wav", "c.wav"])
+    _running_on(h, "b.wav")
+    h.select(["a.wav", "b.wav", "c.wav"])
+    with patch("hebrewscribe.app.messagebox.showinfo"):
+        h.remove_selected_files()
+    assert h.file_paths == ["b.wav"]
+    assert any("Kept" in m and "b.wav" in m for m in h._log_messages)
+
+
+def test_no_row_is_protected_when_idle():
+    """_current_file_path can linger after a run; only an ACTIVE run protects."""
+    h = RemoveHarness(["a.wav", "b.wav"])
+    h.worker_thread = None
+    h._current_file_path = "a.wav"
+    h.select(["a.wav"])
+    with patch("hebrewscribe.app.messagebox.showinfo"):
+        h.remove_selected_files()
+    assert h.file_paths == ["b.wav"]

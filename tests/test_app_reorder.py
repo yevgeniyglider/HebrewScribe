@@ -101,6 +101,7 @@ class ReorderHarness:
         self.file_items = {}
         self.file_tree = MockTreeview()
         self.worker_thread = None  # no batch running
+        self._run_locked = False
         self.file_durations = {}
         self.file_errors = {}
         self._tree_progress = {}
@@ -168,6 +169,10 @@ class ReorderHarness:
         if not item_id or not self.file_tree.exists(item_id):
             return False
         return self.file_tree.item(item_id, "values")[1] == "Queued"
+
+    def _run_active(self):
+        from hebrewscribe.app import TranscriberApp
+        return TranscriberApp._run_active(self)
 
     def _move_selected(self, direction):
         # Import the actual method logic — we bind it from the real class
@@ -426,3 +431,17 @@ class TestEdgeCases:
         h._move_selected("bottom")
         # a lands just before the immovable tail
         assert paths_order(h) == ["b", "c", "a", "d", "e"]
+
+
+def test_reorder_is_blocked_while_a_run_is_active():
+    """The Alt-arrow accelerators bypass the greyed buttons and reach
+    _move_selected directly; the guard has to live there."""
+    h = ReorderHarness(["a.wav", "b.wav", "c.wav"])
+    h.select(["c.wav"])
+    h._run_locked = True
+    h._move_selected("up")
+    assert h.file_paths == ["a.wav", "b.wav", "c.wav"], "reordered a running batch"
+
+    h._run_locked = False
+    h._move_selected("up")
+    assert h.file_paths == ["a.wav", "c.wav", "b.wav"]

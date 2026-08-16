@@ -72,6 +72,8 @@ class QueueButtonHarness:
         self.file_items = {}
         self.file_tree = MockTreeview()
         self.worker_thread = None
+        self._run_locked = False
+        self._current_file_path = None
         self._btn_remove = _TrackingBtn()
         self._btn_clear = _TrackingBtn()
 
@@ -88,6 +90,9 @@ class QueueButtonHarness:
 # Bind the real methods
 QueueButtonHarness._set_button_enabled = TranscriberApp._set_button_enabled
 QueueButtonHarness._update_queue_button_state = TranscriberApp._update_queue_button_state
+QueueButtonHarness._run_active = TranscriberApp._run_active
+QueueButtonHarness._active_file_path = TranscriberApp._active_file_path
+QueueButtonHarness._removable_selection = TranscriberApp._removable_selection
 
 
 # ---------------------------------------------------------------------------
@@ -129,11 +134,30 @@ class TestRemoveButtonState:
         h._update_queue_button_state()
         assert h._btn_remove.disabled
 
-    def test_enabled_during_transcription_if_selected(self):
-        """Remove is allowed during transcription (thread-safe via _queue_lock)."""
-        h = QueueButtonHarness(["a.wav"])
+    def test_enabled_during_transcription_for_a_waiting_file(self):
+        """Removing a queued file mid-run stays allowed (thread-safe via
+        _queue_lock); only the row being transcribed is off limits."""
+        h = QueueButtonHarness(["a.wav", "b.wav"])
         h.worker_thread = _FakeThread(alive=True)
+        h._current_file_path = "a.wav"          # worker is on a.wav
+        h.file_tree.selection_set(h.file_items["b.wav"])
+        h._update_queue_button_state()
+        assert h._btn_remove.enabled
+
+    def test_disabled_during_transcription_for_the_active_row(self):
+        h = QueueButtonHarness(["a.wav", "b.wav"])
+        h.worker_thread = _FakeThread(alive=True)
+        h._current_file_path = "a.wav"
         h.file_tree.selection_set(h.file_items["a.wav"])
+        h._update_queue_button_state()
+        assert h._btn_remove.disabled
+
+    def test_mixed_selection_including_active_row_stays_enabled(self):
+        """The waiting files in the selection are still removable."""
+        h = QueueButtonHarness(["a.wav", "b.wav"])
+        h.worker_thread = _FakeThread(alive=True)
+        h._current_file_path = "a.wav"
+        h.file_tree.selection_set(h.file_items["a.wav"], h.file_items["b.wav"])
         h._update_queue_button_state()
         assert h._btn_remove.enabled
 
@@ -214,10 +238,20 @@ class TestBothButtonsInteraction:
         assert h._btn_remove.enabled
         assert h._btn_clear.enabled
 
-    def test_running_with_selection_remove_enabled_clear_disabled(self):
+    def test_running_with_selection_clear_disabled(self):
+        """Clear is unavailable mid-run; Remove stays available for queued files."""
         h = QueueButtonHarness(["a.wav"])
         h.worker_thread = _FakeThread(alive=True)
         h.file_tree.selection_set(h.file_items["a.wav"])
         h._update_queue_button_state()
         assert h._btn_remove.enabled
+        assert h._btn_clear.disabled
+
+    def test_run_lock_applies_before_the_thread_starts(self):
+        """_run_locked is set when the controls are frozen, which happens
+        before the worker thread exists."""
+        h = QueueButtonHarness(["a.wav"])
+        h.file_tree.selection_set(h.file_items["a.wav"])
+        h._run_locked = True
+        h._update_queue_button_state()
         assert h._btn_clear.disabled

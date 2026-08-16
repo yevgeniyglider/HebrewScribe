@@ -469,6 +469,9 @@ class _AppendHost:
         self.worker_thread = _AliveThread()
         self.file_paths = []
         self.logged = []
+        self._run_locked = False
+        self._no_files_notice_pending = False
+        self.notices = []
 
     def log(self, msg):
         self.logged.append(msg)
@@ -476,10 +479,21 @@ class _AppendHost:
     def bell(self):
         pass
 
+    def _notify_no_files(self, message, title="No files added"):
+        self.notices.append((title, message))
+
+    _run_active = None  # bound below
+
 
 def test_append_files_blocked_mid_run():
     from hebrewscribe.app import TranscriberApp
+    _AppendHost._run_active = TranscriberApp._run_active
     host = _AppendHost()
     TranscriberApp._append_files(host, ["x.mp3"])
     assert host.file_paths == []
     assert any("running" in m.lower() for m in host.logged)
+    # The activity log is not the visible tab during a run, so the refusal
+    # must also surface as a notice the user can actually see.
+    assert host.notices and "running" in host.notices[0][1].lower()
+    # ...and it is titled as an app-state refusal, not a filter outcome.
+    assert host.notices[0][0] == "Transcription in progress"
