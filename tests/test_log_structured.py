@@ -228,7 +228,7 @@ class TestEdgeCases:
 
 
 # ---------------------------------------------------------------------------
-# Level auto-detection in _record_log (LOG-02/08): only the message head
+# Level auto-detection in _record_log: only the message head
 # decides the level, so filenames containing "error"/"failed" stay info.
 # ---------------------------------------------------------------------------
 
