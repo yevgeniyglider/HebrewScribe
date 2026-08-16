@@ -19,7 +19,7 @@ from typing import List, Optional, Protocol, runtime_checkable
 
 from hebrewscribe.utils import (
     _bundled_bin, _selftest_audio_path, ffmpeg_available,
-    probe_duration_seconds, safe_stem, unique_stem,
+    plural, probe_duration_seconds, safe_stem, unique_stem,
 )
 from hebrewscribe.outputs import (format_speaker_transcript, write_txt,
                                   write_srt, write_json)
@@ -100,6 +100,15 @@ def wait_if_paused(host: WorkerHost) -> None:
     """Block until the host's pause_event is set. Check for cancel while waiting."""
     while not host.pause_event.is_set():
         check_for_cancel(host)
+        # "Stop after current" must not be swallowed by the pause. The batch
+        # loop breaks on stop_requested right after this returns; the in-file
+        # call sites (per segment, diarization, output writing) instead carry
+        # on to finish the current file, which is exactly what the button
+        # promises. Without this a paused run that is then asked to stop waits
+        # forever, showing "Will stop after the current file." and a blinking
+        # [PAUSED] at the same time.
+        if host.stop_requested:
+            return
         host.post_event("paused")
         time.sleep(0.15)
     # Cancel can land between the last in-loop check and the resume; without
@@ -188,23 +197,39 @@ def preconvert_audio(source: Path) -> Path:
     out_path = Path(out_dir) / f"{safe_stem(source)}_{hash(str(source)) & 0xFFFFFFFF:08x}.wav"
     if out_path.exists():
         return out_path
+    # ffmpeg writes to a .part file that is renamed into place only on success.
+    # A timeout or error leaves a *prefix* of the audio on disk, under a RIFF
+    # header still holding the streaming placeholder length; if that ever
+    # landed at out_path the cache check above would hand it to Whisper on the
+    # next call for this source (the retry after model-cache recovery, or
+    # "Retry failed" in the same session) and transcribe minutes of a
+    # multi-hour recording without any error. Renaming last means a partial
+    # file can never be mistaken for a finished one, even if deleting it fails.
+    part_path = out_path.with_name(out_path.name + ".part")
     try:
         completed = subprocess.run(
             [
                 _bundled_bin("ffmpeg"), "-y", "-i", str(source),
                 "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
-                str(out_path),
+                "-f", "wav",  # explicit: the .part suffix hides the container
+                str(part_path),
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=120,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        if completed.returncode == 0 and out_path.exists():
+        if completed.returncode == 0 and part_path.exists():
+            os.replace(str(part_path), str(out_path))
             logger.debug("Pre-converted %s -> %s", source.name, out_path.name)
             return out_path
     except Exception:
         logger.debug("Audio pre-conversion failed for %s", source, exc_info=True)
+    try:
+        part_path.unlink(missing_ok=True)
+    except OSError:
+        logger.debug("Could not remove partial pre-conversion: %s", part_path,
+                     exc_info=True)
     return source
 
 
@@ -377,7 +402,17 @@ def _discard_short_model_bin(model_dir: Path) -> bool:
     try:
         if model_bin.stat().st_size >= _MIN_MODEL_BIN_BYTES:
             return False
+        # Wherever symlinks work (macOS, Linux, Windows with Developer Mode)
+        # the snapshot entry only points at ``blobs/<etag>``, which holds the
+        # real bytes.  Removing the pointer alone leaves the short blob behind
+        # and hf_hub_download re-links it without transferring anything, so
+        # the retry "succeeds" over the same truncated file.  On Windows
+        # without symlinks the blob was moved here, and there is nothing else
+        # to remove.
+        blob = model_bin.resolve() if model_bin.is_symlink() else None
         model_bin.unlink()
+        if blob is not None and blob.is_file():
+            blob.unlink()
     except OSError:
         logger.debug("Could not discard short model.bin: %s", model_bin,
                      exc_info=True)
@@ -992,8 +1027,7 @@ def _diarize_file(host: WorkerHost, dia_pipeline, audio_path: Path,
         result["segments"] = segments
         result["speakers"] = speakers
         n = len(speakers)
-        host.post_event("log", message=f"Identified {n} speaker"
-                                       f"{'s' if n != 1 else ''}")
+        host.post_event("log", message=f"Identified {plural(n, 'speaker')}")
         if speakers:
             # Refresh the live preview with the labeled, turn-grouped text —
             # exactly what write_txt will produce for this file. The preview
@@ -1354,7 +1388,7 @@ def run_selftest(host: WorkerHost, backend: str, device: str,
         text = (result.get("text") or "").strip()
         seg_count = len(result.get("segments", []))
         if text and seg_count > 0:
-            checks.append(f"[OK] Transcription produced {seg_count} segment(s)")
+            checks.append(f"[OK] Transcription produced {plural(seg_count, 'segment')}")
         elif text:
             checks.append("[OK] Transcription produced text (no segments)")
         else:

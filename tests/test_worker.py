@@ -756,6 +756,39 @@ class TestDiscardShortModelBin(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             self.assertFalse(_discard_short_model_bin(Path(tmpdir)))
 
+    @staticmethod
+    def _hf_cache_layout(tmpdir, blob_size):
+        """Build snapshots/<rev>/model.bin -> blobs/<etag>, as a real HF cache."""
+        cache = Path(tmpdir)
+        blobs = cache / "blobs"
+        snapshot = cache / "snapshots" / "abc123"
+        blobs.mkdir()
+        snapshot.mkdir(parents=True)
+        blob = blobs / "deadbeef"
+        blob.write_bytes(b"x" * blob_size)
+        (snapshot / "model.bin").symlink_to(blob)
+        return snapshot, blob
+
+    def test_removes_the_blob_behind_a_hf_symlink(self):
+        """Deleting only the link leaves the short blob, and huggingface_hub
+        re-links it instead of downloading, so the retry transfers nothing."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            snapshot, blob = self._hf_cache_layout(tmpdir, 1024)
+
+            self.assertTrue(_discard_short_model_bin(snapshot))
+            self.assertFalse((snapshot / "model.bin").is_symlink())
+            self.assertFalse(blob.exists(),
+                             "the blob holding the real bytes must go too")
+
+    def test_keeps_full_size_blob_behind_a_symlink(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            snapshot, blob = self._hf_cache_layout(
+                tmpdir, _MIN_MODEL_BIN_BYTES + 1)
+
+            self.assertFalse(_discard_short_model_bin(snapshot))
+            self.assertTrue(blob.exists())
+            self.assertTrue((snapshot / "model.bin").is_symlink())
+
 
 class TestDownloadCacheCheck(unittest.TestCase):
     """An unfinished cache must resume, not raise and not count as done."""
@@ -1727,6 +1760,25 @@ class TestWaitIfPausedCancel(unittest.TestCase):
         with self.assertRaises(CancelledByUser):
             wait_if_paused(host)
         self.assertNotIn("resumed", host.events)
+
+    def test_stop_while_paused_does_not_hang(self):
+        """"Stop after current" pressed while paused must release the wait.
+
+        Every caller breaks on stop_requested right after wait_if_paused
+        returns, so swallowing the stop parks the run forever.
+        """
+        from hebrewscribe.worker import wait_if_paused
+        host = _PausedHost()
+        host.cancel_requested = False
+        host.pause_event.clear()      # paused
+        host.stop_requested = True    # ...and asked to stop
+
+        done = threading.Event()
+        t = threading.Thread(target=lambda: (wait_if_paused(host), done.set()),
+                             daemon=True)
+        t.start()
+        self.assertTrue(done.wait(timeout=3),
+                        "wait_if_paused hung on a paused+stop-requested host")
 
 
 if __name__ == "__main__":
