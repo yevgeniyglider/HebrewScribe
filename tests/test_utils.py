@@ -6,9 +6,39 @@ from pathlib import Path
 
 from hebrewscribe.utils import (
     format_timestamp, format_hms, safe_stem, unique_stem,
-    load_json, save_json,
+    load_json, save_json, AUDIO_EXTENSIONS, plural,
 )
 from hebrewscribe.outputs import write_txt, write_srt
+
+
+class TestPlural(unittest.TestCase):
+    """Guards the singular/plural boundary and the zero case."""
+
+    def test_singular_has_no_suffix(self):
+        self.assertEqual(plural(1, "file"), "1 file")
+
+    def test_plural_and_zero_take_the_suffix(self):
+        self.assertEqual(plural(2, "file"), "2 files")
+        self.assertEqual(plural(0, "file"), "0 files")
+
+    def test_explicit_suffix(self):
+        self.assertEqual(plural(1, "entry", "s"), "1 entry")
+        self.assertEqual(plural(3, "box", "es"), "3 boxes")
+
+
+class TestAudioExtensions(unittest.TestCase):
+    def test_entries_are_normalized(self):
+        # The set is compared against Path.suffix.lower() everywhere.
+        for ext in AUDIO_EXTENSIONS:
+            self.assertTrue(ext.startswith("."), ext)
+            self.assertEqual(ext, ext.lower(), ext)
+
+    def test_common_video_containers_supported(self):
+        # Video files are valid input (audio extracted via ffmpeg); a user's
+        # .mov/.avi must appear in the file dialog and survive drag-and-drop.
+        for ext in (".mp4", ".mkv", ".webm", ".mpeg",
+                    ".mov", ".avi", ".wmv", ".mpg", ".m4v", ".3gp", ".flv"):
+            self.assertIn(ext, AUDIO_EXTENSIONS)
 
 
 class TestFormatTimestamp(unittest.TestCase):

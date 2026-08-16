@@ -18,7 +18,7 @@ HebrewScribe turns Hebrew audio files into text on your own computer, with no cl
 
 The process is entirely local:
 
-- 14 audio formats supported (MP3, WAV, M4A, FLAC, OGG, and more)
+- 21 audio and video formats supported (MP3, WAV, M4A, MP4, MOV, and more — audio is extracted from video automatically)
 - Voice Activity Detection filters silence for faster processing
 - GPU acceleration when available (CUDA on Windows)
 - Sleep prevention keeps your machine awake during long batches
@@ -73,7 +73,7 @@ HebrewScribe is a Python desktop application using tkinter for the GUI:
 - **Audio:** FFmpeg for format conversion
 - **Models:** Curated selection from [ivrit-ai](https://huggingface.co/ivrit-ai) (Hebrew) and [Systran](https://huggingface.co/Systran) (multilingual), downloaded from Hugging Face Hub
 
-The codebase is a single Python package (`hebrewscribe/`) with 10 focused modules: app, worker, recorder, diarize, models, outputs, power, theme, utils, and widgets. 360+ tests cover the core logic.
+The codebase is a single Python package (`hebrewscribe/`) with 10 focused modules: app, worker, recorder, diarize, models, outputs, power, theme, utils, and widgets. 400+ tests cover the core logic.
 
 ## Project Map
 
@@ -95,7 +95,7 @@ HebrewScribe/
   icon.ico / icon.icns             # App icons
   screenshot.png                   # README screenshot
   hebrewscribe/                    # Source package (10 modules + icons)
-  tests/                           # 360+ tests
+  tests/                           # 400+ tests
   assets/                          # SVG source icons
 ```
 

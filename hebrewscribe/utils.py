@@ -178,9 +178,25 @@ def _selftest_audio_path() -> Optional[Path]:
     return p if p.exists() else None
 
 
+def plural(n: int, word: str, suffix: str = "s") -> str:
+    """Render a count with its noun: ``plural(1, "file")`` -> ``"1 file"``.
+
+    The single helper for user-visible counts. Irregular nouns take an explicit
+    suffix; when the stem itself changes, format the string directly rather
+    than passing a partial word.
+    """
+    return f"{n} {word}{suffix if n != 1 else ''}"
+
+
+# Extensions are only a UI convenience filter (file dialog, drag-and-drop,
+# folder scan). When ffmpeg is installed, the real gate is ffprobe finding an
+# audio stream (validate_audio_file); without it nothing is checked before
+# decoding. Video containers are fine: audio is extracted during
+# pre-conversion.
 AUDIO_EXTENSIONS = {
     ".mp3", ".wav", ".m4a", ".mp4", ".mpeg", ".mpga", ".webm", ".ogg", ".flac", ".aac", ".wma", ".mkv",
     ".opus", ".aiff",
+    ".mov", ".avi", ".wmv", ".mpg", ".m4v", ".3gp", ".flv",
 }
 
 LANGUAGE_OPTIONS = [
