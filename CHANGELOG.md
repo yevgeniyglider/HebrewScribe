@@ -1,9 +1,38 @@
 # Changelog
 
+## 2.2.0 (2026-08-18)
+
+- Hebrew now uses ivrit.ai's turbo model, on ivrit.ai's recommendation: a
+  1.6 GB download instead of 3.1 GB, and close to four times faster on the same
+  audio and settings. It is the only model HebrewScribe uses for Hebrew.
+- The previous Hebrew model is no longer downloaded. If it is already on your
+  computer, HebrewScribe offers to remove it the first time it fetches the new
+  one, and reports the space freed. You can also keep it and delete it later
+  from the model folder in Advanced Settings.
+- Speaker labels now appear in the Live preview while the transcript streams,
+  so you can follow who is speaking as the file is processed. Speaker
+  identification runs first, before transcription: for the length of that pass
+  the preview shows the current phase and then the number of speakers found,
+  and the transcript arrives already labelled.
+- The Windows installer is smaller. The bundled FFmpeg no longer includes
+  components HebrewScribe does not use.
+- Fixed: "Identify speakers" could be ticked while dictating, although live
+  dictation has no speaker pass. It is now cleared and greyed out while the
+  microphone is live, and your setting comes back when dictation ends.
+
 ## 2.1.1 (2026-08-16)
 
 - Seven more video formats accepted (MOV, AVI, WMV, MPG, M4V, 3GP, FLV) —
   21 formats total; audio is extracted from video automatically, as before.
+- Fixed: converting a long file could leave a partial result behind that was
+  then reused on the next attempt. The run reported success while only the
+  converted fragment had been transcribed. A conversion is now reused only
+  once it has finished.
+- Fixed: an interrupted model download was treated as complete, so the next
+  run failed to load the model. The download now resumes, and a truncated
+  model file is discarded before retrying.
+- Fixed: a model file that is merely locked by another program no longer
+  causes the cached model to be deleted and downloaded again.
 - Fixed: pausing a run and then pressing "Stop after current" left it paused
   forever. Stop now ends a paused run.
 - Fixed: after stopping live recording, the status could stay on a red
