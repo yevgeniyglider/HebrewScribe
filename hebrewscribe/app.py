@@ -1406,6 +1406,21 @@ class TranscriberApp(tk.Tk):
         lang = self.language_var.get().strip()
         return "rtl" if lang == "he" else "ltr"
 
+    def _center_dialog(self, dlg) -> None:
+        """Centre a modal on the main window, clamped to the screen.
+
+        A modal holds a grab, so one that landed fully off-screen would look
+        like a frozen app. min before max so the top-left corner wins when
+        both bounds conflict.
+        """
+        dlg.update_idletasks()
+        x = self.winfo_x() + (self.winfo_width() - dlg.winfo_width()) // 2
+        y = self.winfo_y() + (self.winfo_height() - dlg.winfo_height()) // 2
+        x = max(0, min(x, self.winfo_screenwidth() - dlg.winfo_width()))
+        y = max(0, min(y, self.winfo_screenheight() - dlg.winfo_height()))
+        dlg.geometry(f"+{x}+{y}")
+        dlg.focus_set()
+
     def _apply_tooltips(self) -> None:
         """Attach hover tooltips to controls that benefit from explanation."""
         ToolTip(self.preset_combo,
@@ -5528,16 +5543,7 @@ class TranscriberApp(tk.Tk):
         ok_btn.pack(pady=(18, 0))
         dlg.bind("<Escape>", lambda e: dlg.destroy())
         dlg.bind("<Return>", lambda e: dlg.destroy())
-        # Center on parent, clamped to the screen: this dialog holds a grab,
-        # so if it landed fully off-screen the app would look frozen. min
-        # before max so the top-left corner wins when both bounds conflict.
-        dlg.update_idletasks()
-        x = self.winfo_x() + (self.winfo_width() - dlg.winfo_width()) // 2
-        y = self.winfo_y() + (self.winfo_height() - dlg.winfo_height()) // 2
-        x = max(0, min(x, self.winfo_screenwidth() - dlg.winfo_width()))
-        y = max(0, min(y, self.winfo_screenheight() - dlg.winfo_height()))
-        dlg.geometry(f"+{x}+{y}")
-        dlg.focus_set()
+        self._center_dialog(dlg)
 
     def save_config_from_ui(self) -> None:
         self.config_data["last_output_dir"] = self.output_dir_var.get().strip()
