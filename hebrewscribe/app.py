@@ -723,11 +723,10 @@ class TranscriberApp(tk.Tk):
         self.language_combo.grid(row=0, column=1, sticky="w", ipady=self._s(4))
         self.language_combo.bind("<<ComboboxSelected>>", lambda e: self._on_language_display_changed())
 
-        # The model is chosen for the user from the language, which is good
-        # progressive disclosure — but it left the main window naming no model
-        # at all, and a 3.1 GB first-use download announced only in a tooltip.
-        # A static line, not a picker: the model stays an implementation
-        # detail, it is just no longer a hidden one.
+        # The model follows from the language, so this is a static line and not
+        # a picker: the model stays an implementation detail. It is named here
+        # rather than only in a tooltip because a first-use download runs to
+        # gigabytes, which the user is entitled to see before starting a run.
         self._model_info_var = tk.StringVar(value="")
         tk.Label(settings_row, textvariable=self._model_info_var,
                  font=self.FONT_SMALL, background=_CARD_BG,
@@ -1738,9 +1737,9 @@ class TranscriberApp(tk.Tk):
         _s = self._s
         self._adv_dialog.deiconify()
         self._adv_dialog.update_idletasks()
-        # Size to content: the tabs and the experimental section have outgrown
-        # the old fixed 600x480, which clipped the bottom button row until the
-        # user resized by hand. reqheight covers the tallest notebook tab.
+        # Size to content rather than to a fixed geometry, so the bottom button
+        # row stays reachable however tall the tabs grow. reqheight covers the
+        # tallest notebook tab.
         scr_w, scr_h = self.winfo_screenwidth(), self.winfo_screenheight()
         req_w = max(_s(600), self._adv_dialog.winfo_reqwidth())
         req_w = min(req_w, scr_w - _s(40))
@@ -1858,8 +1857,8 @@ class TranscriberApp(tk.Tk):
         ttk.Label(frame, text=title, font=self.FONT_SECTION,
                   foreground=color).pack(anchor="w")
 
-        # Explicit width/height: an unbounded Text requests 24 rows, which
-        # pushed the Close button below the old fixed 480x320 dialog.
+        # Explicit width/height: an unbounded Text requests 24 rows, which would
+        # push the Close button past the bottom of the dialog.
         text = tk.Text(frame, wrap="word", font=self.FONT_SMALL,
                        background=C.BG_CARD, foreground=C.TEXT_HEADING,
                        relief="flat", borderwidth=0, padx=8, pady=8,
@@ -2022,10 +2021,10 @@ class TranscriberApp(tk.Tk):
         self._grip_canvas.bind("<B1-Motion>", self._on_grip_drag)
         self._grip_canvas.bind("<ButtonRelease-1>", self._on_grip_release)
 
-        # Reposition on every layout change — called synchronously because the
-        # method is just five cheap tkinter reads + one place() call.
-        # An earlier debounce via after_idle caused the pill to freeze during
-        # continuous window resize (idle never fires until resize stops).
+        # Reposition on every layout change, synchronously: the method is five
+        # cheap tkinter reads plus one place() call, and deferring it with
+        # after_idle would leave the pill behind during a continuous resize,
+        # where the event loop never goes idle until the drag stops.
         self._paned.bind("<Configure>", lambda e: self._reposition_grip(), add="+")
 
         # Initial position (deferred — geometry not yet computed at build time)
@@ -3277,8 +3276,8 @@ class TranscriberApp(tk.Tk):
 
 
     def add_files(self) -> None:
-        # Build the filter straight from AUDIO_EXTENSIONS so it can never drift
-        # out of sync (previously it omitted .opus and .aiff).
+        # Build the filter straight from AUDIO_EXTENSIONS, so the dialog offers
+        # exactly the formats the app accepts and cannot drift out of sync.
         audio_patterns = " ".join(f"*{ext}" for ext in sorted(AUDIO_EXTENSIONS))
         files = filedialog.askopenfilenames(
             title="Select audio or video files",

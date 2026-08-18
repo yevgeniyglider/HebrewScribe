@@ -81,7 +81,8 @@ class Colors:
     BTN_DISABLED_FG = "#a0a0a0"
 
     # Disabled-primary must read as "unavailable" like every other disabled
-    # button — the old steel-blue #94a3b8 looked like a live control.
+    # button: a desaturated tint of the accent, never a shade dark enough to
+    # pass for a live control.
     BTN_PRIMARY_DISABLED_BG = "#dfe5ee"
     BTN_PRIMARY_DISABLED_FG = "#a0a0a0"
 

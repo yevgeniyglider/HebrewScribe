@@ -132,9 +132,10 @@ class TaskbarProgress:
         # Little-endian GUID byte layouts (data1/2/3 byte-swapped, data4 raw):
         # CLSID_TaskbarList  {56FDF344-FD6D-11D0-958A-006097C9A090}
         # IID_ITaskbarList3  {EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF}
-        # The IID previously encoded here was a wrong GUID — CoCreateInstance
-        # answered E_NOINTERFACE on every machine and taskbar progress was
-        # silently dead (fixed 2026-08-12, verified via ctypes probe).
+        # Both byte strings are `uuid.UUID(...).bytes_le` of the GUIDs above.
+        # Derive them that way rather than transcribing by hand: CoCreateInstance
+        # answers E_NOINTERFACE on a wrong IID, which the graceful fallback
+        # below reports as "not available on this machine".
         CLSID_TaskbarList = b"\x44\xf3\xfd\x56\x6d\xfd\xd0\x11\x95\x8a\x00\x60\x97\xc9\xa0\x90"
         IID_ITaskbarList3 = b"\x91\xfb\x1a\xea\x28\x9e\x86\x4b\x90\xe9\x9e\x9f\x8a\x5e\xef\xaf"
 
