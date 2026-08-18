@@ -110,21 +110,21 @@ authors.
   experimental live-recording feature.
 
 ### FFmpeg
-- License: GPL-3.0 (effective license of this build — compiled with
-  --enable-gpl --enable-version3)
+- License: LGPL-3.0-or-later (effective license of this build — compiled
+  without --enable-gpl, with --enable-version3)
 - Copyright: (c) FFmpeg developers
 - URL: https://ffmpeg.org
-- Bundled version: N-123522-gac4d50cb26-20260317 (git commit ac4d50cb26)
-- Bundled build source: https://github.com/BtbN/FFmpeg-Builds (win64-gpl build, 2026-03-17)
+- Bundled version: n8.1.2-44-g7c533d0f86-20260817 (git commit 7c533d0f86)
+- Bundled build source: https://github.com/BtbN/FFmpeg-Builds (win64-lgpl build, 2026-08-17)
 - Source code: https://github.com/BtbN/FFmpeg-Builds and https://ffmpeg.org/download.html
 - Note: FFmpeg is invoked as a separate executable, not linked into the
-  application. The currently bundled build is compiled with --enable-gpl
-  --enable-version3 (including libx264 and libx265). A future release will
-  replace this with an LGPL-only build, since HebrewScribe only requires audio
-  decoding and probing. Users who need the corresponding source code for the
-  bundled FFmpeg build can obtain it from the BtbN builds repository above.
-  A full copy of the GPL v3 license text is installed alongside the binaries
-  (ffmpeg\LICENSE.txt in the Windows install directory).
+  application. HebrewScribe uses it only to decode and probe audio, so the
+  bundled build carries no GPL-licensed component: libx264, libx265, libxvid,
+  libvidstab, frei0r and librubberband are all explicitly disabled. Users who
+  need the corresponding source code for the bundled FFmpeg build can obtain it
+  from the BtbN builds repository above. A full copy of the LGPL v3 license
+  text is installed alongside the binaries (ffmpeg\LICENSE.txt in the Windows
+  install directory).
 
 ### pyannote.audio
 - License: MIT
@@ -362,7 +362,8 @@ Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/
 Mozilla Public License 2.0: https://www.mozilla.org/en-US/MPL/2.0/
 GNU General Public License 3.0: https://www.gnu.org/licenses/gpl-3.0.html
 GNU General Public License 2.0: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+GNU Lesser General Public License 3.0: https://www.gnu.org/licenses/lgpl-3.0.html
 Python Software Foundation License: https://docs.python.org/3/license.html
 
-The Windows installer additionally ships a full copy of the GPL v3 text next
+The Windows installer additionally ships a full copy of the LGPL v3 text next
 to the FFmpeg binaries it covers (ffmpeg\LICENSE.txt).

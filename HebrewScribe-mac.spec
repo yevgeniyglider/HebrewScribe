@@ -122,7 +122,7 @@ for _tool in ("ffmpeg", "ffprobe"):
     _p = _os.path.join(_ffm, _tool)
     if _os.path.isfile(_p):
         _diar_binaries += [(_p, "ffmpeg")]
-# GPL license text accompanying the (L)GPL ffmpeg binaries (data, not binary).
+# License text accompanying the ffmpeg binaries (data, not binary).
 _ffm_license = _os.path.join(_ffm, "LICENSE.txt")
 if _os.path.isfile(_ffm_license):
     _diar_datas += [(_ffm_license, "ffmpeg")]
