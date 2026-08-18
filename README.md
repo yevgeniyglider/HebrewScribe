@@ -7,12 +7,12 @@
 
 A free, offline desktop application for batch transcription of Hebrew audio using local Whisper models.
 
-HebrewScribe turns Hebrew audio files into text on your own computer, with no cloud services, no accounts, and no data leaving your machine. Queue a handful of recordings or an entire folder, and let it run. Powered by [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and Whisper models fine-tuned for Hebrew by [ivrit-ai](https://huggingface.co/ivrit-ai).
+HebrewScribe turns Hebrew audio files into text on your own computer, with no cloud services, no accounts, and no data leaving your machine. Queue a handful of recordings or an entire folder, and let it run. Powered by [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and a Whisper model fine-tuned for Hebrew by [ivrit.ai](https://huggingface.co/ivrit-ai).
 
 ## Why HebrewScribe?
 
-- **Hebrew-first:** For Hebrew it selects [ivrit-ai large-v3](https://huggingface.co/ivrit-ai/whisper-large-v3-ct2) — ivrit-ai's Hebrew fine-tune of Whisper large-v3 — and downloads it on first use. English and other languages are also selectable, each with its own model
-- **Private and open source:** All processing happens locally. No cloud, no telemetry, no accounts. The only network call is downloading a model the first time. [Source code on GitHub](https://github.com/yevgeniyglider/HebrewScribe) for full transparency
+- **Hebrew-first:** For Hebrew it uses [ivrit-ai turbo v3](https://huggingface.co/ivrit-ai/whisper-large-v3-turbo-ct2) — ivrit.ai's Hebrew fine-tune of Whisper large-v3-turbo, recommended by ivrit.ai for its speed — and downloads it on first use. English and other languages are also selectable, each with its own model
+- **Private and open source:** All processing happens locally. No cloud, no telemetry, no accounts. The only network calls are model downloads — the transcription model the first time you use a language, and, on installs from source, the speaker model. [Source code on GitHub](https://github.com/yevgeniyglider/HebrewScribe) for full transparency
 - **Batch-oriented:** Queue files and folders, reorder the queue mid-run, get per-file and batch ETAs with real-time progress
 - **Free:** No subscriptions, no usage limits, no expiry
 
@@ -71,7 +71,7 @@ HebrewScribe is a Python desktop application using tkinter for the GUI:
 - **Transcription:** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CTranslate2-based)
 - **Speaker diarization (optional):** [pyannote.audio](https://github.com/pyannote/pyannote-audio) community-1 pipeline, fully offline with self-hosted weights
 - **Audio:** FFmpeg for format conversion
-- **Models:** Curated selection from [ivrit-ai](https://huggingface.co/ivrit-ai) (Hebrew) and [Systran](https://huggingface.co/Systran) (multilingual), downloaded from Hugging Face Hub
+- **Models:** Curated selection from [ivrit.ai](https://huggingface.co/ivrit-ai) (Hebrew) and [Systran](https://huggingface.co/Systran) (multilingual), downloaded from Hugging Face Hub
 
 The codebase is a single Python package (`hebrewscribe/`) with 10 focused modules: app, worker, recorder, diarize, models, outputs, power, theme, utils, and widgets. 400+ tests cover the core logic.
 
@@ -103,7 +103,7 @@ HebrewScribe/
 
 - [faster-whisper](https://github.com/SYSTRAN/faster-whisper) by SYSTRAN for fast CTranslate2-based Whisper inference
 - [Whisper](https://github.com/openai/whisper) by OpenAI for the speech recognition models
-- [ivrit-ai](https://huggingface.co/ivrit-ai) for Hebrew-tuned Whisper models
+- [ivrit.ai](https://huggingface.co/ivrit-ai) for Hebrew-tuned Whisper models
 - [FFmpeg](https://ffmpeg.org) for audio format handling
 
 ## License

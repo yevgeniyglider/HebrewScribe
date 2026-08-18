@@ -332,10 +332,10 @@ dropped because the ASIO SDK inside it carries Steinberg's proprietary licence.
 The following components are downloaded by the user at runtime from Hugging
 Face Hub and are not distributed with HebrewScribe.
 
-### ivrit-ai/whisper-large-v3-ct2
+### ivrit-ai/whisper-large-v3-turbo-ct2
 - License: Apache-2.0
 - Copyright: (c) ivrit.ai
-- URL: https://huggingface.co/ivrit-ai/whisper-large-v3-ct2
+- URL: https://huggingface.co/ivrit-ai/whisper-large-v3-turbo-ct2
 
 ### Systran/faster-distil-whisper-large-v3
 - License: MIT

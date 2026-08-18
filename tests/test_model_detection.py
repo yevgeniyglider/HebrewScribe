@@ -6,8 +6,48 @@ import unittest
 from pathlib import Path
 from hebrewscribe.models import (
     _looks_like_ct2_model_dir, detect_openai_cached_models,
-    detect_faster_whisper_local_models, get_cache_dirs,
+    detect_faster_whisper_local_models, friendly_label, get_cache_dirs,
+    model_lang,
+    FASTER_WHISPER_MODELS, KNOWN_MODELS, RECOMMENDED_MODEL,
 )
+
+
+HEBREW_MODEL = "ivrit-ai/whisper-large-v3-turbo-ct2"
+
+
+class TestHebrewModelPolicy(unittest.TestCase):
+    """Hebrew has exactly one model, and it is the turbo build."""
+
+    def test_hebrew_model_is_offered(self):
+        self.assertIn(HEBREW_MODEL, FASTER_WHISPER_MODELS)
+
+    def test_repo_id_and_directory_name_agree(self):
+        """A hub download and a hand-placed directory must look the same."""
+        for raw in (HEBREW_MODEL, "whisper-large-v3-turbo-ct2"):
+            label = friendly_label(raw, "local")
+            self.assertIn("ivrit-ai turbo v3", label, raw)
+            self.assertIn("Hebrew", label, raw)
+            self.assertIn("1.6 GB", label, raw)
+            self.assertEqual(model_lang(label), "he", raw)
+
+    def test_every_recommendation_resolves_to_an_offered_model(self):
+        """Stops the offer list and the recommendation drifting apart."""
+        offered = {KNOWN_MODELS[repo]["friendly"]
+                   for repo in FASTER_WHISPER_MODELS if repo in KNOWN_MODELS}
+        for lang, friendly in RECOMMENDED_MODEL.items():
+            self.assertIn(friendly, offered, lang)
+
+    def test_no_friendly_name_contains_another(self):
+        """RECOMMENDED_MODEL and model_lang() match names as substrings.
+
+        An overlapping pair would make the answer depend on dict order, so the
+        names must stay mutually exclusive.
+        """
+        names = sorted({info["friendly"] for info in KNOWN_MODELS.values()})
+        for name in names:
+            for other in names:
+                if name != other:
+                    self.assertNotIn(name, other, f"{name!r} inside {other!r}")
 
 
 class TestLooksLikeCt2ModelDir(unittest.TestCase):

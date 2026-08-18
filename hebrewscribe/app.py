@@ -22,6 +22,7 @@ from hebrewscribe.utils import (
 )
 from hebrewscribe.models import (
     OPENAI_MODELS, FASTER_WHISPER_MODELS, RECOMMENDED_MODEL,
+    KNOWN_MODELS, MODEL_POLICY_VERSION,
     detect_openai_cached_models,
     detect_faster_whisper_local_models,
     friendly_label, model_lang,
@@ -79,6 +80,38 @@ if not CONFIG_PATH.exists() and _OLD_CONFIG_PATH.exists():
         )
     except OSError:
         pass  # Fall through to defaults
+
+
+def _migrate_model_policy(config_data: dict) -> bool:
+    """Discard cached per-language model picks when the model policy moves.
+
+    ``last_model_<lang>`` holds the display label of the model the app itself
+    chose last time, and that label outranks the current recommendation on the
+    next launch. A label is not a stable identifier, so when
+    ``MODEL_POLICY_VERSION`` advances the cached labels are dropped and each
+    language is resolved again from the models module.
+
+    Every governed language is cleared, not just the one whose model changed: a
+    language whose model stayed put resolves straight back to the same one. A
+    label is cleared only when it names a model this policy governs, so a pick
+    made under another backend — whose models the policy says nothing about, and
+    for which no recommendation would replace it — is left as the user left it.
+    Returns True if anything changed, so the caller can persist the result.
+    """
+    if config_data.get("model_policy_version", 0) >= MODEL_POLICY_VERSION:
+        return False
+    governed = {info["friendly"] for info in KNOWN_MODELS.values()}
+    stale = [key for key, label in config_data.items()
+             if key.startswith("last_model_")
+             and any(name in str(label) for name in governed)]
+    for key in stale:
+        del config_data[key]
+    config_data["model_policy_version"] = MODEL_POLICY_VERSION
+    if stale:
+        logger.info("Model policy advanced to %d; re-resolving models for: %s",
+                    MODEL_POLICY_VERSION,
+                    ", ".join(k[len("last_model_"):] for k in stale))
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -218,6 +251,10 @@ class TranscriberApp(tk.Tk):
             "last_num_speakers": 0,
             "diarize_device": "auto",
         })
+        # Persist immediately: the re-resolved model must survive a launch that
+        # never reaches save_config_from_ui.
+        if _migrate_model_policy(self.config_data):
+            save_json(CONFIG_PATH, self.config_data)
 
         self.worker_thread: Optional[threading.Thread] = None
         self.event_queue: "queue.Queue[Tuple[str, dict]]" = queue.Queue()
@@ -3241,11 +3278,19 @@ class TranscriberApp(tk.Tk):
         all_labels = [e[0] for e in entries]
         self.model_combo["values"] = all_labels
 
-        # If current selection is invalid, pick the first entry
+        # A selection can stop existing under the user: finishing a download
+        # turns a "[hub]" label into a "[local]" one, so the label held here is
+        # no longer among the offered ones. Re-pick the recommendation for the
+        # language rather than whatever sorts first — a model this version has
+        # retired may still be on disk, and alphabetical order is happy to
+        # choose it.
         if all_labels:
             current = self.model_var.get()
             if current not in all_labels:
-                self.model_var.set(all_labels[0])
+                recommended = RECOMMENDED_MODEL.get(lang)
+                preferred = [label for label in all_labels
+                             if recommended and recommended in label]
+                self.model_var.set(preferred[0] if preferred else all_labels[0])
         else:
             self.model_var.set("")
 
@@ -3255,7 +3300,7 @@ class TranscriberApp(tk.Tk):
         """Extract (friendly_name, language_tag, size) from a model label.
 
         Handles labels like:
-          "★ ivrit-ai large-v3 [local] — Hebrew · 3.1 GB"
+          "★ ivrit-ai turbo v3 [local] — Hebrew · 1.6 GB"
           "distil-large-v3 [hub] — English · 1.5 GB"
         Returns (friendly, lang_tag, size_str).
         """

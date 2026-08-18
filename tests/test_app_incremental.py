@@ -1,11 +1,14 @@
 """Unit tests for incremental run (append-and-continue) feature.
 
 Tests exercise _count_by_status(), _update_contextual_banner(),
-start_transcription() queued-only behavior, and session stats
-accumulation without requiring a real Tk instance.
+start_transcription() queued-only behavior, session stats accumulation,
+and the model-policy config migration, all without requiring a real Tk
+instance.
 """
 
 import threading
+from unittest.mock import patch
+
 import pytest
 
 # Reuse the MockTreeview from reorder tests
@@ -497,3 +500,174 @@ def test_append_files_blocked_mid_run():
     assert host.notices and "running" in host.notices[0][1].lower()
     # ...and it is titled as an app-state refusal, not a filter outcome.
     assert host.notices[0][0] == "Transcription in progress"
+
+
+# ---------------------------------------------------------------------------
+# Model policy: the config cache of "which model for this language" must be
+# dropped when the chosen model changes, or an existing install never moves.
+# ---------------------------------------------------------------------------
+
+class TestMigrateModelPolicy:
+    def _migrate(self, config):
+        from hebrewscribe.app import _migrate_model_policy
+        return _migrate_model_policy(config)
+
+    def test_clears_a_cached_pick_and_stamps_the_version(self):
+        from hebrewscribe.models import MODEL_POLICY_VERSION
+        config = {"last_model_he": "★ ivrit-ai large-v3 [local] — Hebrew · 3.1 GB"}
+        assert self._migrate(config) is True
+        assert "last_model_he" not in config
+        assert config["model_policy_version"] == MODEL_POLICY_VERSION
+
+    def test_clears_every_language_not_just_hebrew(self):
+        config = {
+            "last_model_he": "★ ivrit-ai large-v3 [local] — Hebrew · 3.1 GB",
+            "last_model_en": "distil-large-v3 [hub] — English · 1.5 GB",
+            "last_model_ru": "whisper large-v3 [hub] — Multilingual · 3.1 GB",
+        }
+        self._migrate(config)
+        assert not [k for k in config if k.startswith("last_model_")]
+
+    def test_keeps_a_pick_the_policy_says_nothing_about(self):
+        """openai-whisper model names are outside this policy.
+
+        Its labels name none of the models the policy governs, and no
+        recommendation resolves to one, so clearing the pick would silently
+        downgrade the run to whichever model happens to sort first.
+        """
+        config = {"last_model_he": "large [local] — Multilingual · 3.1 GB"}
+        assert self._migrate(config) is True
+        assert config["last_model_he"] == "large [local] — Multilingual · 3.1 GB"
+
+    def test_is_idempotent(self):
+        config = {"last_model_he": "★ ivrit-ai large-v3 [local] — Hebrew · 3.1 GB"}
+        assert self._migrate(config) is True
+        before = dict(config)
+        assert self._migrate(config) is False
+        assert config == before
+
+    def test_stamps_a_config_that_has_no_cached_pick(self):
+        """A fresh install must not be migrated again on its second launch."""
+        config = {"last_language": "he"}
+        assert self._migrate(config) is True
+        assert self._migrate(config) is False
+
+    def test_touches_nothing_else(self):
+        config = {
+            "last_model_he": "★ ivrit-ai large-v3 [local] — Hebrew · 3.1 GB",
+            "last_language": "he",
+            "last_output_dir": "/tmp/out",
+            "last_beam_size": 5,
+            "download_confirmed_models": ["ivrit-ai/whisper-large-v3-ct2"],
+        }
+        self._migrate(config)
+        assert config["last_language"] == "he"
+        assert config["last_output_dir"] == "/tmp/out"
+        assert config["last_beam_size"] == 5
+        assert config["download_confirmed_models"] == [
+            "ivrit-ai/whisper-large-v3-ct2"]
+
+    def test_a_migrated_config_resolves_hebrew_to_the_current_model(self):
+        """End to end: the stale label is gone, so the recommendation wins."""
+        from hebrewscribe.models import (FASTER_WHISPER_MODELS, KNOWN_MODELS,
+                                         RECOMMENDED_MODEL, friendly_label)
+        config = {"last_model_he": "★ ivrit-ai large-v3 [local] — Hebrew · 3.1 GB"}
+        self._migrate(config)
+        assert config.get("last_model_he", "") == ""
+        # What _on_language_changed falls through to: the recommendation, which
+        # must name a model the app actually offers.
+        labels = [friendly_label(repo, "hub") for repo in FASTER_WHISPER_MODELS]
+        picked = [lbl for lbl in labels if RECOMMENDED_MODEL["he"] in lbl]
+        assert len(picked) == 1
+        assert KNOWN_MODELS["ivrit-ai/whisper-large-v3-turbo-ct2"][
+            "friendly"] in picked[0]
+
+
+# ---------------------------------------------------------------------------
+# Re-picking a model whose label stopped existing
+# ---------------------------------------------------------------------------
+
+class _FakeCombo:
+    def __init__(self):
+        self.values = {}
+
+    def __setitem__(self, key, value):
+        self.values[key] = value
+
+    def __getitem__(self, key):
+        return self.values[key]
+
+
+class _RefreshHost:
+    """The subset of TranscriberApp that refresh_models reads."""
+
+    def __init__(self, language="he", backend="faster-whisper", selected=""):
+        self.language_var = _FakeVar(language)
+        self.backend_var = _FakeVar(backend)
+        self.model_var = _FakeVar(selected)
+        self.model_combo = _FakeCombo()
+        self.model_map = {}
+        self.config_data = {}
+
+
+for _name in ("refresh_models", "_parse_model_label"):
+    setattr(_RefreshHost, _name, getattr(TranscriberApp, _name))
+
+
+TURBO_HUB_LABEL = "★ ivrit-ai turbo v3 [hub] — Hebrew · 1.6 GB"
+
+
+# What the cache holds after a user takes the prompt's default "Download"
+# button: the new model arrives and the retired one stays.
+_TURBO_LOCAL = ("★ ivrit-ai turbo v3 [local] — Hebrew · 1.6 GB", "/c/turbo")
+_OLD_LOCAL = ("ivrit-ai large-v3 [local] — Hebrew · 3.1 GB", "/c/old")
+
+
+class TestRefreshModelsReselection:
+    def _refresh(self, host, local):
+        with patch("hebrewscribe.app.detect_faster_whisper_local_models",
+                   return_value=list(local)):
+            host.refresh_models()
+        return host.model_var.get()
+
+    def test_the_retired_model_sorts_first_among_the_hebrew_labels(self):
+        """The premise: alphabetical order prefers the model this version retired.
+
+        The recommended label carries a leading star, which sorts after a plain
+        letter, so the first entry is the one that must not be chosen.
+        """
+        host = _RefreshHost()
+        self._refresh(host, [_OLD_LOCAL, _TURBO_LOCAL])
+        assert host.model_combo["values"][0] == _OLD_LOCAL[0]
+
+    def test_a_finished_download_keeps_the_recommended_model(self):
+        """The selection held a "[hub]" label; the download makes it "[local]".
+
+        The old label is gone from the list, so a model has to be re-picked, and
+        it must be the recommendation rather than whatever sorts first.
+        """
+        from hebrewscribe.models import RECOMMENDED_MODEL
+        host = _RefreshHost(selected=TURBO_HUB_LABEL)
+        picked = self._refresh(host, [_OLD_LOCAL, _TURBO_LOCAL])
+        assert picked == _TURBO_LOCAL[0]
+        assert RECOMMENDED_MODEL["he"] in picked
+
+    def test_a_still_valid_selection_is_left_alone(self):
+        host = _RefreshHost(selected=_OLD_LOCAL[0])
+        picked = self._refresh(host, [_OLD_LOCAL, _TURBO_LOCAL])
+        assert picked == _OLD_LOCAL[0]
+
+    def test_the_recommendation_wins_even_when_it_must_be_downloaded(self):
+        """Only the retired model is cached, so the recommendation is a hub entry.
+
+        Re-picking still names it, which is what leads the user to the model
+        this version actually uses instead of the one it retired.
+        """
+        host = _RefreshHost(selected="something that no longer exists")
+        picked = self._refresh(host, [_OLD_LOCAL])
+        assert picked == TURBO_HUB_LABEL
+
+    def test_a_language_with_no_recommendation_falls_back_to_the_first(self):
+        host = _RefreshHost(language="fr", selected="gone")
+        picked = self._refresh(host, [_OLD_LOCAL, _TURBO_LOCAL])
+        assert picked == host.model_combo["values"][0]

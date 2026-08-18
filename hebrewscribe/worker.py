@@ -463,11 +463,11 @@ def _find_hf_cache_dir(model_spec: str) -> Optional[Path]:
 
     Two resolution paths:
 
-    1. **Hub ID** (e.g. ``ivrit-ai/whisper-large-v3-ct2``):
-       Derive ``models--ivrit-ai--whisper-large-v3-ct2`` and search known
+    1. **Hub ID** (e.g. ``ivrit-ai/whisper-large-v3-turbo-ct2``):
+       Derive ``models--ivrit-ai--whisper-large-v3-turbo-ct2`` and search known
        HF cache roots.
     2. **Local path** already inside a HF cache (e.g.
-       ``…/models--ivrit-ai--whisper-large-v3-ct2/snapshots/abc123``):
+       ``…/models--ivrit-ai--whisper-large-v3-turbo-ct2/snapshots/abc123``):
        Walk up the path looking for a parent whose name starts with
        ``models--``.
     """

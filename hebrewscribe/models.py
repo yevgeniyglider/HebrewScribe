@@ -18,20 +18,32 @@ OPENAI_MODELS = [
 # Curated repo IDs offered for download.
 # Order: Hebrew-specific, English-specific, multilingual.
 FASTER_WHISPER_MODELS = [
-    "ivrit-ai/whisper-large-v3-ct2",
+    "ivrit-ai/whisper-large-v3-turbo-ct2",
     "Systran/faster-distil-whisper-large-v3",
     "Systran/faster-whisper-large-v3",
 ]
 
+# Bumped whenever the model chosen for a language changes. The GUI stores its
+# own pick per language as a display label, which is not a stable identifier,
+# so those cached labels are discarded when this number moves.
+MODEL_POLICY_VERSION = 1
+
 # ---------------------------------------------------------------------------
 # Language affinity: which language each known model is best for.
 # "he" = Hebrew, "en" = English, None = multilingual / unknown.
-# Keys match against: repo slug (ivrit-ai/whisper-large-v3-ct2), directory
-# name (whisper-large-v3-ct2), or openai model name (tiny.en).
+# Keys match against: repo slug (ivrit-ai/whisper-large-v3-turbo-ct2), directory
+# name (whisper-large-v3-turbo-ct2), or openai model name (tiny.en).
 # ---------------------------------------------------------------------------
 
+# Friendly names must not contain one another: RECOMMENDED_MODEL and
+# model_lang() match them as substrings of a rendered label, so an overlapping
+# pair would make the result depend on iteration order. A test pins this.
 KNOWN_MODELS: Dict[str, dict] = {
     # --- Hebrew ---
+    "ivrit-ai/whisper-large-v3-turbo-ct2": {
+        "friendly": "ivrit-ai turbo v3",
+        "lang": "he",
+    },
     "ivrit-ai/whisper-large-v3-ct2": {
         "friendly": "ivrit-ai large-v3",
         "lang": "he",
@@ -41,6 +53,10 @@ KNOWN_MODELS: Dict[str, dict] = {
         "lang": "he",
     },
     # directory-name variants that appear as [local]
+    "whisper-large-v3-turbo-ct2": {
+        "friendly": "ivrit-ai turbo v3",
+        "lang": "he",
+    },
     "whisper-large-v3-ct2": {
         "friendly": "ivrit-ai large-v3",
         "lang": "he",
@@ -79,7 +95,7 @@ KNOWN_MODELS: Dict[str, dict] = {
 # Recommended model per language (used for auto-selection).
 # Values are substrings matched against the model label.
 RECOMMENDED_MODEL: Dict[str, str] = {
-    "he": "ivrit-ai large-v3",
+    "he": "ivrit-ai turbo v3",
     "en": "distil-large-v3",
     "ru": "whisper large-v3",
     "fr": "whisper large-v3",
@@ -89,6 +105,7 @@ RECOMMENDED_MODEL: Dict[str, str] = {
 
 # Approximate model sizes in GB (for display).  Key = friendly name or raw name.
 MODEL_SIZES: Dict[str, str] = {
+    "ivrit-ai turbo v3": "1.6 GB",
     "ivrit-ai large-v3": "3.1 GB",
     "ivrit-ai large-v2": "3.1 GB",
     "distil-large-v3": "1.5 GB",
@@ -150,7 +167,7 @@ def _recommended_prefix(friendly_name: str) -> str:
 def friendly_label(raw_name: str, source_tag: str = "local") -> str:
     """Build a human-readable label for *raw_name* (repo slug or dir name).
 
-    Returns e.g. ``"\u2605 ivrit-ai large-v3 [local] \u2014 Hebrew \u00b7 3.1 GB"``
+    Returns e.g. ``"\u2605 ivrit-ai turbo v3 [local] \u2014 Hebrew \u00b7 1.6 GB"``
     """
     info = KNOWN_MODELS.get(raw_name)
     if info:
