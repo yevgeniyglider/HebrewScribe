@@ -25,12 +25,13 @@ from hebrewscribe.models import (
     KNOWN_MODELS, MODEL_POLICY_VERSION,
     detect_openai_cached_models,
     detect_faster_whisper_local_models,
-    friendly_label, model_lang,
+    dir_size_bytes, friendly_label, format_gb, model_lang, superseded_by,
     get_primary_model_cache_dir,
 )
 from hebrewscribe.worker import (
     CancelledByUser, RunOptions, SelfTestResult, SELFTEST_CHECK_COUNT,
-    run_selftest, run_transcription_worker,
+    cached_model_dir, delete_cached_model, run_selftest,
+    run_transcription_worker,
 )
 from hebrewscribe import worker as _worker
 from hebrewscribe.power import SleepInhibitor
@@ -1367,7 +1368,8 @@ class TranscriberApp(tk.Tk):
         """Ask once per model before a multi-GB first-use download.
 
         Once per model rather than once per run: the size is news the first
-        time and noise every time after.
+        time and noise every time after. When the model cache still holds a
+        model this one replaced, the same prompt offers to free that space.
         """
         label = self.model_var.get()
         if "[hub]" not in label:
@@ -1377,15 +1379,136 @@ class TranscriberApp(tk.Tk):
         if spec in confirmed:
             return True
         friendly, _lang, size_str = self._parse_model_label(label)
-        size_text = f" ({size_str})" if size_str else ""
-        if not messagebox.askyesno(
-                "Download the transcription model?",
-                f"{friendly}{size_text} has not been downloaded yet.\n\n"
-                f"It downloads once and is reused for every later run. "
-                f"Continue?",
-                parent=self):
+        if not self._ask_first_download(friendly, size_str,
+                                       self._superseded_on_disk(spec)):
             return False
         self.config_data["download_confirmed_models"] = confirmed + [spec]
+        return True
+
+    def _superseded_on_disk(self, model_spec: str) -> List[dict]:
+        """Describe models *model_spec* replaced that still occupy the cache.
+
+        Each entry carries the repo id, the name the UI shows it under, and its
+        measured size. Only models inside a known cache root are listed, so a
+        directory the user manages themselves is never offered for removal.
+        """
+        found: List[dict] = []
+        for old_spec in superseded_by(model_spec):
+            cache_dir = cached_model_dir(old_spec)
+            if cache_dir is None:
+                continue
+            info = KNOWN_MODELS.get(old_spec)
+            name = info["friendly"] if info else old_spec
+            measured = dir_size_bytes(cache_dir)
+            found.append({
+                "spec": old_spec,
+                "name": name,
+                "bytes": measured or 0,
+            })
+        return found
+
+    def _remove_superseded(self, superseded: List[dict]) -> None:
+        """Delete superseded models, reporting only what was actually freed."""
+        freed = 0
+        removed_count = 0
+        failed = []
+        for entry in superseded:
+            removed = delete_cached_model(entry["spec"])
+            if removed is None:
+                failed.append(entry["name"])
+                continue
+            removed_count += 1
+            freed += removed
+        # A removal is worth reporting even when its size went unmeasured, so
+        # the count drives the message and the size only qualifies it.
+        if removed_count:
+            reclaimed = f", freeing {format_gb(freed)}" if freed else ""
+            self.log(f"Removed {plural(removed_count, 'model')} "
+                     f"no longer in use{reclaimed}.")
+        for name in failed:
+            # Ordinary on Windows, where another program may hold model.bin.
+            self.log(f"{name} could not be removed right now. It can be "
+                     f"deleted from the model folder in Advanced Settings.",
+                     level="warning")
+
+    def _ask_first_download(self, friendly: str, size_str: str,
+                            superseded: List[dict]) -> bool:
+        """Confirm a first-use model download. True to proceed.
+
+        A third button appears only when a superseded model is on disk, so the
+        space can be reclaimed at the one moment the user is already thinking
+        about model downloads. Removal is opt-in; the plain download is the
+        default action.
+        """
+        _s = self._s
+        size_text = f" ({size_str})" if size_str else ""
+        dlg = tk.Toplevel(self)
+        dlg.title("Download the transcription model?")
+        dlg.resizable(False, False)
+        dlg.transient(self)
+        dlg.grab_set()
+        if self._icon_path:
+            dlg.iconbitmap(self._icon_path)
+
+        frame = ttk.Frame(dlg, padding=_s(24))
+        frame.pack(fill="both", expand=True)
+        wrap = _s(420)
+        ttk.Label(frame, wraplength=wrap, justify="left",
+                  font=self.FONT_VALUE,
+                  text=f"{friendly}{size_text} has not been downloaded yet."
+                  ).pack(anchor="w")
+        ttk.Label(frame, wraplength=wrap, justify="left", font=self.FONT_LABEL,
+                  text="It downloads once and is reused for every later run."
+                  ).pack(anchor="w", pady=(_s(6), 0))
+
+        old_total = sum(e["bytes"] for e in superseded)
+        # Below a tenth of a gigabyte the figure rounds to "0.0 GB", which reads
+        # as a mistake — an interrupted download can leave that little behind.
+        old_size = format_gb(old_total) if old_total >= 100_000_000 else ""
+        if superseded:
+            names = ", ".join(e["name"] for e in superseded)
+            reclaim = f" ({old_size})" if old_size else ""
+            ttk.Label(
+                frame, wraplength=wrap, justify="left", font=self.FONT_LABEL,
+                foreground=C.TEXT_SECONDARY,
+                text=(f"HebrewScribe no longer uses {names}{reclaim}, which is "
+                      f"still on this computer. You can remove it now, or keep "
+                      f"it and delete it later from the model folder in "
+                      f"Advanced Settings.")
+            ).pack(anchor="w", pady=(_s(12), 0))
+
+        # "cancel" unless a button says otherwise: every dismissal path — the
+        # window's close box, Escape, the Cancel button — lands here.
+        outcome = {"action": "cancel"}
+
+        def _finish(action: str) -> None:
+            outcome["action"] = action
+            dlg.destroy()
+
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=(_s(20), 0))
+        self._make_button(row, text="Download", variant="primary",
+                          command=lambda: _finish("download")
+                          ).pack(side="right")
+        if superseded:
+            free_label = (f"Download and free {old_size}" if old_size
+                          else "Download and remove the old model")
+            self._make_button(row, text=free_label,
+                              command=lambda: _finish("download_and_remove")
+                              ).pack(side="right", padx=(0, _s(8)))
+        self._make_button(row, text="Cancel", command=lambda: _finish("cancel")
+                          ).pack(side="left")
+
+        dlg.protocol("WM_DELETE_WINDOW", lambda: _finish("cancel"))
+        dlg.bind("<Escape>", lambda e: _finish("cancel"))
+        dlg.bind("<Return>", lambda e: _finish("download"))
+        self._center_dialog(dlg)
+        self.wait_window(dlg)
+
+        if outcome["action"] == "cancel":
+            return False
+        if outcome["action"] == "download_and_remove":
+            self._remove_superseded(superseded)
         return True
 
     def _language_tooltip_text(self) -> str:

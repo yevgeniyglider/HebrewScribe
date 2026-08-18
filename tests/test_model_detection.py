@@ -4,11 +4,16 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from tests.helpers import NEEDS_SYMLINKS, SYMLINKS_AVAILABLE
+
 from hebrewscribe.models import (
-    _looks_like_ct2_model_dir, detect_openai_cached_models,
-    detect_faster_whisper_local_models, friendly_label, get_cache_dirs,
-    model_lang,
-    FASTER_WHISPER_MODELS, KNOWN_MODELS, RECOMMENDED_MODEL,
+    _dir_size_gb, _looks_like_ct2_model_dir, detect_openai_cached_models,
+    detect_faster_whisper_local_models, dir_size_bytes, format_gb,
+    friendly_label, get_cache_dirs, model_lang, superseded_by,
+    FASTER_WHISPER_MODELS, KNOWN_MODELS, MODEL_SIZES, RECOMMENDED_MODEL,
+    SUPERSEDED_MODELS,
 )
 
 
@@ -30,6 +35,27 @@ class TestHebrewModelPolicy(unittest.TestCase):
             self.assertIn("1.6 GB", label, raw)
             self.assertEqual(model_lang(label), "he", raw)
 
+    def test_superseded_model_is_not_offered(self):
+        for old in SUPERSEDED_MODELS:
+            self.assertNotIn(old, FASTER_WHISPER_MODELS, old)
+
+    def test_superseded_model_is_still_recognised(self):
+        """A copy already on disk keeps its name and size, never a bare path."""
+        for old in SUPERSEDED_MODELS:
+            self.assertIn(old, KNOWN_MODELS, old)
+            friendly = KNOWN_MODELS[old]["friendly"]
+            self.assertIn(friendly, MODEL_SIZES, old)
+            self.assertIn(friendly, friendly_label(old, "local"), old)
+
+    def test_superseded_models_point_at_an_offered_replacement(self):
+        for old, new in SUPERSEDED_MODELS.items():
+            self.assertIn(new, FASTER_WHISPER_MODELS, old)
+
+    def test_superseded_by_reverses_the_mapping(self):
+        self.assertEqual(sorted(superseded_by(HEBREW_MODEL)),
+                         sorted(SUPERSEDED_MODELS))
+        self.assertEqual(superseded_by("Systran/faster-whisper-large-v3"), [])
+
     def test_every_recommendation_resolves_to_an_offered_model(self):
         """Stops the offer list and the recommendation drifting apart."""
         offered = {KNOWN_MODELS[repo]["friendly"]
@@ -48,6 +74,87 @@ class TestHebrewModelPolicy(unittest.TestCase):
             for other in names:
                 if name != other:
                     self.assertNotIn(name, other, f"{name!r} inside {other!r}")
+
+
+class TestSizeFormatting(unittest.TestCase):
+    """One convention: decimal GB, so a table entry and a measured folder agree."""
+
+    def test_format_gb_is_decimal(self):
+        # The measured download sizes of the two Hebrew models.
+        self.assertEqual(format_gb(1_617_880_000), "1.6 GB")
+        self.assertEqual(format_gb(3_087_280_000), "3.1 GB")
+
+    def test_measured_folder_matches_the_table(self):
+        self.assertEqual(format_gb(1_617_880_000),
+                         MODEL_SIZES["ivrit-ai turbo v3"])
+        self.assertEqual(format_gb(3_087_280_000),
+                         MODEL_SIZES["ivrit-ai large-v3"])
+
+    def test_dir_size_bytes_sums_files_recursively(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "a.bin").write_bytes(b"x" * 1000)
+            (root / "sub").mkdir()
+            (root / "sub" / "b.bin").write_bytes(b"x" * 2000)
+            self.assertEqual(dir_size_bytes(root), 3000)
+
+    def test_dir_size_bytes_on_a_missing_path_is_zero(self):
+        """rglob over a missing directory yields nothing rather than raising."""
+        self.assertEqual(dir_size_bytes(Path("/nonexistent/path")), 0)
+
+    @unittest.skipUnless(SYMLINKS_AVAILABLE, NEEDS_SYMLINKS)
+    def test_dir_size_bytes_counts_shared_bytes_once(self):
+        """A HuggingFace repo reaches the same bytes as a blob and as a link."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            blobs = root / "blobs"
+            snapshot = root / "snapshots" / "abc123"
+            blobs.mkdir()
+            snapshot.mkdir(parents=True)
+            blob = blobs / "deadbeef"
+            blob.write_bytes(b"x" * 5000)
+            (snapshot / "model.bin").symlink_to(blob)
+            # The whole repo: one file, reached twice.
+            self.assertEqual(dir_size_bytes(root), 5000)
+            # The snapshot alone: the link must still report the real size.
+            self.assertEqual(dir_size_bytes(snapshot), 5000)
+
+    @unittest.skipUnless(SYMLINKS_AVAILABLE, NEEDS_SYMLINKS)
+    def test_dir_size_bytes_skips_a_broken_link(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "real.bin").write_bytes(b"x" * 100)
+            (root / "dangling").symlink_to(root / "gone")
+            self.assertEqual(dir_size_bytes(root), 100)
+
+    def test_dir_size_bytes_counts_files_with_no_inode(self):
+        """A stat that could not open the file reports inode 0.
+
+        Zero identifies no file, so two such files must not collapse into one.
+        """
+        real_stat = Path.stat
+
+        class _NoInode:
+            def __init__(self, info):
+                self._info = info
+                self.st_ino = 0
+
+            def __getattr__(self, name):
+                return getattr(self._info, name)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "a.bin").write_bytes(b"x" * 1000)
+            (root / "b.bin").write_bytes(b"x" * 1000)
+            with patch.object(Path, "stat",
+                              lambda self, **kw: _NoInode(real_stat(self))):
+                self.assertEqual(dir_size_bytes(root), 2000)
+
+    def test_dir_size_gb_ignores_trivial_folders(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "tiny.bin").write_bytes(b"x" * 1024)
+            self.assertIsNone(_dir_size_gb(root))
 
 
 class TestLooksLikeCt2ModelDir(unittest.TestCase):

@@ -1,12 +1,13 @@
 """Unit tests for incremental run (append-and-continue) feature.
 
 Tests exercise _count_by_status(), _update_contextual_banner(),
-start_transcription() queued-only behavior, session stats accumulation,
-and the model-policy config migration, all without requiring a real Tk
-instance.
+start_transcription() queued-only behavior, session stats accumulation, the
+model-policy config migration, and the first-use download prompt — all without
+requiring a real Tk instance.
 """
 
 import threading
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -584,6 +585,141 @@ class TestMigrateModelPolicy:
 
 
 # ---------------------------------------------------------------------------
+# First-use download prompt: reclaiming the space a superseded model holds
+# ---------------------------------------------------------------------------
+
+class _DownloadHost:
+    """The subset of TranscriberApp the download prompt reads."""
+
+    def __init__(self, label, spec, confirmed=None):
+        self.model_var = _FakeVar(label)
+        self.model_map = {label: spec}
+        self.config_data = {"download_confirmed_models": list(confirmed or [])}
+        self.asked = []
+        self.answer = True
+        self.logged = []
+
+    def log(self, message, level="info", **kwargs):
+        self.logged.append((level, message))
+
+    def _ask_first_download(self, friendly, size_str, superseded):
+        self.asked.append((friendly, size_str, superseded))
+        return self.answer
+
+
+def _bind_download_methods():
+    from hebrewscribe.app import TranscriberApp
+    for name in ("_confirm_first_download", "_superseded_on_disk",
+                 "_remove_superseded", "_parse_model_label"):
+        setattr(_DownloadHost, name, getattr(TranscriberApp, name))
+
+
+_bind_download_methods()
+
+TURBO = "ivrit-ai/whisper-large-v3-turbo-ct2"
+TURBO_HUB_LABEL = "★ ivrit-ai turbo v3 [hub] — Hebrew · 1.6 GB"
+OLD_SPEC = "ivrit-ai/whisper-large-v3-ct2"
+
+
+class TestConfirmFirstDownload:
+    def test_a_cached_model_is_never_announced(self):
+        host = _DownloadHost("ivrit-ai turbo v3 [local] — Hebrew · 1.6 GB", TURBO)
+        assert host._confirm_first_download() is True
+        assert host.asked == []
+
+    def test_asks_once_per_model_then_stays_quiet(self):
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        with patch("hebrewscribe.app.cached_model_dir", return_value=None):
+            assert host._confirm_first_download() is True
+            assert host._confirm_first_download() is True
+        assert len(host.asked) == 1
+        assert host.config_data["download_confirmed_models"] == [TURBO]
+
+    def test_declining_leaves_the_model_unconfirmed(self):
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        host.answer = False
+        with patch("hebrewscribe.app.cached_model_dir", return_value=None):
+            assert host._confirm_first_download() is False
+        assert host.config_data["download_confirmed_models"] == []
+
+    def test_passes_the_name_and_size_through(self):
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        with patch("hebrewscribe.app.cached_model_dir", return_value=None):
+            host._confirm_first_download()
+        friendly, size_str, superseded = host.asked[0]
+        assert friendly == "ivrit-ai turbo v3"
+        assert size_str == "1.6 GB"
+        assert superseded == []
+
+    def test_offers_a_superseded_model_for_removal(self):
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        fake_dir = Path("/cache/models--ivrit-ai--whisper-large-v3-ct2")
+        with patch("hebrewscribe.app.cached_model_dir",
+                   side_effect=lambda spec: fake_dir if spec == OLD_SPEC else None), \
+             patch("hebrewscribe.app.dir_size_bytes", return_value=3_087_280_000):
+            host._confirm_first_download()
+        superseded = host.asked[0][2]
+        assert [e["spec"] for e in superseded] == [OLD_SPEC]
+        assert superseded[0]["name"] == "ivrit-ai large-v3"
+        assert superseded[0]["bytes"] == 3_087_280_000
+
+    def test_a_user_managed_model_is_never_offered_for_removal(self):
+        """cached_model_dir reports nothing outside a known cache root."""
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        with patch("hebrewscribe.app.cached_model_dir", return_value=None):
+            host._confirm_first_download()
+        assert host.asked[0][2] == []
+
+
+class TestRemoveSuperseded:
+    def _entry(self):
+        return [{"spec": OLD_SPEC, "name": "ivrit-ai large-v3",
+                 "bytes": 3_087_280_000}]
+
+    def test_reports_the_measured_space_freed(self):
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        with patch("hebrewscribe.app.delete_cached_model",
+                   return_value=3_087_280_000):
+            host._remove_superseded(self._entry())
+        assert any("3.1 GB" in msg for _lvl, msg in host.logged)
+        assert not [lvl for lvl, _m in host.logged if lvl == "warning"]
+
+    def test_confirms_a_removal_whose_size_is_unknown(self):
+        """Say the model went, without naming a figure that was not measured."""
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        with patch("hebrewscribe.app.delete_cached_model", return_value=0):
+            host._remove_superseded(self._entry())
+        messages = [msg for _lvl, msg in host.logged]
+        assert len(messages) == 1
+        assert "Removed 1 model" in messages[0]
+        assert "freeing" not in messages[0]
+        assert not [lvl for lvl, _m in host.logged if lvl == "warning"]
+
+    def test_claims_nothing_when_the_removal_fails(self):
+        """A locked file is ordinary — say so, never report space not freed."""
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        with patch("hebrewscribe.app.delete_cached_model", return_value=None):
+            host._remove_superseded(self._entry())
+        assert not [msg for _l, msg in host.logged if "freeing" in msg]
+        warnings = [msg for lvl, msg in host.logged if lvl == "warning"]
+        assert len(warnings) == 1
+        assert "ivrit-ai large-v3" in warnings[0]
+
+    def test_reports_a_partial_removal_honestly(self):
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        entries = self._entry() + [{"spec": "ivrit-ai/whisper-large-v2-ct2",
+                                    "name": "ivrit-ai large-v2",
+                                    "bytes": 3_087_280_000}]
+        with patch("hebrewscribe.app.delete_cached_model",
+                   side_effect=[3_087_280_000, None]):
+            host._remove_superseded(entries)
+        freed = [msg for _l, msg in host.logged if "freeing" in msg]
+        assert len(freed) == 1
+        assert "1 model" in freed[0]
+        assert [lvl for lvl, _m in host.logged].count("warning") == 1
+
+
+# ---------------------------------------------------------------------------
 # Re-picking a model whose label stopped existing
 # ---------------------------------------------------------------------------
 
@@ -612,9 +748,6 @@ class _RefreshHost:
 
 for _name in ("refresh_models", "_parse_model_label"):
     setattr(_RefreshHost, _name, getattr(TranscriberApp, _name))
-
-
-TURBO_HUB_LABEL = "★ ivrit-ai turbo v3 [hub] — Hebrew · 1.6 GB"
 
 
 # What the cache holds after a user takes the prompt's default "Download"

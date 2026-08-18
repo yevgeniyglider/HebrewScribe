@@ -18,6 +18,7 @@ from hebrewscribe.worker import (
     _is_ct2_corruption_error, _find_hf_cache_dir,
     _model_bin_status, _download_with_progress, _discard_short_model_bin,
     _MIN_MODEL_BIN_BYTES, _locked_model_bin, _purge_and_reload,
+    cached_model_dir, delete_cached_model,
 )
 
 
@@ -1092,6 +1093,112 @@ class TestFindHfCacheDir(unittest.TestCase):
     def test_local_path_outside_hf_cache(self):
         result = _find_hf_cache_dir("/usr/local/models/my_model")
         self.assertIsNone(result)
+
+
+class TestCachedModelDir(unittest.TestCase):
+    """Only a directory inside a known cache root may be reported."""
+
+    def test_reports_an_existing_cache_directory(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_dir = Path(tmpdir) / "models--ivrit-ai--whisper-large-v3-ct2"
+            cache_dir.mkdir()
+            with patch("hebrewscribe.models.get_cache_dirs",
+                       return_value=[Path(tmpdir)]):
+                self.assertEqual(
+                    cached_model_dir("ivrit-ai/whisper-large-v3-ct2"),
+                    cache_dir)
+
+    def test_reports_nothing_when_the_model_is_absent(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch("hebrewscribe.models.get_cache_dirs",
+                       return_value=[Path(tmpdir)]):
+                self.assertIsNone(
+                    cached_model_dir("ivrit-ai/whisper-large-v3-ct2"))
+
+    def test_reports_nothing_for_a_user_managed_directory(self):
+        """A model the user placed themselves is never offered for removal."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model_dir = Path(tmpdir) / "my-hebrew-model"
+            model_dir.mkdir()
+            (model_dir / "model.bin").write_bytes(b"x")
+            self.assertIsNone(cached_model_dir(str(model_dir)))
+
+
+class TestDeleteCachedModel(unittest.TestCase):
+    """Removal covers the whole repository directory and reports measured bytes."""
+
+    @staticmethod
+    def _cache(tmpdir, blob_size, link=False):
+        """Build models--org--name/{blobs,snapshots/<rev>} as a real HF cache."""
+        cache_dir = Path(tmpdir) / "models--ivrit-ai--whisper-large-v3-ct2"
+        blobs = cache_dir / "blobs"
+        snapshot = cache_dir / "snapshots" / "abc123"
+        blobs.mkdir(parents=True)
+        snapshot.mkdir(parents=True)
+        blob = blobs / "deadbeef"
+        blob.write_bytes(b"x" * blob_size)
+        if link:
+            (snapshot / "model.bin").symlink_to(blob)
+        else:
+            blob.rename(snapshot / "model.bin")
+        return cache_dir, snapshot
+
+    def test_removes_the_repository_directory_and_reports_bytes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_dir, _snapshot = self._cache(tmpdir, 4096)
+            with patch("hebrewscribe.models.get_cache_dirs",
+                       return_value=[Path(tmpdir)]):
+                freed = delete_cached_model("ivrit-ai/whisper-large-v3-ct2")
+            self.assertEqual(freed, 4096)
+            self.assertFalse(cache_dir.exists())
+
+    @unittest.skipUnless(SYMLINKS_AVAILABLE, NEEDS_SYMLINKS)
+    def test_removes_the_blobs_a_snapshot_only_points_at(self):
+        """The snapshot entry is a link; the bytes live in blobs/.
+
+        Deleting the snapshot alone would free almost nothing wherever symlinks
+        work, and everything on a Windows cache where the blob was moved in —
+        the same file would pass on one machine and fail on the other. Removing
+        the repository directory is the only target that covers both.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_dir, snapshot = self._cache(tmpdir, 8192, link=True)
+            self.assertTrue((snapshot / "model.bin").is_symlink())
+            with patch("hebrewscribe.models.get_cache_dirs",
+                       return_value=[Path(tmpdir)]):
+                freed = delete_cached_model("ivrit-ai/whisper-large-v3-ct2")
+            self.assertEqual(freed, 8192)
+            self.assertFalse(cache_dir.exists())
+
+    def test_an_unmeasurable_directory_still_counts_as_removed(self):
+        """Zero bytes, not None: the removal happened, only the size is unknown."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_dir, _snapshot = self._cache(tmpdir, 4096)
+            with patch("hebrewscribe.models.get_cache_dirs",
+                       return_value=[Path(tmpdir)]), \
+                 patch("hebrewscribe.models.dir_size_bytes", return_value=None):
+                freed = delete_cached_model("ivrit-ai/whisper-large-v3-ct2")
+            self.assertEqual(freed, 0)
+            self.assertFalse(cache_dir.exists())
+
+    def test_reports_nothing_when_the_directory_survives(self):
+        """A locked file is ordinary; the caller must not claim freed space."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_dir, _snapshot = self._cache(tmpdir, 4096)
+            with patch("hebrewscribe.models.get_cache_dirs",
+                       return_value=[Path(tmpdir)]), \
+                 patch(f"{WORKER_MODULE}.shutil.rmtree"):
+                freed = delete_cached_model("ivrit-ai/whisper-large-v3-ct2")
+            self.assertIsNone(freed)
+            self.assertTrue(cache_dir.exists())
+
+    def test_reports_nothing_for_a_user_managed_directory(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model_dir = Path(tmpdir) / "my-hebrew-model"
+            model_dir.mkdir()
+            (model_dir / "model.bin").write_bytes(b"x" * 4096)
+            self.assertIsNone(delete_cached_model(str(model_dir)))
+            self.assertTrue(model_dir.exists())
 
 
 class TestModelCorruptionRecovery(unittest.TestCase):

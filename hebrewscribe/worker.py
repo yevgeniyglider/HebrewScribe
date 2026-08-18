@@ -499,6 +499,50 @@ def _find_hf_cache_dir(model_spec: str) -> Optional[Path]:
     return None
 
 
+def cached_model_dir(model_spec: str) -> Optional[Path]:
+    """Return the HuggingFace cache directory holding *model_spec*, if any.
+
+    Only a directory inside a known cache root qualifies. A model the user
+    manages themselves is never reported, so nothing offers to remove it.
+    """
+    cache_dir = _find_hf_cache_dir(model_spec)
+    if cache_dir is not None and cache_dir.is_dir():
+        return cache_dir
+    return None
+
+
+def delete_cached_model(model_spec: str) -> Optional[int]:
+    """Remove *model_spec* from the HuggingFace cache. Returns bytes freed.
+
+    Removes the whole ``models--org--name`` directory rather than the snapshot
+    inside it. Wherever symlinks work, a snapshot entry only points at
+    ``blobs/<etag>``, which holds the real bytes, so deleting the snapshot frees
+    almost nothing; on Windows without symlink privileges the blob was moved
+    into the snapshot instead. Only the repository directory covers both.
+
+    Returns ``None`` — and reports nothing to the caller — when there is
+    nothing to remove, when the model sits outside a known cache root, or when
+    the directory survives the attempt. A locked file is ordinary here, so the
+    size is measured first and the outcome checked afterwards: the caller may
+    state the space freed only when it actually was. ``0`` means the directory
+    is gone but its size could not be measured, which is a removal and not a
+    failure; ``None`` is reserved for a removal that did not happen.
+    """
+    from hebrewscribe.models import dir_size_bytes
+
+    cache_dir = cached_model_dir(model_spec)
+    if cache_dir is None:
+        return None
+
+    freed = dir_size_bytes(cache_dir)
+    shutil.rmtree(str(cache_dir), ignore_errors=True)
+    if cache_dir.exists():
+        logger.warning("Cached model could not be fully removed: %s", cache_dir)
+        return None
+    logger.info("Removed cached model %s (%s bytes)", cache_dir, freed)
+    return freed if freed is not None else 0
+
+
 def _purge_and_reload(host: WorkerHost, opts: RunOptions):
     """Delete a corrupt model cache, re-download, and reload.
 

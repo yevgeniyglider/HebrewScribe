@@ -2,6 +2,7 @@
 
 import logging
 import os
+import stat
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -22,6 +23,14 @@ FASTER_WHISPER_MODELS = [
     "Systran/faster-distil-whisper-large-v3",
     "Systran/faster-whisper-large-v3",
 ]
+
+# Models HebrewScribe no longer uses, mapped to the model that replaced them.
+# They stay in KNOWN_MODELS below so a copy already on disk keeps its name and
+# size in the UI, and they are never offered for download or auto-selected.
+SUPERSEDED_MODELS: Dict[str, str] = {
+    "ivrit-ai/whisper-large-v3-ct2": "ivrit-ai/whisper-large-v3-turbo-ct2",
+    "ivrit-ai/whisper-large-v2-ct2": "ivrit-ai/whisper-large-v3-turbo-ct2",
+}
 
 # Bumped whenever the model chosen for a language changes. The GUI stores its
 # own pick per language as a display label, which is not a stable identifier,
@@ -103,7 +112,9 @@ RECOMMENDED_MODEL: Dict[str, str] = {
     "zh": "whisper large-v3",
 }
 
-# Approximate model sizes in GB (for display).  Key = friendly name or raw name.
+# Download size of each model, decimal GB, for display. Key = friendly name or
+# raw name. Decimal is also what format_gb() below reports, so a table entry and
+# a measured folder never disagree.
 MODEL_SIZES: Dict[str, str] = {
     "ivrit-ai turbo v3": "1.6 GB",
     "ivrit-ai large-v3": "3.1 GB",
@@ -194,6 +205,15 @@ def model_lang(label: str) -> Optional[str]:
     return _infer_lang(label)
 
 
+def superseded_by(model_spec: str) -> List[str]:
+    """Return the repo IDs that *model_spec* replaced.
+
+    Used to offer the disk space back: an install that has been through an
+    earlier version may still hold a model nothing will load again.
+    """
+    return [old for old, new in SUPERSEDED_MODELS.items() if new == model_spec]
+
+
 def get_cache_dirs() -> List[Path]:
     candidates = []
 
@@ -265,16 +285,53 @@ def _looks_like_ct2_model_dir(path: Path) -> bool:
     return has_model and has_config
 
 
+def dir_size_bytes(path: Path) -> Optional[int]:
+    """Return the total size of the files under *path*, or None on error.
+
+    Each underlying file counts once. A HuggingFace cache reaches the same bytes
+    by two names — ``blobs/<etag>`` and the ``snapshots/<rev>`` entry pointing at
+    it — so counting directory entries would double the figure for a whole
+    repository directory, while ignoring links would report nothing for a
+    snapshot directory on its own. Device and inode tell the two names apart.
+    """
+    seen = set()
+    total = 0
+    try:
+        entries = path.rglob("*")
+        for entry in entries:
+            try:
+                info = entry.stat()
+            except OSError:
+                continue  # broken link, or vanished mid-walk
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            # A stat that could not open the file reports inode 0 (Windows,
+            # where another program may hold model.bin). Zero identifies no
+            # file, so those entries are counted rather than deduplicated —
+            # counting one twice beats collapsing every locked file into one.
+            if info.st_ino:
+                key = (info.st_dev, info.st_ino)
+                if key in seen:
+                    continue
+                seen.add(key)
+            total += info.st_size
+    except OSError:
+        logger.debug("Could not measure %s", path, exc_info=True)
+        return None
+    return total
+
+
+def format_gb(num_bytes: int) -> str:
+    """Format *num_bytes* as 'X.X GB', decimal, matching MODEL_SIZES."""
+    return f"{num_bytes / 1_000_000_000:.1f} GB"
+
+
 def _dir_size_gb(path: Path) -> Optional[str]:
     """Return total size of files in *path* formatted as 'X.X GB', or None."""
-    try:
-        total = sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
-        gb = total / (1024 ** 3)
-        if gb >= 0.01:
-            return f"{gb:.1f} GB"
-    except OSError:
-        pass
-    return None
+    total = dir_size_bytes(path)
+    if total is None or total < 10_000_000:
+        return None
+    return format_gb(total)
 
 
 def detect_faster_whisper_local_models(extra_roots: List[str]) -> List[Tuple[str, str]]:
