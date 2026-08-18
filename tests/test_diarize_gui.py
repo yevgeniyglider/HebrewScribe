@@ -96,6 +96,8 @@ class _ReadinessHarness:
         self.readiness_label = _FakeLabel()
         self.start_button = object()
         self.enabled_calls = []
+        self._recording_locked = False
+        self._recorder = None
 
     def _set_button_enabled(self, btn, enabled):
         self.enabled_calls.append(enabled)
@@ -111,6 +113,7 @@ class _FakeLabel:
 
 _ReadinessHarness._check_readiness = TranscriberApp._check_readiness
 _ReadinessHarness._run_active = TranscriberApp._run_active
+_ReadinessHarness._recording_active = TranscriberApp._recording_active
 
 
 class TestReadiness:
@@ -134,6 +137,15 @@ class TestReadiness:
         h.diarize_var = _FakeVar(True)
         h._check_readiness()
         assert h.readiness_var.get() == ""
+
+    def test_dictation_lock_outranks_readiness(self):
+        """Clearing "Identify speakers" for dictation fires the readiness
+        trace. If readiness answered, it would re-enable the Start button that
+        dictation had just frozen, and a batch could start over a live mic."""
+        h = _ReadinessHarness()
+        h._recording_locked = True
+        h._check_readiness()
+        assert h.enabled_calls == []
 
     def test_num_speakers_validation(self):
         h = _ReadinessHarness()
@@ -186,6 +198,7 @@ class _ConfigHarness:
         self.diarize_var = _FakeVar(False)
         self.num_speakers_var = _FakeVar("0")
         self.diarize_device_var = _FakeVar("auto")
+        self._diarize_before_recording = None
         self.saved = False
 
     def save_config(self):
@@ -193,6 +206,17 @@ class _ConfigHarness:
 
 
 _ConfigHarness.save_config_from_ui = TranscriberApp.save_config_from_ui
+_ConfigHarness._set_recording_locked = TranscriberApp._set_recording_locked
+
+
+class _FakeCheck:
+    """A ttk.Checkbutton stand-in that only remembers its state."""
+
+    def __init__(self):
+        self.state = "normal"
+
+    def configure(self, **kwargs):
+        self.state = kwargs.get("state", self.state)
 
 
 class TestConfigPersistence:
@@ -222,6 +246,67 @@ class TestConfigPersistence:
         assert loaded["last_diarize"] is True
         assert loaded["last_num_speakers"] == 3
         assert loaded["diarize_device"] == "cpu"
+
+
+class TestDictationHoldsSpeakerIdentificationOff:
+    """Live dictation has no speaker pass, so the checkbox must not invite one."""
+
+    def _harness(self, ticked):
+        h = _ConfigHarness()
+        h.diarize_var = _FakeVar(ticked)
+        h.diarize_check = _FakeCheck()
+        h.start_button = object()
+        h.start_enabled = []
+        h._recording_locked = False
+        h._recorder = None
+        h._run_locked = False
+        h.worker_thread = None
+        h._set_button_enabled = lambda btn, on: h.start_enabled.append(on)
+        h._check_readiness = lambda: h.start_enabled.append(True)
+        return h
+
+    def test_recording_clears_and_disables_the_box(self):
+        h = self._harness(True)
+        h._set_recording_locked(True)
+        assert h.diarize_var.get() is False
+        assert h.diarize_check.state == "disabled"
+
+    def test_one_owner_freezes_start_with_the_box(self):
+        """Both controls dictation holds move together, through one call."""
+        h = self._harness(True)
+        h._set_recording_locked(True)
+        assert h.start_enabled == [False]
+        h._set_recording_locked(False)
+        assert h.start_enabled == [False, True]
+
+    def test_stopping_puts_the_setting_back(self):
+        h = self._harness(True)
+        h._set_recording_locked(True)
+        h._set_recording_locked(False)
+        assert h.diarize_var.get() is True
+        assert h.diarize_check.state == "normal"
+
+    def test_the_cleared_box_is_never_persisted(self):
+        """Quitting mid-dictation must not save the box the app itself cleared."""
+        h = self._harness(True)
+        h._set_recording_locked(True)
+        h.save_config_from_ui()
+        assert h.config_data["last_diarize"] is True
+
+    def test_the_preference_survives_a_repeated_lock(self):
+        h = self._harness(True)
+        h._set_recording_locked(True)
+        h._set_recording_locked(True)
+        h._set_recording_locked(False)
+        assert h.diarize_var.get() is True
+
+    def test_no_checkbox_means_nothing_to_hold(self):
+        """The control is absent when the diarization engine is not installed."""
+        h = self._harness(False)
+        h.diarize_check = None
+        h._set_recording_locked(True)
+        h._set_recording_locked(False)
+        assert h.diarize_var.get() is False
 
 
 class TestDeviceDisplayMapping:

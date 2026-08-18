@@ -266,6 +266,10 @@ class TranscriberApp(tk.Tk):
 
         # Live recording state
         self._recorder = None  # LiveRecorder instance (created on first use)
+        # The "Identify speakers" preference, held while dictation clears the
+        # checkbox. None whenever the microphone is not live.
+        self._diarize_before_recording: Optional[bool] = None
+        self._recording_locked: bool = False
 
         self.file_paths: List[str] = []
         self._queue_lock = threading.Lock()  # guards file_paths access between GUI and worker
@@ -1342,7 +1346,7 @@ class TranscriberApp(tk.Tk):
                 parent=self,
             ):
                 return
-        if self._recorder is not None and self._recorder.is_recording():
+        if self._recorder is not None:
             # wait=False: never join recorder threads on the main thread
             # while closing — they are daemons, process exit reaps them.
             self._recorder.stop(wait=False)
@@ -3244,6 +3248,17 @@ class TranscriberApp(tk.Tk):
         return bool(self._run_locked
                     or (self.worker_thread and self.worker_thread.is_alive()))
 
+    def _recording_active(self) -> bool:
+        """Single source of truth for "live dictation is in progress".
+
+        Not derived from the recorder alone: it has not been constructed yet
+        when the controls are frozen, and is already cleared when they are
+        released. Mirrors _run_active() for the same reason.
+        """
+        return bool(self._recording_locked
+                    or (self._recorder is not None
+                        and self._recorder.is_recording()))
+
     def _set_run_locked(self, locked: bool) -> None:
         """Freeze/unfreeze every control that must not be used mid-run.
 
@@ -3313,8 +3328,8 @@ class TranscriberApp(tk.Tk):
 
     def _check_readiness(self) -> None:
         """Evaluate whether the app is ready to start, update label and button state."""
-        if self._run_active():
-            return  # don't overwrite running-state controls
+        if self._run_active() or self._recording_active():
+            return  # don't overwrite the controls a live mode is holding
 
         issues: List[str] = []
 
@@ -4017,7 +4032,7 @@ class TranscriberApp(tk.Tk):
         if self._run_active():
             messagebox.showinfo("Already running", "A transcription job is already running.")
             return None
-        if self._recorder is not None and self._recorder.is_recording():
+        if self._recording_active():
             messagebox.showinfo("Recording active", "Stop the live recording first.")
             return None
 
@@ -4418,7 +4433,7 @@ class TranscriberApp(tk.Tk):
                 self.record_button.pack(side="left", padx=(0, 8), after=self.start_button)
         else:
             # Stop any active recording
-            if self._recorder is not None and self._recorder.is_recording():
+            if self._recording_active():
                 self._stop_recording()
             # Hide recording panel if visible, restore idle panel
             if self._recording_panel.winfo_manager():
@@ -4433,7 +4448,7 @@ class TranscriberApp(tk.Tk):
 
     def _toggle_recording(self) -> None:
         """Start or stop live recording."""
-        if self._recorder is not None and self._recorder.is_recording():
+        if self._recording_active():
             self._stop_recording()
         else:
             self._start_recording()
@@ -4477,23 +4492,65 @@ class TranscriberApp(tk.Tk):
             )
             self.record_button._btn_colors = self._BTN_STYLES["destructive"]
 
-        # Disable start button during recording
-        self._set_button_enabled(self.start_button, False)
+        self._set_recording_locked(True)
 
         # Update right panel heading
         self._run_subtitle.configure(text="Live speech-to-text")
 
         self._rec_status_var.set("Starting...")
 
-        # Create and start recorder
-        self._recorder = LiveRecorder(
-            event_callback=self.post_event,
-            language=language,
-            model_spec=model_spec,
-            device=device,
-            compute_type=compute_type,
-        )
-        self._recorder.start()
+        # Create and start recorder. The controls are already frozen, and the
+        # freeze is a stored flag rather than something derived from the
+        # recorder — so a failure here has to release it, or the Start button
+        # and "Identify speakers" stay dead for the rest of the session.
+        try:
+            self._recorder = LiveRecorder(
+                event_callback=self.post_event,
+                language=language,
+                model_spec=model_spec,
+                device=device,
+                compute_type=compute_type,
+            )
+            self._recorder.start()
+        except Exception:
+            self._recorder = None
+            self._set_recording_locked(False)
+            raise
+
+    def _set_recording_locked(self, locked: bool) -> None:
+        """Freeze/unfreeze every control that must not be used while dictating.
+
+        The one owner of that question, so a control added later has somewhere
+        to join instead of deciding for itself.
+
+        "Identify speakers" is cleared as well as disabled: dictation
+        transcribes the microphone directly and carries no speaker pass, so a
+        ticked box there promises something the feature cannot do. The user's
+        own setting is put back when dictation ends, and save_config_from_ui
+        persists the held value, so quitting mid-dictation keeps the preference.
+
+        The flag is raised before the box is cleared: that write fires the
+        readiness trace, and _check_readiness would otherwise re-enable the
+        Start button this call had just frozen.
+        """
+        self._recording_locked = locked
+        if locked:
+            self._set_button_enabled(self.start_button, False)
+        if self.diarize_check is not None:
+            if locked:
+                if self._diarize_before_recording is None:
+                    self._diarize_before_recording = self.diarize_var.get()
+                self.diarize_var.set(False)
+                self.diarize_check.configure(state="disabled")
+            else:
+                if self._diarize_before_recording is not None:
+                    self.diarize_var.set(self._diarize_before_recording)
+                    self._diarize_before_recording = None
+                self.diarize_check.configure(state="normal")
+        if not locked:
+            # Readiness has the only say on Start once dictation releases it:
+            # it may still be legitimately disabled, e.g. with an empty queue.
+            self._check_readiness()
 
     def _stop_recording(self) -> None:
         """Stop live recording without blocking the GUI.
@@ -5277,13 +5334,13 @@ class TranscriberApp(tk.Tk):
                 )
                 self.record_button._btn_colors = colors
                 self._set_button_enabled(self.record_button, True)
-            self._check_readiness()
-            # Every non-error status is stale once recording has stopped. The
-            # old exact match on ("Stopping...", "Starting...") missed the
-            # ordinary case: a segment still transcribing at Stop left a red
-            # "● Transcribing…" on screen forever, with the app fully idle.
-            # An error is the one status worth keeping, so it is read off the
-            # label's own colour rather than re-matched by text.
+            self._set_recording_locked(False)
+            # Every non-error status is stale once recording has stopped —
+            # including "● Transcribing…" from a segment still in flight at
+            # Stop, which would otherwise stay on screen over an idle app. An
+            # error is the one status worth keeping, so it is recognised by the
+            # label's own colour: matching status text would have to enumerate
+            # every transient phrase, and miss any added later.
             showing_error = (str(self._rec_status_label.cget("foreground"))
                              == str(self.CLR_ERROR_FG))
             if not showing_error:
@@ -5811,7 +5868,11 @@ class TranscriberApp(tk.Tk):
         self.config_data["last_formats"] = [fmt for fmt, var in self.format_vars.items() if var.get()]
         self.config_data["prevent_sleep"] = self.prevent_sleep_var.get()
         self.config_data["experimental_recording"] = self._experimental_recording_var.get()
-        self.config_data["last_diarize"] = self.diarize_var.get()
+        # Live dictation clears the checkbox for its duration; the held
+        # preference is what belongs in the config, not the cleared box.
+        self.config_data["last_diarize"] = (
+            self.diarize_var.get() if self._diarize_before_recording is None
+            else self._diarize_before_recording)
         try:
             self.config_data["last_num_speakers"] = int(
                 self.num_speakers_var.get())
