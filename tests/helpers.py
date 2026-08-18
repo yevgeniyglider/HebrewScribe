@@ -1,7 +1,30 @@
 """Shared test utilities: MockApp and helpers used across test modules."""
 
 import queue
+import tempfile
 import threading
+from pathlib import Path
+
+
+def symlinks_available():
+    """Whether this process may create symlinks.
+
+    Creating one is a privileged operation on Windows unless Developer Mode is
+    enabled, so layout tests that need a real link are skipped rather than
+    failed where the privilege is absent.
+    """
+    with tempfile.TemporaryDirectory() as tmpdir:
+        target = Path(tmpdir) / "target"
+        target.write_bytes(b"")
+        try:
+            (Path(tmpdir) / "link").symlink_to(target)
+        except (OSError, NotImplementedError):
+            return False
+    return True
+
+
+SYMLINKS_AVAILABLE = symlinks_available()
+NEEDS_SYMLINKS = "creating a symlink requires a privilege this runner lacks"
 
 
 class MockApp:

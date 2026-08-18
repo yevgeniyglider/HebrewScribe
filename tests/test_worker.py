@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from tests.helpers import MockApp
+from tests.helpers import MockApp, NEEDS_SYMLINKS, SYMLINKS_AVAILABLE
 
 from hebrewscribe.worker import (
     RunOptions, run_transcription_worker,
@@ -725,27 +725,6 @@ class TestModelBinStatus(unittest.TestCase):
             self.assertIn("too small", detail)
 
 
-def _symlinks_available():
-    """Whether this process may create symlinks.
-
-    Creating one is a privileged operation on Windows unless Developer Mode is
-    enabled, so the layout tests that need a real link are skipped rather than
-    failed where the privilege is absent.
-    """
-    with tempfile.TemporaryDirectory() as tmpdir:
-        target = Path(tmpdir) / "target"
-        target.write_bytes(b"")
-        try:
-            (Path(tmpdir) / "link").symlink_to(target)
-        except (OSError, NotImplementedError):
-            return False
-    return True
-
-
-_SYMLINKS_AVAILABLE = _symlinks_available()
-_NEEDS_SYMLINKS = "creating a symlink requires a privilege this runner lacks"
-
-
 class TestDiscardShortModelBin(unittest.TestCase):
     """A truncated model.bin must be removed; a complete one never is."""
 
@@ -790,7 +769,7 @@ class TestDiscardShortModelBin(unittest.TestCase):
         (snapshot / "model.bin").symlink_to(blob)
         return snapshot, blob
 
-    @unittest.skipUnless(_SYMLINKS_AVAILABLE, _NEEDS_SYMLINKS)
+    @unittest.skipUnless(SYMLINKS_AVAILABLE, NEEDS_SYMLINKS)
     def test_removes_the_blob_behind_a_hf_symlink(self):
         """Deleting only the link leaves the short blob, and huggingface_hub
         re-links it instead of downloading, so the retry transfers nothing."""
@@ -802,7 +781,7 @@ class TestDiscardShortModelBin(unittest.TestCase):
             self.assertFalse(blob.exists(),
                              "the blob holding the real bytes must go too")
 
-    @unittest.skipUnless(_SYMLINKS_AVAILABLE, _NEEDS_SYMLINKS)
+    @unittest.skipUnless(SYMLINKS_AVAILABLE, NEEDS_SYMLINKS)
     def test_keeps_full_size_blob_behind_a_symlink(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             snapshot, blob = self._hf_cache_layout(
