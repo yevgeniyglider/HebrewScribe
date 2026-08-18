@@ -250,61 +250,179 @@ class TestPresetOrthogonality:
 
 
 class _FakeText:
-    """Records the tk.Text calls the preview handlers make."""
+    """A tk.Text stand-in that keeps the buffer the handler builds.
+
+    The preview handler appends each line once and never rewrites one, so the
+    value of this fake is that `content` accumulates exactly what the pane would
+    show and the recorded `calls` expose how it got there. It resolves the
+    indices the handler passes: "end" and "line.column".
+    """
 
     def __init__(self):
         self.calls = []
         self.content = ""
 
+    def _offset(self, index):
+        if index in ("end", "end-1c"):
+            return len(self.content)
+        line, col = (int(part) for part in index.split("."))
+        offset = 0
+        for _ in range(line - 1):
+            offset = self.content.index("\n", offset) + 1
+        return offset + col
+
     def delete(self, start, end):
         self.calls.append(("delete", start, end))
-        self.content = ""
+        lo, hi = self._offset(start), self._offset(end)
+        self.content = self.content[:lo] + self.content[hi:]
 
     def insert(self, index, text, tag=None):
         self.calls.append(("insert", index, text, tag))
-        self.content += text
+        offset = self._offset(index)
+        self.content = self.content[:offset] + text + self.content[offset:]
 
     def see(self, index):
         self.calls.append(("see", index))
 
 
-class TestPreviewReplaceHandler:
+RLM = chr(0x200F)
+
+
+class TestStreamedPreviewHandler:
+    """The preview grows one paragraph per speaker as segments arrive."""
+
     class _Harness:
         _get_preview_text_tag = TranscriberApp._get_preview_text_tag
         _bidi_display = staticmethod(TranscriberApp._bidi_display)
+        _append_preview = TranscriberApp._append_preview
+        _set_preview_placeholder = TranscriberApp._set_preview_placeholder
 
         def __init__(self, lang="he"):
             self.language_var = _FakeVar(lang)
             self.preview_text = _FakeText()
-            self.preview_text.content = "streamed line 1\nstreamed line 2\n"
+            self._preview_has_content = False
+            self._preview_labeled = False
+            self._segments_done = 0
+            self._words_transcribed = 0
 
-    def test_replaces_streamed_text_with_labeled(self):
+        def feed(self, text, speaker_label=None, new_turn=True,
+                 segment_advance=True):
+            TranscriberApp._handle_event(self, "preview", {
+                "text": text, "speaker_label": speaker_label,
+                "new_turn": new_turn, "segment_advance": segment_advance})
+
+        def plain(self):
+            """Pane text with the RTL direction marks stripped."""
+            return self.preview_text.content.replace(RLM, "")
+
+    def test_matches_the_written_transcript(self):
+        """The pane must show the same paragraphs write_txt puts in the .txt.
+
+        The pane keeps each segment on its own line where the file joins a
+        turn into one run of text, so the comparison folds those line breaks
+        back into spaces. Everything else — labels, turn order, blank-line
+        separation — must match exactly.
+        """
+        from hebrewscribe.outputs import format_speaker_transcript
+
+        segments = [
+            {"start": 0.0, "end": 1.0, "text": "שלום", "speaker": "S0"},
+            {"start": 1.0, "end": 2.0, "text": "מה נשמע", "speaker": "S0"},
+            {"start": 2.0, "end": 3.0, "text": "בסדר", "speaker": "S1"},
+        ]
+        speakers = {"S0": "דובר 1", "S1": "דובר 2"}
+
         h = self._Harness()
-        TranscriberApp._handle_event(
-            h, "preview_replace",
-            {"text": "דובר 1:\nשלום", "language": "he"})
-        # RTL display wraps each line in invisible RLM marks so trailing
-        # punctuation renders on the correct (left) side.
-        rlm = chr(0x200F)
-        assert h.preview_text.content == (
-            f"{rlm}דובר 1:{rlm}\n{rlm}שלום{rlm}\n")
-        ops = [c[0] for c in h.preview_text.calls]
-        assert ops == ["delete", "insert", "see"]
-        # Hebrew UI language → rtl tag on the inserted text
-        assert h.preview_text.calls[1][3] == "rtl"
+        h.feed("שלום", "דובר 1", new_turn=True)
+        h.feed("מה נשמע", "דובר 1", new_turn=False)
+        h.feed("בסדר", "דובר 2", new_turn=True)
+
+        def paragraphs(rendered):
+            return [" ".join(block.splitlines())
+                    for block in rendered.strip("\n").split("\n\n")]
+
+        assert paragraphs(h.plain()) == paragraphs(
+            format_speaker_transcript(segments, speakers))
+
+    def test_same_speaker_continues_under_one_label(self):
+        h = self._Harness()
+        h.feed("shalom", "דובר 1", new_turn=True)
+        h.feed("ma nishma", "דובר 1", new_turn=False)
+        # One label, one paragraph, each segment on its own line — and no
+        # blank line between them, which is what separates the next speaker.
+        assert h.plain() == "דובר 1:\nshalom\nma nishma\n"
+
+    def test_a_long_turn_never_rewrites_an_existing_line(self):
+        """Cost per segment must not depend on how long the turn already is:
+        a line that grows without bound costs seconds per update to re-lay-out,
+        and one turn can span a whole lecture."""
+        h = self._Harness()
+        h.feed("first", "דובר 1", new_turn=True)
+        h.feed("second", "דובר 1", new_turn=False)
+        h.feed("third", "דובר 1", new_turn=False)
+        assert [c[0] for c in h.preview_text.calls].count("delete") == 1
+        assert h.plain() == "דובר 1:\nfirst\nsecond\nthird\n"
+
+    def test_rtl_marks_wrap_the_whole_paragraph_once(self):
+        """Each rendered line carries exactly one RLM pair. Appending
+        pre-wrapped fragments mid-line would leave marks inside the text."""
+        h = self._Harness()
+        h.feed("shalom", "דובר 1", new_turn=True)
+        h.feed("ma nishma", "דובר 1", new_turn=False)
+        for line in h.preview_text.content.splitlines():
+            assert line.count(RLM) == 2
+            assert line.startswith(RLM) and line.endswith(RLM)
+
+    def test_unlabeled_text_renders_without_a_label_line(self):
+        h = self._Harness(lang="en")
+        h.feed("hello there", None, new_turn=True)
+        assert h.plain() == "hello there\n"
+        tags = [c[3] for c in h.preview_text.calls if c[0] == "insert"]
+        assert tags == ["ltr"]
+
+    def test_a_run_without_speakers_stays_a_list_of_lines(self):
+        """No speaker information means no turns, so no blank lines.
+
+        Every segment of such a run opens its own paragraph, and a separator
+        between them would double-space the whole pane.
+        """
+        h = self._Harness(lang="en")
+        TranscriberApp._handle_event(h, "preview", {"text": "first segment"})
+        TranscriberApp._handle_event(h, "preview", {"text": "second segment"})
+        assert h.plain() == "first segment\nsecond segment\n"
+
+    def test_a_speaker_turn_after_unlabeled_text_is_separated(self):
+        """Diarized runs still get their blank line, labels or not."""
+        h = self._Harness(lang="en")
+        h.feed("unattributed", None, new_turn=True)
+        h.feed("hello", "Speaker 1", new_turn=True)
+        assert h.plain() == "unattributed\n\nSpeaker 1:\nhello\n"
+
+    def test_split_segment_advances_the_counter_once(self):
+        h = self._Harness()
+        h.feed("shalom", "דובר 1", new_turn=True, segment_advance=True)
+        h.feed("bye", "דובר 2", new_turn=True, segment_advance=False)
+        assert h._segments_done == 1
+        assert h._words_transcribed == 2
+
+    def test_placeholder_is_replaced_by_the_first_segment(self):
+        h = self._Harness()
+        TranscriberApp._handle_event(h, "speakers_detected", {"count": 2})
+        assert "2 speakers detected" in h.plain()
+        h.feed("shalom", "דובר 1", new_turn=True)
+        assert h.plain() == "דובר 1:\nshalom\n"
+
+    def test_placeholder_never_overwrites_real_text(self):
+        h = self._Harness()
+        h.feed("shalom", "דובר 1", new_turn=True)
+        TranscriberApp._handle_event(h, "speakers_detected", {"count": 2})
+        assert h.plain() == "דובר 1:\nshalom\n"
 
     def test_empty_text_leaves_preview_untouched(self):
         h = self._Harness()
-        before = h.preview_text.content
-        TranscriberApp._handle_event(h, "preview_replace", {"text": "  "})
-        assert h.preview_text.content == before
+        TranscriberApp._handle_event(h, "preview", {"text": "  "})
+        assert h.preview_text.content == ""
         assert h.preview_text.calls == []
-
-    def test_ltr_language_gets_ltr_tag(self):
-        h = self._Harness(lang="en")
-        TranscriberApp._handle_event(
-            h, "preview_replace", {"text": "Speaker 1:\nhello"})
-        assert h.preview_text.calls[1][3] == "ltr"
 
 
 class TestLogEventLevelPassthrough:

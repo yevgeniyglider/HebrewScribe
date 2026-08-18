@@ -19,10 +19,10 @@ from typing import List, Optional, Protocol, runtime_checkable
 
 from hebrewscribe.utils import (
     _bundled_bin, _selftest_audio_path, ffmpeg_available,
-    plural, probe_duration_seconds, safe_stem, unique_stem,
+    PHASE_IDENTIFYING_SPEAKERS, plural, probe_duration_seconds, safe_stem,
+    unique_stem,
 )
-from hebrewscribe.outputs import (format_speaker_transcript, write_txt,
-                                  write_srt, write_json)
+from hebrewscribe.outputs import write_txt, write_srt, write_json
 
 logger = logging.getLogger("HebrewScribe")
 
@@ -830,6 +830,10 @@ def _get_batched_pipeline(model) -> object:
 
 _PROGRESS_THROTTLE_SEC = 0.10
 
+# How much of the transcript the openai-whisper backend shows in the preview.
+# That backend returns everything at once, so this is a tail, not a stream.
+_OPENAI_PREVIEW_SEGMENTS = 8
+
 
 def _emit_progress(host: WorkerHost, file_path: Path, phase: str,
                    percent: float, elapsed: float, eta,
@@ -899,10 +903,14 @@ def _completion_progress(host: WorkerHost, file_path: Path,
 # ---------------------------------------------------------------------------
 
 def transcribe_openai(host: WorkerHost, model, file_path: Path, opts: RunOptions, device: str,
-                      display_path: Optional[Path] = None) -> dict:
+                      display_path: Optional[Path] = None,
+                      preview=None) -> dict:
     # display_path: the original source file for events/UI. file_path may be a
     # pre-converted temp WAV whose path the GUI doesn't know (rows are keyed by
     # the original path), so events must never carry it.
+    # preview: a _SpeakerPreview when speaker turns are known up front. This
+    # backend returns the whole transcript at once rather than streaming it,
+    # so the labeled preview is rendered after the fact, not live.
     display_path = display_path or file_path
     check_for_cancel(host)
     wait_if_paused(host)
@@ -926,18 +934,27 @@ def transcribe_openai(host: WorkerHost, model, file_path: Path, opts: RunOptions
         beam_size=opts.beam_size,
     )
 
-    segments = []
-    preview_lines = []
-    for seg in result.get("segments", []):
-        normed = _normalize_segment(seg, from_dict=True)
-        segments.append(normed)
-        if normed["text"]:
-            preview_lines.append(normed["text"])
+    segments = [_normalize_segment(seg, from_dict=True)
+                for seg in result.get("segments", [])]
 
     _completion_progress(host, display_path, start_wall, duration, segments)
 
-    if preview_lines:
-        host.post_event("preview", text="\n".join(preview_lines[-8:]))
+    if preview is not None:
+        # This backend has no live stream, so the transcript goes through the
+        # same labeling path in one go. The whole file is primed, so speakers
+        # are numbered exactly as the output files number them; only the tail
+        # is shown.
+        preview.set_language(result.get("language"))
+        tail_from = max(0, len(segments) - _OPENAI_PREVIEW_SEGMENTS)
+        preview.prime(segments[:tail_from])
+        for normed in segments[tail_from:]:
+            preview.feed(normed)
+    else:
+        lines = [s["text"] for s in segments if s["text"]]
+        if lines:
+            host.post_event(
+                "preview",
+                text="\n".join(lines[-_OPENAI_PREVIEW_SEGMENTS:]))
 
     return {
         "text": (result.get("text") or "").strip(),
@@ -948,9 +965,12 @@ def transcribe_openai(host: WorkerHost, model, file_path: Path, opts: RunOptions
 
 
 def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions,
-                      display_path: Optional[Path] = None) -> dict:
+                      display_path: Optional[Path] = None,
+                      preview=None) -> dict:
     # See transcribe_openai: events carry display_path (the original source
     # file), while file_path may be a pre-converted temp WAV.
+    # preview: a _SpeakerPreview when speaker turns are known up front, which
+    # renders the live preview with labels; None posts plain preview lines.
     display_path = display_path or file_path
     check_for_cancel(host)
     wait_if_paused(host)
@@ -987,6 +1007,8 @@ def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions
     texts = []
 
     detected_language = getattr(info, "language", None)
+    if preview is not None:
+        preview.set_language(detected_language)
     host.post_event("current_file", name=display_path.name, phase="Transcribing", language=detected_language)
 
     for seg in segments_iter:
@@ -997,7 +1019,9 @@ def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions
         texts.append(normed["text"])
         segments.append(normed)
 
-        if normed["text"]:
+        if preview is not None:
+            preview.feed(normed)
+        elif normed["text"]:
             host.post_event("preview", text=normed["text"])
 
         now = time.time()
@@ -1030,26 +1054,38 @@ def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions
 
 
 # ---------------------------------------------------------------------------
-# Speaker diarization (optional post-transcription pass)
+# Speaker diarization (runs before transcription when enabled)
 # ---------------------------------------------------------------------------
 
-def _diarize_file(host: WorkerHost, dia_pipeline, audio_path: Path,
-                  display_path: Path, opts: RunOptions, result: dict,
-                  file_duration) -> None:
-    """Run diarization on one file and label the result's segments in place.
+def _label_language(opts: RunOptions, detected_language) -> Optional[str]:
+    """Language whose speaker labels apply to the OUTPUT text.
 
-    Failure policy: any per-file diarization error —
-    including MemoryError from pyannote's reconstruction memory spike on
-    multi-hour audio — keeps the transcript and drops only the speaker
-    labels; the batch continues. Cancellation propagates as CancelledByUser.
+    task=translate produces English text, which must not carry Hebrew
+    "דובר N" labels regardless of what the audio was.
+    """
+    if opts.task == "translate":
+        return "en"
+    return detected_language or opts.language
+
+
+def _diarize_turns(host: WorkerHost, dia_pipeline, audio_path: Path,
+                   display_path: Path, opts: RunOptions,
+                   file_duration) -> Optional[List[dict]]:
+    """Diarize one file and return its speaker turns, before transcription.
+
+    Turns are needed up front so the transcript can be labeled as it streams.
+
+    Failure policy: any per-file diarization error — including MemoryError
+    from pyannote's reconstruction memory spike on multi-hour audio — returns
+    None, which transcribes the file without speaker labels; the batch
+    continues. Cancellation propagates as CancelledByUser.
     """
     from hebrewscribe import diarize as dz
 
     check_for_cancel(host)
     wait_if_paused(host)
     host.post_event("current_file", name=display_path.name,
-                    phase="Identifying speakers…",
-                    language=result.get("language"))
+                    phase=PHASE_IDENTIFYING_SPEAKERS)
     if file_duration and file_duration > dz.LONG_AUDIO_WARN_SECONDS:
         host.post_event(
             "log", level="warning",
@@ -1062,25 +1098,9 @@ def _diarize_file(host: WorkerHost, dia_pipeline, audio_path: Path,
             dia_pipeline, waveform, host, display_path,
             num_speakers=opts.num_speakers, total_seconds=file_duration)
         turns = dz.annotation_to_turns(annotation)
-        segments = dz.assign_speakers_to_segments(result["segments"], turns)
-        # Label language follows the OUTPUT text: task=translate produces
-        # English text, which must not carry Hebrew "דובר N" labels.
-        label_lang = ("en" if opts.task == "translate"
-                      else (result.get("language") or opts.language))
-        speakers = dz.build_speaker_map(segments, label_lang)
-        result["segments"] = segments
-        result["speakers"] = speakers
-        n = len(speakers)
-        host.post_event("log", message=f"Identified {plural(n, 'speaker')}")
-        if speakers:
-            # Refresh the live preview with the labeled, turn-grouped text —
-            # exactly what write_txt will produce for this file. The preview
-            # holds only the current file (cleared on every file_started), so
-            # replace semantics are safe.
-            host.post_event("preview_replace",
-                            text=format_speaker_transcript(segments, speakers),
-                            language=("en" if opts.task == "translate"
-                                      else result.get("language")))
+        host.post_event("speakers_detected",
+                        count=dz.count_turn_speakers(turns))
+        return turns
     except dz.DiarizationCancelled:
         raise CancelledByUser("Cancelled by user.")
     except CancelledByUser:
@@ -1093,9 +1113,128 @@ def _diarize_file(host: WorkerHost, dia_pipeline, audio_path: Path,
                     f"transcript without speaker labels ({exc})")
         logger.warning("Diarization failed for %s", display_path,
                        exc_info=True)
+        return None
     finally:
-        # Free multi-hour tensors before the next file.
+        # Free multi-hour tensors before transcription loads its own.
         del waveform
+
+
+def _apply_speakers(host: WorkerHost, result: dict, turns: List[dict],
+                    opts: RunOptions) -> None:
+    """Label the finished transcript's segments in place from the turns.
+
+    This is the authoritative assignment — what the output files are written
+    from. _SpeakerPreview renders the same turns onto the same segments as
+    they stream, for display only; a test pins the two renderings equal.
+    """
+    from hebrewscribe import diarize as dz
+
+    segments = dz.assign_speakers_to_segments(result["segments"], turns)
+    label_lang = _label_language(opts, result.get("language"))
+    speakers = dz.build_speaker_map(segments, label_lang)
+    result["segments"] = segments
+    result["speakers"] = speakers
+    host.post_event("log",
+                    message=f"Identified {plural(len(speakers), 'speaker')}")
+
+
+class _SpeakerPreview:
+    """Renders the live preview with speaker labels as segments arrive.
+
+    Display only — it never touches the result the output files are written
+    from. Segments are fed in transcription order; each is assigned against
+    the turns and emitted as one "preview" event per resulting sub-segment
+    (a segment spanning a speaker change splits into several).
+
+    The event payload tells the GUI how to place the text:
+      speaker_label   display label, or None for unlabeled text
+      new_turn        True when this text opens a new speaker paragraph;
+                      False means append it to the paragraph on screen
+      segment_advance True only on the first sub-segment of a whisper
+                      segment, so a split does not inflate the segment count
+
+    Labels are numbered in first-appearance order, exactly as
+    build_speaker_map numbers them over the finished segment list — same
+    order, same result.
+    """
+
+    def __init__(self, host: WorkerHost, turns: List[dict],
+                 opts: RunOptions) -> None:
+        from hebrewscribe import diarize as dz
+
+        self._host = host
+        self._turns = turns
+        # Turn start times, for the per-segment assignment below. Held once:
+        # rebuilding them per segment is O(segments x turns) over a file.
+        self._starts = [t["start"] for t in turns]
+        self._opts = opts
+        self._dz = dz
+        self._fmt = dz.speaker_label_format(_label_language(opts, None))
+        self._labels: dict = {}
+        self._current_speaker = object()  # sentinel: matches no real speaker
+
+    def set_language(self, detected_language) -> None:
+        """Fix the label language once the backend has detected it.
+
+        Must be called before the first feed(): with language="auto" the
+        format is unknowable at construction, and _apply_speakers resolves it
+        the same way for the output files.
+        """
+        self._fmt = self._dz.speaker_label_format(
+            _label_language(self._opts, detected_language))
+
+    def _label_for(self, speaker) -> Optional[str]:
+        if speaker is None:
+            return None
+        if speaker not in self._labels:
+            self._labels[speaker] = self._fmt.format(n=len(self._labels) + 1)
+        return self._labels[speaker]
+
+    def prime(self, segments: List[dict]) -> None:
+        """Number the speakers in *segments* without showing anything.
+
+        A backend that shows only the tail of a transcript primes the rest, so
+        the labels on screen are the ones the output files use rather than a
+        numbering that restarts partway through.
+
+        Priming takes the numbering and leaves the turn cursor where it began,
+        so the first segment actually shown opens a labelled turn even when the
+        same speaker was already talking before it.
+        """
+        for segment in segments:
+            self._absorb(segment)
+        self._current_speaker = object()
+
+    def feed(self, segment: dict) -> None:
+        """Assign one segment and post its text to the live preview."""
+        for order, (text, label, new_turn) in enumerate(
+                self._absorb(segment)):
+            self._host.post_event("preview", text=text, speaker_label=label,
+                                  new_turn=new_turn,
+                                  segment_advance=(order == 0))
+
+    def _absorb(self, segment: dict) -> List[tuple]:
+        """Assign one segment, returning its (text, label, new_turn) pieces.
+
+        A segment spanning a speaker change yields several.
+        """
+        assigned = self._dz.assign_speakers_to_segments(
+            [segment], self._turns, starts=self._starts)
+        pieces = []
+        for sub in assigned:
+            speaker = sub.get("speaker")
+            # Numbering follows build_speaker_map, which counts a speaker's
+            # first appearance on any segment, including an empty one.
+            label = self._label_for(speaker)
+            text = (sub.get("text") or "").strip()
+            if not text:
+                # Grouping follows format_speaker_transcript, which drops empty
+                # segments — one must not split a speaker's turn in two.
+                continue
+            new_turn = speaker != self._current_speaker
+            self._current_speaker = speaker
+            pieces.append((text, label, new_turn))
+        return pieces
 
 
 # ---------------------------------------------------------------------------
@@ -1119,6 +1258,58 @@ def write_outputs(host: WorkerHost, source_file: Path, opts: RunOptions, result:
     if "json" in opts.formats:
         write_json(out_dir / f"{stem}.json", str(source_file),
                    opts.backend, opts.model_spec, result)
+
+
+def _process_one_file(host: WorkerHost, model, opts: RunOptions,
+                      resolved_device: str, source_file: Path, file_duration,
+                      dia_pipeline, used_stems: set, file_state: dict) -> dict:
+    """Take one queued file from validation through to written outputs.
+
+    The single owner of the per-file stage order, so the main loop and the
+    model-recovery retry cannot drift apart. Speaker identification runs
+    before transcription: its turns are what let the live preview label text
+    as it arrives, instead of relabelling it afterwards.
+
+    file_state carries per-file work across a model-recovery retry of the same
+    file. Diarization depends only on the audio, so its turns survive a failed
+    transcription attempt and are computed once per file, not once per attempt.
+
+    Returns the transcription result; batch counters and row events stay with
+    the caller.
+    """
+    validate_audio_file(source_file)
+
+    audio_path = preconvert_audio(source_file)
+    if audio_path != source_file:
+        host.post_event("log",
+                        message=f"Pre-converted to WAV: {audio_path.name}")
+
+    if dia_pipeline is not None and "turns" not in file_state:
+        file_state["turns"] = _diarize_turns(
+            host, dia_pipeline, audio_path, source_file, opts, file_duration)
+    turns = file_state.get("turns")
+
+    preview = _SpeakerPreview(host, turns, opts) if turns else None
+
+    if opts.backend == "openai-whisper":
+        result = transcribe_openai(host, model, audio_path, opts,
+                                   resolved_device, display_path=source_file,
+                                   preview=preview)
+    else:
+        result = transcribe_faster(host, model, audio_path, opts,
+                                   display_path=source_file, preview=preview)
+
+    # An empty turn list is a successful pass that found no speech, and still
+    # reports; None means the pass failed and has already warned.
+    if turns is not None:
+        _apply_speakers(host, result, turns, opts)
+
+    check_for_cancel(host)
+    wait_if_paused(host)
+    host.post_event("current_file", name=source_file.name,
+                    phase="Writing outputs", language=result.get("language"))
+    write_outputs(host, source_file, opts, result, used_stems)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1217,27 +1408,11 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
             host.post_event("job_status", message=f"{idx}/{total}: {p.name}")
             host.post_event("log", message=f"Transcribing: {p.name}")
 
+            file_state: dict = {}  # survives a model-recovery retry of this file
             try:
-                validate_audio_file(p)
-
-                audio_path = preconvert_audio(p)
-                if audio_path != p:
-                    host.post_event("log", message=f"Pre-converted to WAV: {audio_path.name}")
-                if opts.backend == "openai-whisper":
-                    result = transcribe_openai(host, model, audio_path, opts, resolved_device,
-                                               display_path=p)
-                else:
-                    result = transcribe_faster(host, model, audio_path, opts, display_path=p)
-
-                if dia_pipeline is not None:
-                    # Keep in sync with the corruption-retry call site below.
-                    _diarize_file(host, dia_pipeline, audio_path, p, opts,
-                                  result, file_duration)
-
-                check_for_cancel(host)
-                wait_if_paused(host)
-                host.post_event("current_file", name=p.name, phase="Writing outputs", language=result.get("language"))
-                write_outputs(host, p, opts, result, used_stems)
+                result = _process_one_file(host, model, opts, resolved_device,
+                                           p, file_duration, dia_pipeline,
+                                           used_stems, file_state)
                 done_count += 1
                 running_count = 0
                 host.post_event("file_finished", path=file_path, language=result.get("language"), audio_seconds=file_duration)
@@ -1271,20 +1446,10 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
                                         idx=idx, total=total,
                                         duration=file_duration)
 
-                        audio_path = preconvert_audio(p)
-                        result = transcribe_faster(host, model, audio_path, opts, display_path=p)
-
-                        if dia_pipeline is not None:
-                            # Keep in sync with the main call site above.
-                            _diarize_file(host, dia_pipeline, audio_path, p,
-                                          opts, result, file_duration)
-
-                        check_for_cancel(host)
-                        wait_if_paused(host)
-                        host.post_event("current_file", name=p.name,
-                                        phase="Writing outputs",
-                                        language=result.get("language"))
-                        write_outputs(host, p, opts, result, used_stems)
+                        result = _process_one_file(
+                            host, model, opts, resolved_device, p,
+                            file_duration, dia_pipeline, used_stems,
+                            file_state)
                         done_count += 1
                         running_count = 0
                         host.post_event("file_finished", path=file_path,

@@ -23,6 +23,7 @@ from hebrewscribe.worker import (
 
 
 WORKER_MODULE = "hebrewscribe.worker"
+DIARIZE_MODULE = "hebrewscribe.diarize"
 
 _FAKE_RESULT = {
     "text": "transcribed text",
@@ -132,7 +133,7 @@ class TestWorkerStopAfterCurrent(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             call_count = [0]
 
-            def transcribe_then_stop(host, model, file_path, opts, display_path=None):
+            def transcribe_then_stop(host, model, file_path, opts, **kwargs):
                 call_count[0] += 1
                 if call_count[0] >= 1:
                     app.stop_requested = True
@@ -173,7 +174,7 @@ class TestWorkerCancel(unittest.TestCase):
 
     def test_cancel_during_transcription(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            def transcribe_and_cancel(host, model, file_path, opts, display_path=None):
+            def transcribe_and_cancel(host, model, file_path, opts, **kwargs):
                 app.cancel_requested = True
                 return _FAKE_RESULT.copy()
 
@@ -197,7 +198,7 @@ class TestWorkerFileError(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             call_count = [0]
 
-            def fail_first(host, model, file_path, opts, display_path=None):
+            def fail_first(host, model, file_path, opts, **kwargs):
                 call_count[0] += 1
                 if call_count[0] == 1:
                     raise RuntimeError("Simulated transcription error")
@@ -223,7 +224,7 @@ class TestWorkerFileError(unittest.TestCase):
 
     def test_all_files_fail(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            def always_fail(host, model, file_path, opts, display_path=None):
+            def always_fail(host, model, file_path, opts, **kwargs):
                 raise RuntimeError("always fails")
 
             patches, mocks = _patch_worker(
@@ -1214,7 +1215,7 @@ class TestModelCorruptionRecovery(unittest.TestCase):
 
             call_count = [0]
 
-            def transcribe_fail_then_succeed(host, model, file_path, opts, display_path=None):
+            def transcribe_fail_then_succeed(host, model, file_path, opts, **kwargs):
                 call_count[0] += 1
                 if call_count[0] == 1:
                     raise RuntimeError(
@@ -1260,7 +1261,7 @@ class TestModelCorruptionRecovery(unittest.TestCase):
 
             call_count = [0]
 
-            def transcribe_fail_or_succeed(host, model, file_path, opts, display_path=None):
+            def transcribe_fail_or_succeed(host, model, file_path, opts, **kwargs):
                 call_count[0] += 1
                 # Calls 1 (file1 fail) and 2 (file1 retry) and 3 (file2 fail)
                 if call_count[0] in (1, 4):
@@ -1502,8 +1503,6 @@ class TestPullBasedFileOrder(unittest.TestCase):
 class TestWorkerDiarization(unittest.TestCase):
     """Diarization integration: RunOptions, kwargs gating, flow, degrade paths."""
 
-    DIARIZE_MODULE = "hebrewscribe.diarize"
-
     def _diarize_patches(self, **overrides):
         """Patches on hebrewscribe.diarize used by the worker's lazy imports."""
         from types import SimpleNamespace
@@ -1516,7 +1515,7 @@ class TestWorkerDiarization(unittest.TestCase):
             "annotation_to_turns": MagicMock(return_value=turns),
         }
         defaults.update(overrides)
-        return {name: patch(f"{self.DIARIZE_MODULE}.{name}", mock)
+        return {name: patch(f"{DIARIZE_MODULE}.{name}", mock)
                 for name, mock in defaults.items()}, defaults
 
     def _run(self, opts, app, dia_overrides=None, worker_overrides=None):
@@ -1606,11 +1605,13 @@ class TestWorkerDiarization(unittest.TestCase):
             self.assertIn("Identifying speakers…", phases)
             logs = [p["message"] for k, p in app.events if k == "log"]
             self.assertIn("Identified 1 speaker", logs)
-            # Live-preview refresh: the labeled text is posted and matches
-            # the .txt content exactly.
-            replaces = [p for k, p in app.events if k == "preview_replace"]
-            self.assertEqual(len(replaces), 1)
-            self.assertEqual(replaces[0]["text"] + "\n", txt)
+            # Speaker identification precedes transcription, so the GUI is told
+            # the speaker count while the preview pane is still empty.
+            detected = [p for k, p in app.events if k == "speakers_detected"]
+            self.assertEqual([p["count"] for p in detected], [1])
+            kinds = [e[0] for e in app.events]
+            self.assertLess(kinds.index("speakers_detected"),
+                            kinds.index("file_finished"))
             done = [p for k, p in app.events if k == "done"][0]
             self.assertEqual(done["done_count"], 1)
             self.assertEqual(done["failed_count"], 0)
@@ -1629,9 +1630,10 @@ class TestWorkerDiarization(unittest.TestCase):
             self.assertEqual(txt, "transcribed text\n")
             logs = [p["message"] for k, p in app.events if k == "log"]
             self.assertIn("Identified 0 speakers", logs)
-            # No labels → no preview refresh (nothing to show over the stream).
-            kinds = [e[0] for e in app.events]
-            self.assertNotIn("preview_replace", kinds)
+            # Nothing to label, so the count line is suppressed and the preview
+            # streams plain text exactly as it would with diarization off.
+            detected = [p for k, p in app.events if k == "speakers_detected"]
+            self.assertEqual([p["count"] for p in detected], [0])
             done = [p for k, p in app.events if k == "done"][0]
             self.assertEqual(done["done_count"], 1)
             self.assertEqual(done["failed_count"], 0)
@@ -1687,7 +1689,11 @@ class TestWorkerDiarization(unittest.TestCase):
             self.assertEqual(txt, "transcribed text\n")
             kinds = [e[0] for e in app.events]
             self.assertIn("file_finished", kinds)
-            self.assertNotIn("preview_replace", kinds)  # failed → no refresh
+            # The pass failed before producing turns, so nothing claims a
+            # speaker count and no "Identified N speakers" line is written.
+            self.assertNotIn("speakers_detected", kinds)
+            self.assertFalse([p for k, p in app.events if k == "log"
+                              and p["message"].startswith("Identified ")])
             warns = [p for k, p in app.events if k == "log"
                      and "keeping the transcript" in p["message"]]
             self.assertTrue(warns)
@@ -1710,6 +1716,11 @@ class TestWorkerDiarization(unittest.TestCase):
             self.assertTrue(done["cancelled"])
             failed = [p for k, p in app.events if k == "file_failed"]
             self.assertEqual(failed[0]["status"], "Cancelled")
+            # Speaker identification leads, so a cancel there stops the file
+            # before any transcription work or output happens.
+            self.assertFalse(list(Path(tmpdir).glob("*.txt")))
+            kinds = [e[0] for e in app.events]
+            self.assertNotIn("preview", kinds)
 
     def test_retry_path_diarizes_too(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1787,6 +1798,282 @@ class TestWorkerDiarization(unittest.TestCase):
         diarize_waveform(_FakePipeline(), {"waveform": None}, app,
                          Path("/a/x.wav"), num_speakers=3)
         self.assertEqual(seen["num_speakers"], 3)
+
+
+class TestStreamedSpeakerPreview(unittest.TestCase):
+    """The live preview labels segments from the turns as they stream.
+
+    Labels are computed twice — once here for display, once by _apply_speakers
+    for the output files. These tests pin the two renderings equal so they
+    cannot drift apart.
+    """
+
+    TURNS = [{"start": 0.0, "end": 2.0, "speaker": "SPEAKER_00"},
+             {"start": 2.0, "end": 4.0, "speaker": "SPEAKER_01"}]
+
+    def _segments(self):
+        """Three segments: two from the first speaker, then one from the second."""
+        return [
+            types.SimpleNamespace(id=0, start=0.0, end=1.0, text="shalom",
+                                  words=None),
+            types.SimpleNamespace(id=1, start=1.0, end=2.0, text="ma nishma",
+                                  words=None),
+            types.SimpleNamespace(id=2, start=2.0, end=3.0, text="beseder",
+                                  words=None),
+        ]
+
+    def _transcribe(self, opts, app, preview=None):
+        from hebrewscribe.worker import transcribe_faster
+
+        def fake_transcribe(path, **kwargs):
+            info = types.SimpleNamespace(duration=4.0, language="he",
+                                         language_probability=1.0)
+            return iter(self._segments()), info
+
+        model = types.SimpleNamespace(transcribe=fake_transcribe)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            return transcribe_faster(app, model, Path(tmpdir) / "a.wav", opts,
+                                     preview=preview)
+
+    @staticmethod
+    def _render(events):
+        """Rebuild the .txt rendering from the preview events alone.
+
+        The GUI lays a turn out one segment per line rather than joined by
+        spaces, so this is not character-for-character what the pane shows —
+        it proves the events carry everything the file rendering needs.
+        """
+        paragraphs = []
+        for kind, p in events:
+            if kind != "preview" or not p.get("text"):
+                continue
+            if p.get("new_turn", True):
+                label = p.get("speaker_label")
+                paragraphs.append(
+                    [f"{label}:\n{p['text']}" if label else p["text"]])
+            else:
+                paragraphs[-1].append(p["text"])
+        return "\n\n".join(" ".join(par) for par in paragraphs)
+
+    def _run_labeled(self):
+        from hebrewscribe.worker import _SpeakerPreview
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            opts = _make_opts(tmpdir)
+            opts.batch_size = 1  # avoid the batched-pipeline path
+            opts.diarize = True
+            app = MockApp()
+            preview = _SpeakerPreview(app, self.TURNS, opts)
+            result = self._transcribe(opts, app, preview=preview)
+            return opts, app, result
+
+    def test_streamed_preview_matches_written_transcript(self):
+        """The load-bearing guarantee: the preview events carry everything the
+        .txt rendering needs, and rebuilding it from them alone reproduces what
+        write_txt writes, character for character."""
+        from hebrewscribe.outputs import format_speaker_transcript
+        from hebrewscribe.worker import _apply_speakers
+
+        opts, app, result = self._run_labeled()
+        _apply_speakers(MockApp(), result, self.TURNS, opts)
+        self.assertEqual(
+            self._render(app.events),
+            format_speaker_transcript(result["segments"], result["speakers"]))
+
+    def test_same_speaker_continues_the_paragraph(self):
+        _, app, _ = self._run_labeled()
+        previews = [p for k, p in app.events if k == "preview"]
+        self.assertEqual([p["new_turn"] for p in previews],
+                         [True, False, True])
+        self.assertEqual([p["speaker_label"] for p in previews],
+                         ["דובר 1", "דובר 1", "דובר 2"])
+
+    def test_every_segment_advances_the_counter_once(self):
+        _, app, _ = self._run_labeled()
+        previews = [p for k, p in app.events if k == "preview"]
+        self.assertEqual(sum(1 for p in previews if p["segment_advance"]), 3)
+
+    def test_without_turns_preview_is_unlabeled(self):
+        """Diarization off: the preview stream is byte-for-byte as before."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            opts = _make_opts(tmpdir)
+            opts.batch_size = 1
+            app = MockApp()
+            self._transcribe(opts, app)
+            previews = [p for k, p in app.events if k == "preview"]
+            self.assertEqual([p["text"] for p in previews],
+                             ["shalom", "ma nishma", "beseder"])
+            self.assertTrue(all("speaker_label" not in p for p in previews))
+
+    def test_worker_wires_the_preview_through_the_real_backend(self):
+        """The whole run, with the real transcribe_faster: speaker turns from
+        the pass that ran first must reach the streaming preview.
+
+        This is where _process_one_file's wiring is asserted — the other flow
+        tests patch transcribe_faster and cannot observe it.
+        """
+        from types import SimpleNamespace
+
+        segments = self._segments()
+
+        def fake_transcribe(path, **kwargs):
+            info = types.SimpleNamespace(duration=4.0, language="he",
+                                         language_probability=1.0)
+            return iter(segments), info
+
+        model = types.SimpleNamespace(transcribe=fake_transcribe)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            opts = _make_opts(tmpdir, formats=["txt"])
+            opts.batch_size = 1
+            opts.diarize = True
+            audio = _make_fake_audio(tmpdir, "hello.wav")
+            app = MockApp(files=[audio])
+            patches, _ = _patch_worker(
+                load_model=MagicMock(return_value=(model, "cpu")))
+            with patches["load_model"], patches["preconvert_audio"], \
+                 patches["probe_duration_seconds"], \
+                 patches["validate_audio_file"], \
+                 patch(f"{DIARIZE_MODULE}.load_diarization_pipeline",
+                       MagicMock(return_value="fake-pipeline")), \
+                 patch(f"{DIARIZE_MODULE}.load_waveform",
+                       MagicMock(return_value={"waveform": SimpleNamespace(),
+                                               "sample_rate": 16000})), \
+                 patch(f"{DIARIZE_MODULE}.diarize_waveform",
+                       MagicMock(return_value="fake-annotation")), \
+                 patch(f"{DIARIZE_MODULE}.annotation_to_turns",
+                       MagicMock(return_value=self.TURNS)):
+                run_transcription_worker(app, opts, 1)
+
+            previews = [p for k, p in app.events if k == "preview"]
+            self.assertTrue(previews, "no preview events reached the GUI")
+            self.assertEqual([p.get("speaker_label") for p in previews],
+                             ["דובר 1", "דובר 1", "דובר 2"])
+            # And the file on disk carries the same labels.
+            txt = (Path(tmpdir) / "hello.txt").read_text(encoding="utf-8")
+            self.assertEqual(txt.rstrip("\n"), self._render(app.events))
+
+    def test_openai_tail_carries_whole_file_speaker_numbers(self):
+        """That backend shows only the tail, but must not renumber it.
+
+        openai-whisper returns everything at once, so the preview shows the
+        last few segments. A speaker who only spoke earlier still holds their
+        number, or the pane would call speaker 2 "speaker 1" while the .txt
+        disagrees.
+        """
+        from hebrewscribe.worker import (_OPENAI_PREVIEW_SEGMENTS,
+                                         _SpeakerPreview, transcribe_openai)
+
+        # Two segments from the first speaker, then more than the preview
+        # shows from the second — so the first never reaches the pane.
+        tail = _OPENAI_PREVIEW_SEGMENTS
+        raw = [{"id": 0, "start": 0.0, "end": 1.0, "text": "shalom"},
+               {"id": 1, "start": 1.0, "end": 2.0, "text": "ma nishma"}]
+        step = 2.0 / tail
+        raw += [{"id": 2 + i, "start": 2.0 + i * step,
+                 "end": 2.0 + (i + 1) * step, "text": f"beseder {i}"}
+                for i in range(tail)]
+        model = types.SimpleNamespace(
+            transcribe=lambda path, **kwargs: {
+                "segments": raw, "text": "…", "language": "he"})
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            opts = _make_opts(tmpdir)
+            opts.backend = "openai-whisper"
+            opts.diarize = True
+            app = MockApp()
+            with patch(f"{WORKER_MODULE}.probe_duration_seconds",
+                       return_value=4.0):
+                transcribe_openai(app, model, Path(tmpdir) / "a.wav", opts,
+                                  "cpu",
+                                  preview=_SpeakerPreview(app, self.TURNS,
+                                                          opts))
+            previews = [p for k, p in app.events if k == "preview"]
+            self.assertEqual(len(previews), tail)
+            self.assertEqual({p["speaker_label"] for p in previews},
+                             {"דובר 2"})
+
+    def test_the_first_shown_segment_opens_a_labelled_turn(self):
+        """Priming numbers the speakers; it must not consume the first turn.
+
+        A file whose closing stretch belongs to one speaker — a lecture, or any
+        single-speaker recording — has the same speaker either side of the
+        boundary between what is primed and what is shown. The first segment on
+        screen still has to carry the label, or the pane reads as unlabelled
+        text while the .txt for the same file is labelled.
+        """
+        from hebrewscribe.worker import _SpeakerPreview
+
+        opts = types.SimpleNamespace(language="he", task="transcribe",
+                                     diarize=True, num_speakers=0)
+        turns = [{"start": 0.0, "end": 12.0, "speaker": "SPEAKER_00"}]
+        segments = [{"start": float(i), "end": float(i + 1),
+                     "text": f"line {i}", "speaker": "SPEAKER_00"}
+                    for i in range(12)]
+
+        app = MockApp()
+        preview = _SpeakerPreview(app, turns, opts)
+        preview.prime(segments[:4])
+        self.assertEqual([k for k, _p in app.events], [],
+                         "priming must show nothing")
+        for segment in segments[4:]:
+            preview.feed(segment)
+
+        shown = [p for k, p in app.events if k == "preview"]
+        self.assertTrue(shown)
+        self.assertTrue(shown[0]["new_turn"])
+        self.assertEqual(shown[0]["speaker_label"], "דובר 1")
+        # The speaker never changes after that, so nothing else opens a turn.
+        self.assertEqual([p["new_turn"] for p in shown[1:]],
+                         [False] * (len(shown) - 1))
+
+    def test_empty_segment_still_numbers_its_speaker(self):
+        """build_speaker_map numbers a speaker's first appearance even on an
+        empty segment, so the preview must too — otherwise the pane calls a
+        speaker "דובר 1" while the file calls them "דובר 2"."""
+        from hebrewscribe.diarize import (assign_speakers_to_segments,
+                                          build_speaker_map)
+        from hebrewscribe.worker import _SpeakerPreview
+
+        # The first turn's speaker appears first, but says nothing.
+        segments = [
+            {"id": 0, "start": 0.0, "end": 1.0, "text": ""},
+            {"id": 1, "start": 2.5, "end": 3.0, "text": "beseder"},
+        ]
+        assigned = assign_speakers_to_segments(segments, self.TURNS)
+        expected = build_speaker_map(assigned, "he")
+        spoken = next(s for s in assigned if (s.get("text") or "").strip())
+        # The file calls the one speaker who talks "דובר 2".
+        self.assertEqual(expected[spoken["speaker"]], "דובר 2")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            opts = _make_opts(tmpdir)
+            opts.diarize = True
+            app = MockApp()
+            preview = _SpeakerPreview(app, self.TURNS, opts)
+            preview.set_language("he")
+            for seg in segments:
+                preview.feed(seg)
+
+            labels = [p["speaker_label"] for k, p in app.events
+                      if k == "preview"]
+            self.assertEqual(labels, [expected[spoken["speaker"]]])
+
+    def test_label_language_follows_the_detected_language(self):
+        """A translate run produces English text and must not carry Hebrew
+        labels, even though the audio language is Hebrew."""
+        from hebrewscribe.worker import _SpeakerPreview
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            opts = _make_opts(tmpdir)
+            opts.batch_size = 1
+            opts.diarize = True
+            opts.task = "translate"
+            app = MockApp()
+            self._transcribe(opts, app,
+                             preview=_SpeakerPreview(app, self.TURNS, opts))
+            labels = {p["speaker_label"] for k, p in app.events
+                      if k == "preview"}
+            self.assertEqual(labels, {"Speaker 1", "Speaker 2"})
 
 
 class TestSelfTestDiarization(unittest.TestCase):

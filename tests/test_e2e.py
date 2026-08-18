@@ -212,11 +212,16 @@ class TestEndToEndDiarization(unittest.TestCase):
                 f"Diarization degraded: {logs}")
             self.assertTrue(any(m.startswith("Identified ") for m in logs))
 
-            # Live-preview refresh fired with the labeled text.
-            replaces = [e[1] for e in app.events
-                        if e[0] == "preview_replace"]
-            self.assertEqual(len(replaces), 1)
-            self.assertTrue(replaces[0]["text"].startswith("Speaker 1:"))
+            # Speaker identification ran before transcription, so the preview
+            # streamed labeled from the first segment.
+            kinds = [e[0] for e in app.events]
+            self.assertIn("speakers_detected", kinds)
+            self.assertLess(kinds.index("speakers_detected"),
+                            kinds.index("preview"))
+            previews = [e[1] for e in app.events if e[0] == "preview"]
+            self.assertTrue(previews)
+            self.assertEqual(previews[0]["speaker_label"], "Speaker 1")
+            self.assertTrue(previews[0]["new_turn"])
 
             out_dir = Path(tmpdir)
             # Single-speaker fixture: structural assertions, not counts.

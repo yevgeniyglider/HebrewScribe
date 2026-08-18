@@ -41,7 +41,8 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional
 
-from hebrewscribe.utils import _bundled_bin, get_models_dir, is_package_available
+from hebrewscribe.utils import (PHASE_IDENTIFYING_SPEAKERS, _bundled_bin,
+                                get_models_dir, is_package_available)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from hebrewscribe.worker import WorkerHost
@@ -439,7 +440,7 @@ def diarize_waveform(pipeline, waveform: dict, host: "WorkerHost",
             raise DiarizationCancelled()
         # Honor Pause between hooked batches (same per-unit granularity as
         # transcription's per-segment wait). A cancel while paused raises
-        # CancelledByUser from inside wait_if_paused, which _diarize_file
+        # CancelledByUser from inside wait_if_paused, which _diarize_turns
         # re-raises unchanged.
         wait_if_paused(host)
         if completed is None or not total:
@@ -455,7 +456,7 @@ def diarize_waveform(pipeline, waveform: dict, host: "WorkerHost",
         host.post_event(
             "current_progress",
             path=str(display_path),
-            phase="Identifying speakers…",
+            phase=PHASE_IDENTIFYING_SPEAKERS,
             percent=percent,
             elapsed=time.time() - started,
             eta=None,
@@ -485,6 +486,23 @@ def annotation_to_turns(annotation) -> List[dict]:
                       "speaker": str(label)})
     turns.sort(key=lambda t: (t["start"], t["end"]))
     return turns
+
+
+def count_turn_speakers(turns: List[dict]) -> int:
+    """Number of distinct speakers present in the turns.
+
+    Read straight off the diarizer's output, before any transcript exists.
+    This is what the GUI reports while transcription is still running, and it
+    can exceed the final count from build_speaker_map(): a speaker whose turns
+    never win a segment is detected here but carries no label in the output.
+    """
+    return len({t["speaker"] for t in turns})
+
+
+def speaker_label_format(language: Optional[str]) -> str:
+    """Label template for a transcript language ("דובר {n}" / "Speaker {n}")."""
+    return SPEAKER_LABEL_FORMATS.get((language or "").lower(),
+                                     DEFAULT_SPEAKER_LABEL_FORMAT)
 
 
 def _speaker_at(turns: List[dict], starts: List[float], t: float) -> Optional[str]:
@@ -598,7 +616,8 @@ def _absorb_short_flips(runs: List[dict], min_flip_seconds: float) -> List[dict]
 
 
 def assign_speakers_to_segments(segments: List[dict], turns: List[dict],
-                                min_flip_seconds: float = MIN_FLIP_SECONDS
+                                min_flip_seconds: float = MIN_FLIP_SECONDS,
+                                starts: Optional[List[float]] = None
                                 ) -> List[dict]:
     """Assign a speaker to every segment; split segments at speaker changes.
 
@@ -606,8 +625,13 @@ def assign_speakers_to_segments(segments: List[dict], turns: List[dict],
     ids renumbered 0..n-1. Word-level path (midpoint lookup on the exclusive
     turns) when the segment carries usable words; segment-level max-overlap
     fallback otherwise (always the case for the openai-whisper backend).
+
+    *starts* is the turn start times, derived from *turns* when not given. A
+    caller assigning one segment at a time passes its own copy so the list is
+    built once per file rather than once per segment.
     """
-    starts = [t["start"] for t in turns]
+    if starts is None:
+        starts = [t["start"] for t in turns]
     out: List[dict] = []
     for seg in segments:
         if not _words_usable(seg):
@@ -653,8 +677,7 @@ def build_speaker_map(segments: List[dict],
     "he" → "דובר 1", anything else → "Speaker 1" (writers append the colon).
     Segments with speaker=None are skipped; empty map when nothing is labeled.
     """
-    fmt = SPEAKER_LABEL_FORMATS.get((language or "").lower(),
-                                    DEFAULT_SPEAKER_LABEL_FORMAT)
+    fmt = speaker_label_format(language)
     mapping: "OrderedDict[str, str]" = OrderedDict()
     n = 0
     for seg in segments:

@@ -19,9 +19,11 @@ def format_speaker_transcript(segments: List[dict], speakers: dict) -> str:
         ...
 
     Segments whose speaker is None form unlabeled paragraphs — text is never
-    dropped. This is the single canonical rendering: write_txt writes it and
-    the GUI's post-diarization preview refresh shows it, so what the user
-    previews is exactly what lands in the .txt file.
+    dropped. This is the canonical rendering that write_txt writes. The GUI
+    builds the same paragraphs, with the same labels and the same blank-line
+    separation, as segments stream in; it keeps each segment on its own line
+    where this joins a turn into one run of text, so that a growing paragraph
+    never has to be re-laid-out mid-run.
     """
     paragraphs = []
     group_speaker = object()  # sentinel != any real value on first iteration

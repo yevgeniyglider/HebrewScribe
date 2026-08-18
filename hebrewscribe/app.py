@@ -15,7 +15,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from hebrewscribe.utils import (
     AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, LANGUAGE_DISPLAY, OUTPUT_FORMATS,
-    SYSTEM_FONT, bidi_name, plural,
+    PHASE_IDENTIFYING_SPEAKERS, SYSTEM_FONT, bidi_name, plural,
     load_json, save_json, is_package_available,
     ffmpeg_available, probe_duration_seconds, _open_path,
     format_hms, get_log_dir, setup_logging,
@@ -366,6 +366,13 @@ class TranscriberApp(tk.Tk):
         # Live segment & word counters (internal, shown in tooltip)
         self._segments_done: int = 0
         self._words_transcribed: int = 0
+
+        # Live preview paragraph state: whether the pane holds transcript text
+        # yet (anything else in it is a status line), and whether the current
+        # paragraph carries a speaker label. Together they decide where a blank
+        # line separating two turns belongs.
+        self._preview_has_content: bool = False
+        self._preview_labeled: bool = False
 
         # GPU / device info
         self.device_info_var = tk.StringVar(value="")
@@ -1580,6 +1587,66 @@ class TranscriberApp(tk.Tk):
         y = max(0, min(y, self.winfo_screenheight() - dlg.winfo_height()))
         dlg.geometry(f"+{x}+{y}")
         dlg.focus_set()
+
+    def _reset_preview(self) -> None:
+        """Clear the preview pane and the paragraph state that tracks it."""
+        self.preview_text.delete("1.0", "end")
+        self._preview_has_content = False
+        self._preview_labeled = False
+
+    def _set_preview_placeholder(self, message: str) -> None:
+        """Show a status line in the preview pane while it holds no transcript.
+
+        Never overwrites real transcript text — once a segment has arrived the
+        pane belongs to the file being transcribed.
+        """
+        if self._preview_has_content:
+            return
+        self.preview_text.delete("1.0", "end")
+        self.preview_text.insert("end", message + "\n", "ltr")
+
+    def _append_preview(self, text: str, speaker_label: Optional[str] = None,
+                        new_turn: bool = True) -> None:
+        """Add streamed transcript text under the current speaker's label.
+
+        Each segment keeps its own line. A Text line that grows without bound
+        is re-laid-out on every touch, and the cost climbs into whole seconds
+        per update well before a long turn ends — a lecture or a dictated
+        recording is one turn for an entire file. Every line is written once
+        and never rewritten, so the pane costs the same at segment 500 as at
+        segment 2. Direction marks are applied per line, which is also what
+        keeps Hebrew from scrambling.
+
+        The pane therefore shows the same paragraphs as the .txt, with each
+        segment on its own line where the file joins a turn into one run of
+        text.
+
+        A blank line separates one speaker's turn from the next. Without
+        speaker information there are no turns — every segment opens its own
+        paragraph — so the separator is used only where a label is involved,
+        which keeps that stream the running list of lines it reads as.
+        """
+        if not self._preview_has_content:
+            # The pane holds a status line or nothing; either way it is ours.
+            self.preview_text.delete("1.0", "end")
+
+        tag = self._get_preview_text_tag()
+        rtl = tag == "rtl"
+
+        if new_turn:
+            if self._preview_has_content and (speaker_label
+                                              or self._preview_labeled):
+                self.preview_text.insert("end", "\n", tag)
+            if speaker_label:
+                self.preview_text.insert(
+                    "end", self._bidi_display(f"{speaker_label}:", rtl) + "\n",
+                    tag)
+            self._preview_labeled = bool(speaker_label)
+
+        self.preview_text.insert("end", self._bidi_display(text, rtl) + "\n",
+                                 tag)
+        self.preview_text.see("end")
+        self._preview_has_content = True
 
     def _apply_tooltips(self) -> None:
         """Attach hover tooltips to controls that benefit from explanation."""
@@ -4123,7 +4190,7 @@ class TranscriberApp(tk.Tk):
             self._words_transcribed = 0
             self._current_file_path = None
             self._refresh_breathing_lines()
-            self.preview_text.delete("1.0", "end")
+            self._reset_preview()
             # Auto-switch to preview tab when transcription starts
             self._detail_notebook.select(0)
             self._tree_progress.clear()
@@ -4915,6 +4982,10 @@ class TranscriberApp(tk.Tk):
                 self._current_lang = payload["language"]
             # If entering a blocking phase (openai-whisper), pulse the bar
             phase = payload.get("phase", "")
+            if phase == PHASE_IDENTIFYING_SPEAKERS:
+                # This phase precedes transcription, so nothing has reached the
+                # preview yet. Say what is happening rather than show a blank.
+                self._set_preview_placeholder(phase)
             if "openai-whisper" in phase.lower():
                 if str(self.current_progress.cget("mode")) != "indeterminate":
                     self.current_progress.config(mode="indeterminate")
@@ -4983,7 +5054,7 @@ class TranscriberApp(tk.Tk):
             self._last_file_elapsed_s = 0.0
             self._segments_done = 0
             self._words_transcribed = 0
-            self.preview_text.delete("1.0", "end")
+            self._reset_preview()
             # Store total audio duration for batch ETA
             file_duration = payload.get("duration")
             if file_duration and file_duration > 0:
@@ -4996,24 +5067,23 @@ class TranscriberApp(tk.Tk):
         elif kind == "preview":
             text = payload.get("text", "").strip()
             if text:
-                tag = self._get_preview_text_tag()
-                self.preview_text.insert(
-                    "end", self._bidi_display(text, tag == "rtl") + "\n", tag)
-                self.preview_text.see("end")
-                # Update segment & word counters (shown in tooltip)
-                self._segments_done += 1
+                self._append_preview(
+                    text,
+                    speaker_label=payload.get("speaker_label"),
+                    new_turn=payload.get("new_turn", True))
+                # Update segment & word counters (shown in tooltip). A segment
+                # spanning a speaker change arrives as several events; only the
+                # first carries segment_advance, so the count stays per segment.
+                if payload.get("segment_advance", True):
+                    self._segments_done += 1
                 self._words_transcribed += len(text.split())
-        elif kind == "preview_replace":
-            # Post-diarization refresh: swap the streamed transcript for the
-            # final speaker-labeled text of the current file. Display-only —
-            # the segment/word counters keep their transcription-time values.
-            text = payload.get("text", "").strip()
-            if text:
-                tag = self._get_preview_text_tag()
-                self.preview_text.delete("1.0", "end")
-                self.preview_text.insert(
-                    "end", self._bidi_display(text, tag == "rtl") + "\n", tag)
-                self.preview_text.see("end")
+        elif kind == "speakers_detected":
+            # Speaker identification runs before transcription, so the preview
+            # pane would otherwise sit empty until the first segment arrives.
+            count = payload.get("count", 0)
+            if count:
+                self._set_preview_placeholder(
+                    f"{plural(count, 'speaker')} detected — transcribing…")
         elif kind == "file_finished":
             path_str = payload["path"]
             self._last_finished_file_path = path_str
