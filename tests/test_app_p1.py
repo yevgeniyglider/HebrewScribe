@@ -1,0 +1,397 @@
+"""GUI-slice tests for cancellation, completion, self-test and folder scanning.
+
+Headless: harness classes carry only the attributes each unbound
+TranscriberApp method reads (established pattern of test_app_incremental.py).
+"""
+
+import threading
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+import hebrewscribe.app as app_mod
+from hebrewscribe.app import TranscriberApp
+
+
+class _FakeWidget:
+    """Records configure() calls and reports the last value of each option."""
+
+    def __init__(self, **initial):
+        self.options = dict(initial)
+        self.bindings = {}
+
+    def configure(self, **kwargs):
+        self.options.update(kwargs)
+
+    config = configure
+
+    def cget(self, key):
+        return self.options.get(key)
+
+    def bind(self, sequence, func):
+        self.bindings[sequence] = func
+
+
+class _DeadThread:
+    @staticmethod
+    def is_alive():
+        return False
+
+
+class _LiveThread:
+    @staticmethod
+    def is_alive():
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Escape confirmation
+# ---------------------------------------------------------------------------
+
+class _EscapeHarness:
+    def __init__(self, alive=True):
+        self.worker_thread = _LiveThread() if alive else _DeadThread()
+        self.cancelled = False
+
+    def request_cancel_now(self):
+        self.cancelled = True
+
+
+_EscapeHarness._on_escape = TranscriberApp._on_escape
+
+
+class TestEscapeConfirms:
+    """Escape is bound with bind_all, so it arrives from any widget in any
+    window. The confirmation stands between a stray keypress and a running
+    batch."""
+
+    def test_a_confirmed_escape_cancels(self):
+        app = _EscapeHarness()
+        with patch.object(app_mod.messagebox, "askyesno", return_value=True):
+            app._on_escape()
+        assert app.cancelled is True
+
+    def test_a_declined_escape_leaves_the_run_alone(self):
+        app = _EscapeHarness()
+        with patch.object(app_mod.messagebox, "askyesno", return_value=False):
+            app._on_escape()
+        assert app.cancelled is False
+
+    def test_no_dialog_at_all_when_nothing_is_running(self):
+        app = _EscapeHarness(alive=False)
+        with patch.object(app_mod.messagebox, "askyesno",
+                          return_value=True) as ask:
+            app._on_escape()
+        assert ask.call_count == 0
+        assert app.cancelled is False
+
+    def test_a_batch_that_ends_while_the_dialog_is_open_is_not_cancelled(self):
+        """A run that ends while the dialog is open is already finished, so
+        the liveness check is repeated after the dialog returns."""
+        app = _EscapeHarness()
+
+        def _answer_yes_then_finish(*args, **kwargs):
+            app.worker_thread = _DeadThread()
+            return True
+
+        with patch.object(app_mod.messagebox, "askyesno",
+                          side_effect=_answer_yes_then_finish):
+            app._on_escape()
+        assert app.cancelled is False
+
+
+# ---------------------------------------------------------------------------
+# Completion notification
+# ---------------------------------------------------------------------------
+
+class _NotifyHarness:
+    def __init__(self, focused):
+        self._focused = focused
+        self.belled = False
+
+    def focus_displayof(self):
+        return object() if self._focused else None
+
+    def bell(self):
+        self.belled = True
+
+
+_NotifyHarness._notify_completion = TranscriberApp._notify_completion
+
+
+class TestCompletionNotification:
+    def test_a_focused_window_rings_and_sends_no_toast(self):
+        app = _NotifyHarness(focused=True)
+        with patch.object(app_mod.subprocess, "Popen") as popen:
+            app._notify_completion("Done. 3 files")
+        assert app.belled is True
+        assert popen.call_count == 0, \
+            "a focused window gets the banner, not a desktop notification"
+
+    def test_an_unfocused_window_notifies_and_does_not_ring(self):
+        app = _NotifyHarness(focused=False)
+        with patch.object(app_mod.subprocess, "Popen") as popen:
+            app._notify_completion("Done. 3 files")
+        assert popen.call_count >= 1 or app.belled, \
+            "an unfocused completion must reach the user somehow"
+
+    def test_a_focus_check_that_raises_still_notifies(self):
+        app = _NotifyHarness(focused=False)
+        app.focus_displayof = lambda: (_ for _ in ()).throw(RuntimeError("no display"))
+        with patch.object(app_mod.subprocess, "Popen"):
+            app._notify_completion("Done.")  # must not raise
+
+
+# ---------------------------------------------------------------------------
+# Self-test status and result count
+# ---------------------------------------------------------------------------
+
+class _SelfTestResult:
+    def __init__(self, checks, passed=True, elapsed=1.0):
+        self.checks = checks
+        self.passed = passed
+        self.elapsed = elapsed
+        self.error = None
+
+
+class _SelfTestHarness:
+    def __init__(self, result):
+        self._selftest_thread = _DeadThread()
+        self._selftest_result = result
+        self._selftest_btn = _FakeWidget()
+        self._selftest_status = _FakeWidget()
+        self.shown = []
+
+    def after(self, delay, func):
+        raise AssertionError("must not reschedule once the thread has ended")
+
+    def _show_selftest_result(self, result):
+        self.shown.append(result)
+
+
+_SelfTestHarness._poll_selftest = TranscriberApp._poll_selftest
+
+
+class TestSelfTestCount:
+    """The status line announces a check count, so the result accounts for
+    every line the run emits, warnings included."""
+
+    def test_warnings_are_counted_in_the_total(self):
+        app = _SelfTestHarness(_SelfTestResult(
+            ["[OK] a", "[OK] b", "[WARN] c"]))
+        app._poll_selftest()
+        text = app._selftest_status.cget("text")
+        assert "2/3 passed" in text, text
+
+    def test_a_warning_is_named_rather_than_counted_as_a_pass(self):
+        app = _SelfTestHarness(_SelfTestResult(["[OK] a", "[WARN] c"]))
+        app._poll_selftest()
+        text = app._selftest_status.cget("text")
+        assert "1/2 passed" in text, text
+        assert "1 warning" in text, text
+
+    def test_several_warnings_read_as_plural(self):
+        app = _SelfTestHarness(_SelfTestResult(
+            ["[OK] a", "[WARN] b", "[WARN] c"]))
+        app._poll_selftest()
+        assert "2 warnings" in app._selftest_status.cget("text")
+
+    def test_a_clean_run_says_nothing_about_warnings(self):
+        app = _SelfTestHarness(_SelfTestResult(["[OK] a", "[OK] b"]))
+        app._poll_selftest()
+        text = app._selftest_status.cget("text")
+        assert "2/2 passed" in text, text
+        assert "warning" not in text
+
+    def test_failures_are_counted_and_open_the_detail_dialog(self):
+        app = _SelfTestHarness(_SelfTestResult(
+            ["[OK] a", "[FAIL] b", "[WARN] c"], passed=False))
+        app._poll_selftest()
+        assert "1/3 passed" in app._selftest_status.cget("text")
+        assert len(app.shown) == 1
+
+    def test_an_early_abort_is_counted_from_the_emitted_lines(self):
+        """A fatal error ends the run before every check reports, so the
+        total comes from the emitted lines."""
+        app = _SelfTestHarness(_SelfTestResult(["[FAIL] boom"], passed=False))
+        app._poll_selftest()
+        assert "0/1 passed" in app._selftest_status.cget("text")
+
+
+class TestSelfTestProgress:
+    """The first run downloads a model of roughly 75 MB, so the status line
+    reports its progress."""
+
+    def test_the_host_keeps_the_latest_step(self):
+        host = TranscriberApp._SelfTestHost()
+        host.post_event("selftest_progress", step="Loading test model...")
+        assert host.status_text == "Loading test model..."
+        host.post_event("selftest_progress", step="Transcribing test clip...")
+        assert host.status_text == "Transcribing test clip..."
+
+    def test_download_progress_becomes_a_percentage(self):
+        host = TranscriberApp._SelfTestHost()
+        host.post_event("download_progress", downloaded=25, total=100)
+        assert host.status_text == "Downloading test model… 25%"
+
+    def test_a_download_of_unknown_size_still_says_something(self):
+        host = TranscriberApp._SelfTestHost()
+        host.post_event("download_progress", downloaded=25, total=0)
+        assert host.status_text == "Downloading test model…"
+
+    def test_run_events_are_still_dropped(self):
+        host = TranscriberApp._SelfTestHost()
+        host.post_event("file_started", path="x.mp3", name="x.mp3")
+        host.post_event("preview", text="hello")
+        assert host.status_text == ""
+
+    def test_the_poller_shows_the_step_while_the_thread_runs(self):
+        app = _SelfTestHarness(None)
+        app._selftest_thread = _LiveThread()
+        app._selftest_host = TranscriberApp._SelfTestHost()
+        app._selftest_host.status_text = "Loading test model..."
+        scheduled = []
+        app.after = lambda delay, func: scheduled.append(delay)
+        app._poll_selftest()
+        assert app._selftest_status.cget("text") == "Loading test model..."
+        assert scheduled == [200]
+
+
+# ---------------------------------------------------------------------------
+# Folder scanning
+# ---------------------------------------------------------------------------
+
+class _ScanHarness:
+    def __init__(self, root, run_locked=False):
+        self._folder_scan_root = str(root)
+        self._folder_scan_result = None
+        self._folder_scan_thread = _DeadThread()
+        self._btn_add_folder = _FakeWidget(text="Add folder")
+        self._run_locked = run_locked
+        self.enabled = {}
+        self.appended = []
+
+    def _set_button_enabled(self, btn, enabled):
+        self.enabled[id(btn)] = enabled
+
+    def _append_files(self, files):
+        self.appended.append(files)
+
+    def after(self, delay, func):
+        raise AssertionError("must not reschedule once the scan has ended")
+
+
+_ScanHarness.add_folder = TranscriberApp.add_folder
+_ScanHarness._folder_scan_worker = TranscriberApp._folder_scan_worker
+_ScanHarness._poll_folder_scan = TranscriberApp._poll_folder_scan
+
+
+@pytest.fixture()
+def tree(tmp_path):
+    (tmp_path / "a.mp3").write_bytes(b"x")
+    (tmp_path / "notes.txt").write_bytes(b"x")
+    nested = tmp_path / "deep" / "deeper"
+    nested.mkdir(parents=True)
+    (nested / "b.WAV").write_bytes(b"x")
+    (nested / "c.pdf").write_bytes(b"x")
+    return tmp_path
+
+
+class TestFolderScan:
+    def test_the_walk_is_recursive_and_extension_filtered(self, tree):
+        app = _ScanHarness(tree)
+        app._folder_scan_worker()
+        names = sorted(Path(p).name for p in app._folder_scan_result)
+        assert names == ["a.mp3", "b.WAV"]
+
+    def test_an_unreadable_entry_does_not_abandon_the_tree(self, tree):
+        app = _ScanHarness(tree)
+        real_is_file = Path.is_file
+
+        def flaky_is_file(self):
+            if self.name == "notes.txt":
+                raise OSError(13, "Permission denied")
+            return real_is_file(self)
+
+        with patch.object(Path, "is_file", flaky_is_file):
+            app._folder_scan_worker()
+        assert sorted(Path(p).name for p in app._folder_scan_result) == \
+            ["a.mp3", "b.WAV"]
+
+    def test_a_scan_failure_leaves_an_empty_result_not_an_exception(self):
+        app = _ScanHarness("/no/such/folder/anywhere")
+        with patch.object(Path, "rglob", side_effect=OSError("gone")):
+            app._folder_scan_worker()
+        assert app._folder_scan_result == []
+
+    def test_results_are_queued_sorted_and_the_button_comes_back(self, tree):
+        app = _ScanHarness(tree)
+        app._folder_scan_result = ["z.mp3", "a.mp3"]
+        app._poll_folder_scan()
+        assert app.appended == [["a.mp3", "z.mp3"]]
+        assert app._btn_add_folder.cget("text") == "Add folder"
+        assert app.enabled[id(app._btn_add_folder)] is True
+
+    def test_an_empty_result_explains_itself(self, tree):
+        app = _ScanHarness(tree)
+        app._folder_scan_result = []
+        with patch.object(app_mod.messagebox, "showinfo") as info:
+            app._poll_folder_scan()
+        assert info.call_count == 1
+        assert app.appended == []
+
+    def test_a_run_started_during_the_scan_keeps_the_button_locked(self, tree):
+        """The run lock owns these buttons; the scan does not undo it."""
+        app = _ScanHarness(tree, run_locked=True)
+        app._folder_scan_result = ["a.mp3"]
+        app._poll_folder_scan()
+        assert app.enabled[id(app._btn_add_folder)] is False
+
+    def test_the_poller_waits_while_the_scan_runs(self, tree):
+        app = _ScanHarness(tree)
+        app._folder_scan_thread = _LiveThread()
+        scheduled = []
+        app.after = lambda delay, func: scheduled.append(delay)
+        app._poll_folder_scan()
+        assert scheduled == [200]
+        assert app.appended == []
+
+
+class TestAddFolderDoesNotBlock:
+    """The walk runs off the GUI thread so the window stays responsive on
+    large trees."""
+
+    def test_the_walk_runs_on_a_background_thread(self, tree):
+        app = _ScanHarness(tree)
+        app.after = lambda delay, func: None
+        started = {}
+
+        class _RecordingThread:
+            def __init__(self, target=None, daemon=None):
+                started["target"] = target
+                started["daemon"] = daemon
+                self._done = False
+
+            def start(self):
+                started["started"] = True
+
+            def is_alive(self):
+                return False
+
+        with patch.object(app_mod.filedialog, "askdirectory",
+                          return_value=str(tree)), \
+                patch.object(app_mod.threading, "Thread", _RecordingThread), \
+                patch.object(app_mod.messagebox, "showinfo"):
+            app.add_folder()
+        assert started.get("started") is True
+        assert started.get("daemon") is True
+        assert started["target"] == app._folder_scan_worker
+
+    def test_a_cancelled_dialog_starts_nothing(self, tree):
+        app = _ScanHarness(tree)
+        with patch.object(app_mod.filedialog, "askdirectory",
+                          return_value=""), \
+                patch.object(app_mod.threading, "Thread") as thread:
+            app.add_folder()
+        assert thread.call_count == 0

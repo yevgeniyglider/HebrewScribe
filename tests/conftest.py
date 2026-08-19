@@ -28,6 +28,10 @@ if "tkinter" not in sys.modules:
     _tk_stub.messagebox.showwarning = lambda *a, **kw: None
     _tk_stub.messagebox.showerror = lambda *a, **kw: None
     _tk_stub.messagebox.askyesno = lambda *a, **kw: True
+    # Chooser dialogs return "nothing selected", so a headless call is a no-op
+    # unless the test patches them.
+    _tk_stub.filedialog.askdirectory = lambda *a, **kw: ""
+    _tk_stub.filedialog.askopenfilenames = lambda *a, **kw: ()
     _tk_stub.ttk = types.ModuleType("tkinter.ttk")
     for _name in ("Frame", "LabelFrame", "Panedwindow", "Label", "Button", "Entry",
                    "Combobox", "Checkbutton", "Treeview", "Scrollbar", "Progressbar",

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from hebrewscribe.utils import (
     format_timestamp, format_hms, safe_stem, unique_stem,
-    load_json, save_json, AUDIO_EXTENSIONS, plural,
+    load_json, save_json, AUDIO_EXTENSIONS, plural, shorten,
     ffprobe_available, probe_duration_seconds,
 )
 from hebrewscribe.outputs import write_txt, write_srt
@@ -215,6 +215,46 @@ def test_resilient_rotation_survives_oserror(tmp_path, monkeypatch):
     handler.emit(record)
     handler.close()
     assert "still logging" in log_file.read_text(encoding="utf-8")
+
+
+class TestShorten(unittest.TestCase):
+    """A truncated message must be distinguishable from a complete one."""
+
+    def test_short_text_is_untouched(self):
+        self.assertEqual(shorten("Model failed to load", 60),
+                         "Model failed to load")
+
+    def test_text_exactly_at_the_limit_is_untouched(self):
+        self.assertEqual(shorten("abcde", 5), "abcde")
+
+    def test_surrounding_whitespace_is_stripped(self):
+        self.assertEqual(shorten("  padded  ", 60), "padded")
+
+    def test_cut_text_ends_on_a_word_boundary_with_an_ellipsis(self):
+        result = shorten("the quick brown fox jumps over the lazy dog", 20)
+        self.assertTrue(result.endswith("…"))
+        self.assertLessEqual(len(result), 20)
+        # Never mid-word: the last kept word is whole.
+        self.assertFalse(result[:-1].rstrip().endswith("jum"))
+        self.assertEqual(result, "the quick brown fox…")
+
+    def test_result_never_exceeds_the_limit(self):
+        for limit in range(1, 40):
+            with self.subTest(limit=limit):
+                self.assertLessEqual(
+                    len(shorten("a message that is comfortably too long", limit)),
+                    limit)
+
+    def test_a_single_overlong_word_is_cut_rather_than_dropped(self):
+        # Falling back to the last space would leave nothing at all here.
+        result = shorten("Traceback:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 12)
+        self.assertEqual(len(result), 12)
+        self.assertTrue(result.endswith("…"))
+        self.assertTrue(result.startswith("Traceback"))
+
+    def test_non_positive_limit_yields_empty(self):
+        self.assertEqual(shorten("anything", 0), "")
+        self.assertEqual(shorten("anything", -5), "")
 
 
 class _Completed:

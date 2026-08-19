@@ -27,6 +27,8 @@ from hebrewscribe.diarize import (
     resolve_weights_dir,
     weights_complete,
 )
+from hebrewscribe.utils import (PHASE_GROUPING_SPEAKERS,
+                                PHASE_IDENTIFYING_SPEAKERS)
 from tests.helpers import MockApp
 
 _HAS_TORCH = importlib.util.find_spec("torch") is not None
@@ -553,3 +555,54 @@ class TestLoadWaveform:
         monkeypatch.setattr(diarize.subprocess, "run", fail_run)
         with pytest.raises(DiarizationUnavailable):
             diarize.load_waveform(bad)
+
+
+class TestDiarizeTailPhaseLabel:
+    """Clustering and reconstruction run without the hook.
+
+    The bar stops at the ceiling of the last hooked phase, so the final
+    embeddings tick names the stage that follows.
+    """
+
+    @staticmethod
+    def _phases_for(calls):
+        class _FakePipeline:
+            def __call__(self, waveform, num_speakers=None, hook=None):
+                for step, completed, total in calls:
+                    hook(step, None, total=total, completed=completed)
+                return "ann"
+
+        host = MockApp()
+        diarize.diarize_waveform(_FakePipeline(), {"waveform": None},
+                                 host, Path("/a/x.wav"))
+        return [p.get("phase") for k, p in host.events if k == "current_progress"]
+
+    def test_a_mid_embeddings_tick_keeps_the_identifying_label(self):
+        # One tick per scenario: the 0.25 s throttle drops an unfinished tick
+        # that follows another too closely, which is its job.
+        phases = self._phases_for([("embeddings", 5, 10)])
+        assert phases == [PHASE_IDENTIFYING_SPEAKERS]
+
+    def test_the_final_embeddings_tick_names_the_tail(self):
+        phases = self._phases_for([("embeddings", 5, 10),
+                                   ("embeddings", 10, 10)])
+        assert phases[-1] == PHASE_GROUPING_SPEAKERS
+        assert phases[0] == PHASE_IDENTIFYING_SPEAKERS
+
+    def test_a_finished_segmentation_pass_is_not_the_tail(self):
+        # Embeddings still follow segmentation, so the stage has not changed.
+        phases = self._phases_for([("segmentation", 10, 10)])
+        assert phases == [PHASE_IDENTIFYING_SPEAKERS]
+
+    def test_the_bar_is_not_pushed_past_the_hooked_ceiling(self):
+        class _FakePipeline:
+            def __call__(self, waveform, num_speakers=None, hook=None):
+                hook("embeddings", None, total=10, completed=10)
+                return "ann"
+
+        host = MockApp()
+        diarize.diarize_waveform(_FakePipeline(), {"waveform": None},
+                                 host, Path("/a/x.wav"))
+        percents = [p.get("percent") for k, p in host.events
+                    if k == "current_progress"]
+        assert percents == [diarize._HOOK_PHASE_RANGES["embeddings"][1]]

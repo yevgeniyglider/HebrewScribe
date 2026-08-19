@@ -41,7 +41,8 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional
 
-from hebrewscribe.utils import (PHASE_IDENTIFYING_SPEAKERS, _bundled_bin,
+from hebrewscribe.utils import (PHASE_GROUPING_SPEAKERS,
+                                PHASE_IDENTIFYING_SPEAKERS, _bundled_bin,
                                 get_models_dir, is_package_available)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -449,6 +450,12 @@ def diarize_waveform(pipeline, waveform: dict, host: "WorkerHost",
         if span is None:
             return
         percent = span[0] + (span[1] - span[0]) * (completed / total)
+        # Clustering and reconstruction run without the hook, so the bar stops
+        # at the ceiling of the last hooked phase. Name the stage that follows
+        # on its final tick; the percentage stays where the hook left it.
+        phase = PHASE_IDENTIFYING_SPEAKERS
+        if step_name == "embeddings" and completed >= total:
+            phase = PHASE_GROUPING_SPEAKERS
         now = time.monotonic()
         if now - state["last_post"] < _PROGRESS_THROTTLE_SEC and completed < total:
             return
@@ -456,7 +463,7 @@ def diarize_waveform(pipeline, waveform: dict, host: "WorkerHost",
         host.post_event(
             "current_progress",
             path=str(display_path),
-            phase=PHASE_IDENTIFYING_SPEAKERS,
+            phase=phase,
             percent=percent,
             elapsed=time.time() - started,
             eta=None,

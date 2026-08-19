@@ -188,6 +188,28 @@ def plural(n: int, word: str, suffix: str = "s") -> str:
     return f"{n} {word}{suffix if n != 1 else ''}"
 
 
+def shorten(text: str, limit: int) -> str:
+    """Trim *text* to *limit* characters, ending on a word boundary.
+
+    An ellipsis is appended only when characters were removed, so text that
+    fits is returned unchanged. The result never exceeds *limit*: the ellipsis
+    is counted, and a word longer than the limit is cut rather than dropped.
+    """
+    text = text.strip()
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    kept = text[:limit - 1]
+    if not text[limit - 1].isspace():
+        # The cut fell inside a word: back off to the preceding space, unless
+        # that would leave less than half the limit.
+        cut_at = kept.rfind(" ")
+        if cut_at > limit // 2:
+            kept = kept[:cut_at]
+    return kept.rstrip() + "…"
+
+
 # Extensions are only a UI convenience filter (file dialog, drag-and-drop,
 # folder scan). When ffmpeg is installed, the real gate is ffprobe finding an
 # audio stream (validate_audio_file); without it nothing is checked before
@@ -220,6 +242,11 @@ OUTPUT_FORMATS = ["txt", "srt", "json"]
 # diarization progress hook and the GUI all name the phase identically — the
 # GUI keys the preview placeholder on an exact match.
 PHASE_IDENTIFYING_SPEAKERS = "Identifying speakers…"
+
+# Phase label for the final stage of the speaker pass. Distinct from the label
+# above, which the GUI matches exactly: this one appears only on progress
+# events.
+PHASE_GROUPING_SPEAKERS = "Grouping speakers…"
 
 
 def load_json(path: Path, default):

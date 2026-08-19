@@ -15,7 +15,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from hebrewscribe.utils import (
     AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, LANGUAGE_DISPLAY, OUTPUT_FORMATS,
-    PHASE_IDENTIFYING_SPEAKERS, SYSTEM_FONT, bidi_name, plural,
+    PHASE_IDENTIFYING_SPEAKERS, SYSTEM_FONT, bidi_name, plural, shorten,
     load_json, save_json, is_package_available,
     ffmpeg_available, probe_duration_seconds, _open_path,
     format_hms, get_log_dir, setup_logging,
@@ -1323,7 +1323,23 @@ class TranscriberApp(tk.Tk):
                 self.start_transcription()
 
     def _on_escape(self, event=None) -> None:
-        """Escape: cancel transcription if running."""
+        """Escape: confirm, then cancel a running transcription.
+
+        The binding is ``bind_all``, so Escape arrives here from any widget in
+        any window.
+        """
+        if not (self.worker_thread and self.worker_thread.is_alive()):
+            return
+        if not messagebox.askyesno(
+            "Cancel transcription?",
+            "Stop the running transcription?\n\n"
+            "Files already written are kept. The file being transcribed now "
+            "is lost and will need to be run again.",
+            parent=self,
+        ):
+            return
+        # The run can end while the dialog is open; cancel only one still
+        # in progress.
         if self.worker_thread and self.worker_thread.is_alive():
             self.request_cancel_now()
 
@@ -2017,9 +2033,15 @@ class TranscriberApp(tk.Tk):
     # --- Self-test -----------------------------------------------------------
 
     class _SelfTestHost:
-        """Minimal WorkerHost that silently absorbs all events.
+        """Minimal WorkerHost that keeps self-test events out of the main UI.
 
-        Prevents self-test progress from leaking into the main UI.
+        Queue rows, progress bars and the preview belong to a transcription run,
+        so those events are dropped. Events describing the current step are kept
+        in a single slot for the poller to read, which is what makes the initial
+        model download visible.
+
+        Only the most recent step is held: the poller samples at a fixed
+        interval, and one attribute assignment carries it between threads.
         """
         def __init__(self) -> None:
             self.event_queue: queue.Queue = queue.Queue()
@@ -2027,9 +2049,21 @@ class TranscriberApp(tk.Tk):
             self.pause_event.set()
             self.stop_requested = False
             self.cancel_requested = False
+            self.status_text: str = ""
 
         def post_event(self, kind: str, **payload: object) -> None:
-            pass  # swallow all events
+            if kind == "selftest_progress":
+                self.status_text = str(payload.get("step") or "")
+            elif kind == "download_progress":
+                total = payload.get("total") or 0
+                downloaded = payload.get("downloaded") or 0
+                try:
+                    pct = int(downloaded) * 100 // int(total) if total else -1
+                except (TypeError, ValueError):
+                    pct = -1
+                self.status_text = (f"Downloading test model\u2026 {pct}%"
+                                    if 0 <= pct <= 100
+                                    else "Downloading test model\u2026")
 
     def _run_selftest(self) -> None:
         """Launch the self-test on a background thread."""
@@ -2042,6 +2076,8 @@ class TranscriberApp(tk.Tk):
         self._selftest_status.configure(
             text=f"Running {SELFTEST_CHECK_COUNT} checks\u2026",
             foreground=C.TEXT_TERTIARY)
+        # Held on the app so the poller can read the current step from it.
+        self._selftest_host = self._SelfTestHost()
         self._selftest_thread = threading.Thread(
             target=self._selftest_worker, daemon=True)
         self._selftest_thread.start()
@@ -2051,15 +2087,20 @@ class TranscriberApp(tk.Tk):
         """Background thread: run the self-test and store the result."""
         self._selftest_result: Optional[SelfTestResult] = None
         self._selftest_result = run_selftest(
-            self._SelfTestHost(),
+            self._selftest_host,
             backend=self.backend_var.get(),
             device=self.device_var.get(),
             compute_type=self.compute_type_var.get(),
         )
 
     def _poll_selftest(self) -> None:
-        """Poll for self-test completion from the main thread."""
+        """Poll for self-test progress and completion from the main thread."""
         if self._selftest_thread and self._selftest_thread.is_alive():
+            host = getattr(self, "_selftest_host", None)
+            step = getattr(host, "status_text", "") if host is not None else ""
+            if step:
+                self._selftest_status.configure(text=step,
+                                                foreground=C.TEXT_TERTIARY)
             self.after(200, self._poll_selftest)
             return
         # Done — restore button
@@ -2068,16 +2109,24 @@ class TranscriberApp(tk.Tk):
         if result is None:
             self._selftest_status.configure(text="Error", foreground=C.LOG_FAIL_FG)
             return
+        # Checks report as [OK], [FAIL] or [WARN], and all three make up the
+        # total announced when the run started. A warning is not a pass, so it
+        # is reported separately. The total comes from the emitted lines, since
+        # a fatal error ends the run before every check reports.
         passed_count = sum(1 for c in result.checks if c.startswith("[OK]"))
+        warn_count = sum(1 for c in result.checks if c.startswith("[WARN]"))
         total_checks = sum(1 for c in result.checks
-                           if c.startswith("[OK]") or c.startswith("[FAIL]"))
+                           if c.startswith(("[OK]", "[FAIL]", "[WARN]")))
+        warn_suffix = f", {plural(warn_count, 'warning')}" if warn_count else ""
         if result.passed:
             self._selftest_status.configure(
-                text=f"{passed_count}/{total_checks} passed ({result.elapsed:.1f}s)",
+                text=f"{passed_count}/{total_checks} passed{warn_suffix} "
+                     f"({result.elapsed:.1f}s)",
                 foreground=C.LOG_PASS_FG, cursor="hand2")
         else:
             self._selftest_status.configure(
-                text=f"{passed_count}/{total_checks} passed \u2014 see details",
+                text=f"{passed_count}/{total_checks} passed{warn_suffix} "
+                     f"\u2014 see details",
                 foreground=C.LOG_FAIL_FG, cursor="hand2")
             # Auto-open detail dialog on failure
             self._show_selftest_result(result)
@@ -2682,15 +2731,22 @@ class TranscriberApp(tk.Tk):
             self._update_banner("idle")
 
     def _notify_completion(self, message: str) -> None:
-        """Send an OS-level notification if the window is not focused.
+        """Announce the end of a run: a bell when focused, a toast when not.
 
         The *message* typically includes completion stats
         (e.g. "Done. 3 files\\nAudio: 01:23 | Real time: 00:15 | Speed: 5.5x").
+
+        The banner and title already carry the result on a focused window, so
+        that case rings instead of raising a desktop notification.
         """
         import sys as _sys
         try:
             if self.focus_displayof() is not None:
-                return  # app is focused, messagebox is enough
+                try:
+                    self.bell()
+                except Exception:
+                    logger.debug("Bell on completion failed", exc_info=True)
+                return
         except Exception:
             logger.debug("Could not check window focus", exc_info=True)
 
@@ -3552,20 +3608,63 @@ class TranscriberApp(tk.Tk):
             self._append_files(list(files))
 
     def add_folder(self) -> None:
+        """Scan a folder tree for supported files and queue what it finds.
+
+        The walk runs on a background thread so the window stays responsive on
+        large trees, and the button reports that a scan is in progress.
+        """
         folder = filedialog.askdirectory(initialdir=str(Path.home()))
         if not folder:
             return
-        p = Path(folder)
-        found = []
-        for child in p.rglob("*"):
-            if child.is_file() and child.suffix.lower() in AUDIO_EXTENSIONS:
-                found.append(str(child))
+        scan = getattr(self, "_folder_scan_thread", None)
+        if scan is not None and scan.is_alive():
+            return  # a scan is already in progress
+        self._folder_scan_root = folder
+        self._folder_scan_result: Optional[List[str]] = None
+        self._btn_add_folder.configure(text="\u231b Scanning\u2026")
+        self._set_button_enabled(self._btn_add_folder, False)
+        self._folder_scan_thread = threading.Thread(
+            target=self._folder_scan_worker, daemon=True)
+        self._folder_scan_thread.start()
+        self._poll_folder_scan()
+
+    def _folder_scan_worker(self) -> None:
+        """Background thread: walk the tree and store the matching paths.
+
+        Touches no widget and schedules no callback; the result reaches the main
+        thread through the attribute the poller reads.
+        """
+        found: List[str] = []
+        try:
+            for child in Path(self._folder_scan_root).rglob("*"):
+                try:
+                    if child.is_file() and child.suffix.lower() in AUDIO_EXTENSIONS:
+                        found.append(str(child))
+                except OSError:
+                    # An unreadable entry is skipped; the walk continues.
+                    logger.debug("Skipped unreadable entry %s", child, exc_info=True)
+        except Exception:
+            logger.warning("Folder scan failed for %s",
+                           self._folder_scan_root, exc_info=True)
+        self._folder_scan_result = found
+
+    def _poll_folder_scan(self) -> None:
+        """Poll for scan completion from the main thread."""
+        if self._folder_scan_thread and self._folder_scan_thread.is_alive():
+            self.after(200, self._poll_folder_scan)
+            return
+        self._btn_add_folder.configure(text="Add folder")
+        # A run may have started during the walk, and the run lock owns the
+        # button in that case.
+        self._set_button_enabled(self._btn_add_folder, not self._run_locked)
+        found = self._folder_scan_result
         if not found:
             # Before the first run the log pane isn't visible yet, so a
             # log-only notice would be invisible.
             messagebox.showinfo(
                 "No files added",
-                f"No supported audio/video files were found in:\n{folder}",
+                "No supported audio/video files were found in:\n"
+                f"{self._folder_scan_root}",
                 parent=self)
             return
         self._append_files(sorted(found))
@@ -5173,7 +5272,7 @@ class TranscriberApp(tk.Tk):
             # Show truncated error inline in the progress column
             inline_err = ""
             if error_msg:
-                first_line = error_msg.split("\n")[0].strip()[:60]
+                first_line = shorten(error_msg.split("\n")[0], 60)
                 inline_err = f"\u26a0 {first_line}"
             self.set_tree_row(path_str, status=payload.get("status", "Failed"),
                               progress_text=inline_err or payload.get("progress_text", "--"))
@@ -5585,7 +5684,7 @@ class TranscriberApp(tk.Tk):
             # Show first line of error
             first_line = ""
             if error_msg:
-                first_line = error_msg.split("\n")[0].strip()[:80]
+                first_line = shorten(error_msg.split("\n")[0], 80)
             tree.item(node_id, text=f"  \u2717 {name}",
                       values=("", ""),
                       tags=("file_fail",))
