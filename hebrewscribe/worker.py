@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import List, Optional, Protocol, runtime_checkable
 
 from hebrewscribe.utils import (
-    _bundled_bin, _selftest_audio_path, ffmpeg_available,
+    _bundled_bin, _selftest_audio_path, ffmpeg_available, ffprobe_available,
     PHASE_IDENTIFYING_SPEAKERS, plural, probe_duration_seconds, safe_stem,
     unique_stem,
 )
@@ -151,8 +151,9 @@ def validate_audio_file(path: Path) -> None:
     if size < 128:
         raise ValueError(
             f"File too small to be valid audio ({size} bytes): {path.name}")
-    # If ffprobe is available, verify the file is actually decodable
-    if ffmpeg_available():
+    # Verify the file is actually decodable. The gate tests ffprobe itself,
+    # since an installation may provide ffmpeg without it.
+    if ffprobe_available():
         try:
             completed = subprocess.run(
                 [

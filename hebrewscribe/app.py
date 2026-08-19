@@ -1694,7 +1694,7 @@ class TranscriberApp(tk.Tk):
             ToolTip(self.diarize_check,
                     "Label each line with the speaker. Labels follow the\n"
                     "transcript language (\u05d3\u05d5\u05d1\u05e8 1 for Hebrew, Speaker 1 otherwise).\n"
-                    "Runs after transcription and roughly doubles processing time.")
+                    "Runs before transcription, so each file takes longer.")
         ToolTip(self.num_speakers_entry,
                 "0 = auto-detect. Set the exact count if you know it\n"
                 "(e.g. 2 for an interview) — improves accuracy.")

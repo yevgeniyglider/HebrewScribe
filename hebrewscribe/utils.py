@@ -288,13 +288,38 @@ def ffmpeg_available() -> bool:
         return False
 
 
+def ffprobe_available() -> bool:
+    try:
+        completed = subprocess.run(
+            [_bundled_bin("ffprobe"), "-version"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return completed.returncode == 0
+    except Exception:
+        logger.debug("ffprobe not found or not working", exc_info=True)
+        return False
+
+
 def probe_duration_seconds(path: Path) -> Optional[float]:
+    """Length of the audio in *path*, in seconds, or None if it cannot be read.
+
+    Queries the first audio stream and the container in a single ffprobe call
+    and prefers the stream. A video track can run longer than the audio it
+    carries, and callers size transcription work, which follows the audio.
+    Containers that report no stream duration print "N/A", so the container
+    value is the fallback.
+    """
     try:
         completed = subprocess.run(
             [
                 _bundled_bin("ffprobe"),
                 "-v", "error",
-                "-show_entries", "format=duration",
+                "-select_streams", "a:0",
+                "-show_entries", "stream=duration:format=duration",
                 "-of", "default=noprint_wrappers=1:nokey=1",
                 str(path),
             ],
@@ -305,9 +330,16 @@ def probe_duration_seconds(path: Path) -> Optional[float]:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if completed.returncode == 0:
-            raw = completed.stdout.strip()
-            if raw:
-                value = float(raw)
+            # ffprobe prints the stream section before the format section, so
+            # the first value that parses is the stream's where one exists.
+            for raw in (completed.stdout or "").splitlines():
+                raw = raw.strip()
+                if not raw:
+                    continue
+                try:
+                    value = float(raw)
+                except ValueError:
+                    continue  # "N/A" where the stream carries no duration
                 if value > 0:
                     return value
     except Exception:

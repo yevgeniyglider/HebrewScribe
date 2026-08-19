@@ -3,10 +3,12 @@
 import json
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from hebrewscribe.utils import (
     format_timestamp, format_hms, safe_stem, unique_stem,
     load_json, save_json, AUDIO_EXTENSIONS, plural,
+    ffprobe_available, probe_duration_seconds,
 )
 from hebrewscribe.outputs import write_txt, write_srt
 
@@ -213,6 +215,92 @@ def test_resilient_rotation_survives_oserror(tmp_path, monkeypatch):
     handler.emit(record)
     handler.close()
     assert "still logging" in log_file.read_text(encoding="utf-8")
+
+
+class _Completed:
+    def __init__(self, returncode=0, stdout=""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = ""
+
+
+class TestFfprobeAvailable(unittest.TestCase):
+    """validate_audio_file gates on this, so it must ask for ffprobe itself."""
+
+    def test_asks_for_ffprobe_not_ffmpeg(self):
+        with patch("hebrewscribe.utils.subprocess.run",
+                   return_value=_Completed(0)) as run:
+            self.assertTrue(ffprobe_available())
+        argv = run.call_args[0][0]
+        self.assertIn("ffprobe", argv[0])
+        self.assertNotIn("ffmpeg", Path(argv[0]).name)
+
+    def test_non_zero_exit_is_unavailable(self):
+        with patch("hebrewscribe.utils.subprocess.run",
+                   return_value=_Completed(1)):
+            self.assertFalse(ffprobe_available())
+
+    def test_missing_binary_is_unavailable(self):
+        with patch("hebrewscribe.utils.subprocess.run",
+                   side_effect=FileNotFoundError):
+            self.assertFalse(ffprobe_available())
+
+
+class TestProbeDurationSeconds(unittest.TestCase):
+    """Audio duration, not container duration.
+
+    A screen recording can hold 12 s of video over 3 s of audio; the callers
+    budget transcription work, which is bounded by the audio.
+    """
+
+    def test_prefers_the_audio_stream_over_the_container(self):
+        with patch("hebrewscribe.utils.subprocess.run",
+                   return_value=_Completed(0, "3.0\n12.0\n")):
+            self.assertAlmostEqual(probe_duration_seconds(Path("clip.mov")), 3.0)
+
+    def test_falls_back_to_the_container_when_the_stream_says_na(self):
+        with patch("hebrewscribe.utils.subprocess.run",
+                   return_value=_Completed(0, "N/A\n12.0\n")):
+            self.assertAlmostEqual(probe_duration_seconds(Path("clip.mkv")), 12.0)
+
+    def test_falls_back_to_the_container_when_there_is_no_stream_line(self):
+        with patch("hebrewscribe.utils.subprocess.run",
+                   return_value=_Completed(0, "42.5\n")):
+            self.assertAlmostEqual(probe_duration_seconds(Path("a.mp3")), 42.5)
+
+    def test_zero_and_negative_values_are_skipped(self):
+        with patch("hebrewscribe.utils.subprocess.run",
+                   return_value=_Completed(0, "0.0\n8.0\n")):
+            self.assertAlmostEqual(probe_duration_seconds(Path("a.mp4")), 8.0)
+
+    def test_asks_for_both_durations_in_one_call(self):
+        # One call per file: the queue probes each file as it is added.
+        with patch("hebrewscribe.utils.subprocess.run",
+                   return_value=_Completed(0, "3.0\n12.0\n")) as run:
+            probe_duration_seconds(Path("clip.mov"))
+        self.assertEqual(run.call_count, 1)
+        argv = run.call_args[0][0]
+        self.assertIn("stream=duration:format=duration", argv)
+        self.assertIn("a:0", argv)
+
+    def test_wav_fallback_when_ffprobe_is_unusable(self, ):
+        import wave
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_path = Path(tmp) / "tone.wav"
+            with wave.open(str(wav_path), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(8000)
+                wf.writeframes(b"\x00\x00" * 16000)  # 2.0 s
+            with patch("hebrewscribe.utils.subprocess.run",
+                       side_effect=FileNotFoundError):
+                self.assertAlmostEqual(probe_duration_seconds(wav_path), 2.0)
+
+    def test_returns_none_when_nothing_can_read_it(self):
+        with patch("hebrewscribe.utils.subprocess.run",
+                   return_value=_Completed(1, "")):
+            self.assertIsNone(probe_duration_seconds(Path("broken.mp3")))
 
 
 if __name__ == "__main__":

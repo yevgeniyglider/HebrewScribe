@@ -2177,5 +2177,57 @@ class TestWaitIfPausedCancel(unittest.TestCase):
                         "wait_if_paused hung on a paused+stop-requested host")
 
 
+class TestValidateAudioFileGate(unittest.TestCase):
+    """The decodability check runs ffprobe, so it gates on ffprobe.
+
+    An installation may provide ffmpeg without ffprobe; the gate tests the
+    binary it actually invokes.
+    """
+
+    def _validate(self, tmpdir):
+        from hebrewscribe.worker import validate_audio_file
+        path = Path(tmpdir) / "clip.mp3"
+        path.write_bytes(b"x" * 4096)
+        return validate_audio_file, path
+
+    def test_the_probe_is_skipped_when_ffprobe_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            validate_audio_file, path = self._validate(tmp)
+            with patch(f"{WORKER_MODULE}.ffprobe_available", return_value=False), \
+                    patch(f"{WORKER_MODULE}.subprocess.run") as run:
+                validate_audio_file(path)
+            self.assertEqual(run.call_count, 0)
+
+    def test_the_probe_runs_when_ffprobe_is_present(self):
+        completed = types.SimpleNamespace(returncode=0, stdout="audio\n", stderr="")
+        with tempfile.TemporaryDirectory() as tmp:
+            validate_audio_file, path = self._validate(tmp)
+            with patch(f"{WORKER_MODULE}.ffprobe_available", return_value=True), \
+                    patch(f"{WORKER_MODULE}.subprocess.run",
+                          return_value=completed) as run:
+                validate_audio_file(path)
+            self.assertEqual(run.call_count, 1)
+            self.assertIn("ffprobe", run.call_args[0][0][0])
+
+    def test_ffmpeg_alone_does_not_open_the_gate(self):
+        """ffmpeg present, ffprobe absent."""
+        with tempfile.TemporaryDirectory() as tmp:
+            validate_audio_file, path = self._validate(tmp)
+            with patch(f"{WORKER_MODULE}.ffmpeg_available", return_value=True), \
+                    patch(f"{WORKER_MODULE}.ffprobe_available", return_value=False), \
+                    patch(f"{WORKER_MODULE}.subprocess.run") as run:
+                validate_audio_file(path)
+            self.assertEqual(run.call_count, 0)
+
+    def test_a_file_with_no_audio_stream_is_rejected(self):
+        completed = types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        with tempfile.TemporaryDirectory() as tmp:
+            validate_audio_file, path = self._validate(tmp)
+            with patch(f"{WORKER_MODULE}.ffprobe_available", return_value=True), \
+                    patch(f"{WORKER_MODULE}.subprocess.run", return_value=completed):
+                with self.assertRaises(ValueError):
+                    validate_audio_file(path)
+
+
 if __name__ == "__main__":
     unittest.main()
