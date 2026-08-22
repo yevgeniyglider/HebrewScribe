@@ -225,6 +225,23 @@ def shorten(text: str, limit: int) -> str:
     return kept.rstrip() + "…"
 
 
+def download_percent(downloaded: object, total: object) -> Optional[float]:
+    """How far a download has got, as a percentage, or None if unknowable.
+
+    None is returned whenever no honest figure exists: a total that is
+    missing, zero, or not a number. The result is clamped to 0-100, because a
+    transfer that resumes can report more bytes than the total it was given.
+    """
+    try:
+        total_f = float(total or 0)
+        downloaded_f = float(downloaded or 0)
+    except (TypeError, ValueError):
+        return None
+    if total_f <= 0:
+        return None
+    return max(0.0, min(100.0, downloaded_f / total_f * 100))
+
+
 # Extensions are only a UI convenience filter (file dialog, drag-and-drop,
 # folder scan). When ffmpeg is installed, the real gate is ffprobe finding an
 # audio stream (validate_audio_file); without it nothing is checked before

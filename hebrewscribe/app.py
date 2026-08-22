@@ -17,7 +17,7 @@ from hebrewscribe.utils import (
     AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, LANGUAGE_DISPLAY, OUTPUT_FORMATS,
     PHASE_IDENTIFYING_SPEAKERS, SYSTEM_FONT, bidi_name, plural, shorten,
     load_json, save_json, is_package_available,
-    ffmpeg_available, probe_duration_seconds, _open_path,
+    ffmpeg_available, probe_duration_seconds, _open_path, download_percent,
     format_hms, get_log_dir, setup_logging,
 )
 from hebrewscribe.models import (
@@ -2056,15 +2056,11 @@ class TranscriberApp(tk.Tk):
             if kind == "selftest_progress":
                 self.status_text = str(payload.get("step") or "")
             elif kind == "download_progress":
-                total = payload.get("total") or 0
-                downloaded = payload.get("downloaded") or 0
-                try:
-                    pct = int(downloaded) * 100 // int(total) if total else -1
-                except (TypeError, ValueError):
-                    pct = -1
-                self.status_text = (f"Downloading test model\u2026 {pct}%"
-                                    if 0 <= pct <= 100
-                                    else "Downloading test model\u2026")
+                pct = download_percent(payload.get("downloaded"),
+                                       payload.get("total"))
+                self.status_text = (
+                    "Downloading test model\u2026" if pct is None
+                    else f"Downloading test model\u2026 {pct:.0f}%")
 
     def _run_selftest(self) -> None:
         """Launch the self-test on a background thread."""
@@ -5122,9 +5118,9 @@ class TranscriberApp(tk.Tk):
             downloaded = payload.get("downloaded", 0)
             total = payload.get("total", 0)
             desc = payload.get("file_desc", "")
-            if total > 0:
+            pct = download_percent(downloaded, total)
+            if pct is not None:
                 self._ensure_determinate_progress()
-                pct = min(100.0, downloaded / total * 100)
                 self._smooth_set_progress(self.current_progress, pct)
                 mb_done = downloaded / (1024 * 1024)
                 mb_total = total / (1024 * 1024)

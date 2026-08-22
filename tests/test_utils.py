@@ -10,7 +10,7 @@ from unittest.mock import patch
 from hebrewscribe.utils import (
     format_timestamp, format_hms, safe_stem, unique_stem,
     load_json, save_json, AUDIO_EXTENSIONS, plural, shorten,
-    ffprobe_available, probe_duration_seconds, get_log_dir,
+    ffprobe_available, probe_duration_seconds, get_log_dir, download_percent,
 )
 from hebrewscribe.outputs import write_txt, write_srt
 
@@ -384,6 +384,37 @@ class TestLogDirIsPrivate(unittest.TestCase):
                           side_effect=OSError("read-only")):
                 log_dir = get_log_dir()
             self.assertTrue(log_dir.is_dir())
+
+
+class TestDownloadPercent(unittest.TestCase):
+    """One computation behind both progress readouts.
+
+    It has to answer for the cases where no honest figure exists, and for a
+    transfer that reports more bytes than the total it was given.
+    """
+
+    def test_an_ordinary_transfer(self):
+        self.assertEqual(download_percent(25, 100), 25.0)
+
+    def test_a_zero_total_has_no_percentage(self):
+        self.assertIsNone(download_percent(25, 0))
+
+    def test_a_missing_total_has_no_percentage(self):
+        self.assertIsNone(download_percent(25, None))
+
+    def test_a_total_that_is_not_a_number_has_no_percentage(self):
+        self.assertIsNone(download_percent(25, "unknown"))
+
+    def test_nothing_downloaded_yet_reads_as_zero(self):
+        self.assertEqual(download_percent(None, 100), 0.0)
+
+    def test_a_transfer_that_overshoots_stops_at_100(self):
+        """A resumed transfer can report more bytes than the total it was
+        given."""
+        self.assertEqual(download_percent(150, 100), 100.0)
+
+    def test_a_negative_amount_stops_at_zero(self):
+        self.assertEqual(download_percent(-5, 100), 0.0)
 
 
 if __name__ == "__main__":
