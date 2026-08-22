@@ -12,17 +12,22 @@ requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
-faster = ["faster-whisper>=1.0"]
+# huggingface_hub and numpy are imported directly by the modules these extras
+# enable, so both are named here rather than left to arrive through another
+# package. recorder.py imports numpy at module scope, so the recording extra
+# cannot load without it.
+faster = ["faster-whisper>=1.0", "huggingface_hub"]
 openai = ["openai-whisper"]
 dnd = ["tkinterdnd2"]
-recording = ["sounddevice>=0.4", "silero-vad>=5.0", "faster-whisper>=1.0"]
+recording = ["sounddevice>=0.4", "silero-vad>=5.0", "faster-whisper>=1.0",
+             "huggingface_hub", "numpy"]
 # torch/torchaudio are also declared by pyannote.audio 4.x; listed explicitly
 # to document the floor and keep CPU-wheel installs predictable
 # (pip install ".[diarization]" --extra-index-url https://download.pytorch.org/whl/cpu).
 # torchcodec arrives transitively and is harmless: the app feeds pyannote
 # in-memory waveform dicts, so torchcodec is never invoked (frozen builds
 # exclude it entirely).
-diarization = ["pyannote.audio>=4,<5", "torch>=2.8", "torchaudio>=2.8"]
+diarization = ["pyannote.audio>=4,<5", "torch>=2.8", "torchaudio>=2.8", "numpy"]
 
 [project.scripts]
 hebrewscribe = "hebrewscribe.app:main"
