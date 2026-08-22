@@ -215,6 +215,15 @@ def superseded_by(model_spec: str) -> List[str]:
 
 
 def get_cache_dirs() -> List[Path]:
+    """Return the model cache roots this application manages.
+
+    These are also the only roots anything is removed from: a cached model is
+    eligible for deletion only when it sits directly inside one of them. Model
+    detection additionally searches any roots the user has configured, which
+    are offered for use but never deleted. Detection is deliberately the
+    broader of the two, because offering an unusable model costs a failed load
+    while deleting the wrong directory costs data.
+    """
     candidates = []
 
     env_whisper = os.environ.get("WHISPER_CACHE_DIR")
@@ -222,6 +231,17 @@ def get_cache_dirs() -> List[Path]:
         candidates.append(Path(env_whisper))
 
     candidates.append(Path.home() / ".cache" / "whisper")
+
+    # Ordered as huggingface_hub resolves them: HF_HUB_CACHE names the hub
+    # directory outright and wins over HF_HOME, so it comes first.
+    hub_cache = os.environ.get("HF_HUB_CACHE")
+    if hub_cache:
+        candidates.append(Path(hub_cache))
+
+    # The older name for the same setting, still honoured upstream.
+    legacy_hub_cache = os.environ.get("HUGGINGFACE_HUB_CACHE")
+    if legacy_hub_cache:
+        candidates.append(Path(legacy_hub_cache))
 
     hf_home = os.environ.get("HF_HOME")
     if hf_home:

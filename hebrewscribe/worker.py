@@ -456,6 +456,35 @@ def _locked_model_bin(cache_dir: Path) -> Optional[Path]:
     return None
 
 
+def _is_cache_repo_dir(candidate: Path, roots: List[Path]) -> bool:
+    """True when *candidate* is a repository directory of one of *roots*.
+
+    A HuggingFace cache holds its repositories as direct children of the cache
+    root — ``<root>/models--org--name`` — so that is the shape this accepts. A
+    directory that carries a ``models--`` name further down the tree is not
+    part of the cache, and callers use this answer to decide what may be
+    deleted.
+
+    Both sides are resolved before being compared, because the two are recorded
+    differently: model detection stores resolved paths, while
+    :func:`get_cache_dirs` returns roots as they are configured. A cache
+    reached through a symbolic link — a relocated cache, for example — would
+    otherwise fail to match its own root, leaving those installations without
+    recovery from a damaged model.
+    """
+    try:
+        parent = candidate.resolve().parent
+    except OSError:
+        return False
+    for root in roots:
+        try:
+            if parent == root.resolve():
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def _find_hf_cache_dir(model_spec: str) -> Optional[Path]:
     """Locate the HuggingFace cache directory for *model_spec*.
 
@@ -470,11 +499,17 @@ def _find_hf_cache_dir(model_spec: str) -> Optional[Path]:
     2. **Local path** already inside a HF cache (e.g.
        ``…/models--ivrit-ai--whisper-large-v3-turbo-ct2/snapshots/abc123``):
        Walk up the path looking for a parent whose name starts with
-       ``models--``.
+       ``models--``, and confirm it belongs to a cache root before returning it.
+
+    Both paths answer only with a repository directory of a known cache root,
+    which is what lets the callers treat the result as safe to delete. A model
+    the user manages themselves resolves to ``None``, and the caller reports
+    that the cache could not be located rather than removing anything.
     """
     from hebrewscribe.models import get_cache_dirs
 
     spec = model_spec.strip()
+    roots = get_cache_dirs()
 
     # --- Path 1: hub ID ---
     is_hub_id = (
@@ -485,7 +520,7 @@ def _find_hf_cache_dir(model_spec: str) -> Optional[Path]:
     )
     if is_hub_id:
         dir_name = "models--" + spec.replace("/", "--")
-        for root in get_cache_dirs():
+        for root in roots:
             candidate = root / dir_name
             if candidate.is_dir():
                 return candidate
@@ -493,9 +528,13 @@ def _find_hf_cache_dir(model_spec: str) -> Optional[Path]:
 
     # --- Path 2: local path inside HF cache ---
     p = Path(spec)
-    for parent in [p] + list(p.parents):
+    for parent in (p, *p.parents):
         if parent.name.startswith("models--"):
-            return parent
+            if _is_cache_repo_dir(parent, roots):
+                return parent
+            # Named like a cache repository but outside every root: the model
+            # is user-managed, and nothing here may be removed.
+            return None
 
     return None
 

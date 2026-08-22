@@ -307,6 +307,29 @@ class TestGetCacheDirs(unittest.TestCase):
         default = Path.home() / ".cache" / "whisper"
         self.assertIn(default, result)
 
+    def test_includes_the_hub_cache_environment_variables(self):
+        """These roots are also the ones a damaged model may be cleared from.
+
+        A model cached only under HF_HUB_CACHE must still be recognised, so
+        that recovery stays available to those installations.
+        """
+        for env_name in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"):
+            with self.subTest(env=env_name):
+                with patch.dict(os.environ, {env_name: "/tmp/hs-hub-cache"},
+                                clear=False):
+                    self.assertIn(Path("/tmp/hs-hub-cache"), get_cache_dirs())
+
+    def test_hub_cache_root_restores_recovery_for_a_local_path(self):
+        """A local path under HF_HUB_CACHE resolves to its repository directory."""
+        from hebrewscribe.worker import _find_hf_cache_dir
+        with tempfile.TemporaryDirectory() as hub:
+            snap = Path(hub) / "models--org--name" / "snapshots" / "abc123"
+            snap.mkdir(parents=True)
+            with patch.dict(os.environ, {"HF_HUB_CACHE": hub}, clear=False):
+                result = _find_hf_cache_dir(str(snap))
+            self.assertIsNotNone(result)
+            self.assertEqual(result.name, "models--org--name")
+
 
 if __name__ == "__main__":
     unittest.main()

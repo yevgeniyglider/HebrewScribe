@@ -1087,13 +1087,61 @@ class TestFindHfCacheDir(unittest.TestCase):
             model_dir = (Path(tmpdir) / "models--org--name" /
                          "snapshots" / "abc123")
             model_dir.mkdir(parents=True)
-            result = _find_hf_cache_dir(str(model_dir))
+            with patch("hebrewscribe.models.get_cache_dirs",
+                       return_value=[Path(tmpdir)]):
+                result = _find_hf_cache_dir(str(model_dir))
             self.assertIsNotNone(result)
             self.assertEqual(result.name, "models--org--name")
 
     def test_local_path_outside_hf_cache(self):
         result = _find_hf_cache_dir("/usr/local/models/my_model")
         self.assertIsNone(result)
+
+    def test_models_prefix_outside_every_cache_root_is_refused(self):
+        """A directory merely named models--* is not a cache to delete.
+
+        The answer feeds shutil.rmtree, so a name match alone must never be
+        enough — the directory has to belong to a known cache root.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                tempfile.TemporaryDirectory() as cache_root:
+            model_dir = Path(tmpdir) / "models--archive" / "my-model"
+            model_dir.mkdir(parents=True)
+            with patch("hebrewscribe.models.get_cache_dirs",
+                       return_value=[Path(cache_root)]):
+                result = _find_hf_cache_dir(str(model_dir))
+            self.assertIsNone(result)
+
+    def test_models_prefix_nested_below_a_cache_root_is_refused(self):
+        """A cache lays repositories out as direct children of the root.
+
+        Anything deeper carries the name without the layout, so it is treated
+        as user-managed rather than as a repository this may remove.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            nested = Path(tmpdir) / "backups" / "models--org--name"
+            nested.mkdir(parents=True)
+            with patch("hebrewscribe.models.get_cache_dirs",
+                       return_value=[Path(tmpdir)]):
+                result = _find_hf_cache_dir(str(nested / "snapshots" / "abc"))
+            self.assertIsNone(result)
+
+    @unittest.skipUnless(SYMLINKS_AVAILABLE, NEEDS_SYMLINKS)
+    def test_cache_root_reached_through_a_symlink_still_resolves(self):
+        """A cache root reached through a symbolic link matches its own cache.
+
+        Both the candidate and the root are resolved before being compared, so
+        a relocated cache is still recognised as one.
+        """
+        with tempfile.TemporaryDirectory() as real_root, \
+                tempfile.TemporaryDirectory() as link_parent:
+            cache, snap = _make_hf_cache(real_root, with_model_bin=False)
+            link_root = Path(link_parent) / "hub"
+            link_root.symlink_to(real_root, target_is_directory=True)
+            with patch("hebrewscribe.models.get_cache_dirs",
+                       return_value=[link_root]):
+                result = _find_hf_cache_dir(str(snap))
+            self.assertEqual(result, cache)
 
 
 class TestCachedModelDir(unittest.TestCase):
