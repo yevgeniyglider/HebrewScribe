@@ -97,6 +97,12 @@ _HOOK_PHASE_RANGES = {
     "embeddings": (60.0, 95.0),
 }
 
+# The hooked phase that ends highest. Everything after it runs unhooked, so
+# its final tick is where the tail label belongs. Read from the table rather
+# than named again beside it, so the two cannot drift apart.
+_LAST_HOOKED_STEP = max(_HOOK_PHASE_RANGES,
+                        key=lambda step: _HOOK_PHASE_RANGES[step][1])
+
 
 # ---------------------------------------------------------------------------
 # Exceptions
@@ -454,7 +460,7 @@ def diarize_waveform(pipeline, waveform: dict, host: "WorkerHost",
         # at the ceiling of the last hooked phase. Name the stage that follows
         # on its final tick; the percentage stays where the hook left it.
         phase = PHASE_IDENTIFYING_SPEAKERS
-        if step_name == "embeddings" and completed >= total:
+        if step_name == _LAST_HOOKED_STEP and completed >= total:
             phase = PHASE_GROUPING_SPEAKERS
         now = time.monotonic()
         if now - state["last_post"] < _PROGRESS_THROTTLE_SEC and completed < total:

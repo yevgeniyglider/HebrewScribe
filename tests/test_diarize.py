@@ -565,7 +565,8 @@ class TestDiarizeTailPhaseLabel:
     """
 
     @staticmethod
-    def _phases_for(calls):
+    def _progress_for(calls):
+        """The current_progress payloads that one hooked run posts."""
         class _FakePipeline:
             def __call__(self, waveform, num_speakers=None, hook=None):
                 for step, completed, total in calls:
@@ -575,7 +576,11 @@ class TestDiarizeTailPhaseLabel:
         host = MockApp()
         diarize.diarize_waveform(_FakePipeline(), {"waveform": None},
                                  host, Path("/a/x.wav"))
-        return [p.get("phase") for k, p in host.events if k == "current_progress"]
+        return [p for k, p in host.events if k == "current_progress"]
+
+    @classmethod
+    def _phases_for(cls, calls):
+        return [p.get("phase") for p in cls._progress_for(calls)]
 
     def test_a_mid_embeddings_tick_keeps_the_identifying_label(self):
         # One tick per scenario: the 0.25 s throttle drops an unfinished tick
@@ -595,14 +600,7 @@ class TestDiarizeTailPhaseLabel:
         assert phases == [PHASE_IDENTIFYING_SPEAKERS]
 
     def test_the_bar_is_not_pushed_past_the_hooked_ceiling(self):
-        class _FakePipeline:
-            def __call__(self, waveform, num_speakers=None, hook=None):
-                hook("embeddings", None, total=10, completed=10)
-                return "ann"
-
-        host = MockApp()
-        diarize.diarize_waveform(_FakePipeline(), {"waveform": None},
-                                 host, Path("/a/x.wav"))
-        percents = [p.get("percent") for k, p in host.events
-                    if k == "current_progress"]
-        assert percents == [diarize._HOOK_PHASE_RANGES["embeddings"][1]]
+        last = diarize._LAST_HOOKED_STEP
+        percents = [p.get("percent")
+                    for p in self._progress_for([(last, 10, 10)])]
+        assert percents == [diarize._HOOK_PHASE_RANGES[last][1]]
