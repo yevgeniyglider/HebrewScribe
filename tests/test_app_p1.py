@@ -211,6 +211,29 @@ class TestSelfTestCount:
         assert "1/3 passed" in app._selftest_status.cget("text")
         assert len(app.shown) == 1
 
+    def test_a_check_that_never_ran_is_reported_as_skipped(self):
+        """Speaker identification reports [--] when it is not installed,
+        which is the ordinary case; counting it in the total would read a
+        healthy machine as 2/3."""
+        app = _SelfTestHarness(_SelfTestResult(
+            ["[OK] a", "[OK] b", "[--] speakers not installed"]))
+        app._poll_selftest()
+        text = app._selftest_status.cget("text")
+        assert "2/2 passed" in text, text
+        assert "1 skipped" in text, text
+
+    def test_warnings_and_skips_are_both_named(self):
+        app = _SelfTestHarness(_SelfTestResult(
+            ["[OK] a", "[WARN] b", "[--] c"]))
+        app._poll_selftest()
+        text = app._selftest_status.cget("text")
+        assert text.startswith("1/2 passed, 1 warning, 1 skipped"), text
+
+    def test_a_clean_run_says_nothing_about_skips(self):
+        app = _SelfTestHarness(_SelfTestResult(["[OK] a", "[OK] b"]))
+        app._poll_selftest()
+        assert "skipped" not in app._selftest_status.cget("text")
+
     def test_an_early_abort_is_counted_from_the_emitted_lines(self):
         """A fatal error ends the run before every check reports, so the
         total comes from the emitted lines."""
@@ -239,6 +262,19 @@ class TestSelfTestProgress:
         host = TranscriberApp._SelfTestHost()
         host.post_event("download_progress", downloaded=25, total=0)
         assert host.status_text == "Downloading test model…"
+
+    def test_a_finished_download_hands_over_to_the_model_load(self):
+        """Loading the model is the long part of a first run, so the line
+        moves on to it once the download completes."""
+        host = TranscriberApp._SelfTestHost()
+        host.post_event("download_progress", downloaded=100, total=100)
+        host.post_event("download_done")
+        assert host.status_text == "Loading model…"
+
+    def test_a_download_that_overshoots_its_total_stops_at_100(self):
+        host = TranscriberApp._SelfTestHost()
+        host.post_event("download_progress", downloaded=150, total=100)
+        assert host.status_text == "Downloading test model… 100%"
 
     def test_run_events_are_still_dropped(self):
         host = TranscriberApp._SelfTestHost()

@@ -2061,6 +2061,10 @@ class TranscriberApp(tk.Tk):
                 self.status_text = (
                     "Downloading test model\u2026" if pct is None
                     else f"Downloading test model\u2026 {pct:.0f}%")
+            elif kind == "download_done":
+                # Loading the model is the long part of a first run, so the
+                # line names it rather than resting on a finished download.
+                self.status_text = "Loading model\u2026"
 
     def _run_selftest(self) -> None:
         """Launch the self-test on a background thread."""
@@ -2106,24 +2110,31 @@ class TranscriberApp(tk.Tk):
         if result is None:
             self._selftest_status.configure(text="Error", foreground=C.LOG_FAIL_FG)
             return
-        # Checks report as [OK], [FAIL] or [WARN], and all three make up the
-        # total announced when the run started. A warning is not a pass, so it
-        # is reported separately. The total comes from the emitted lines, since
-        # a fatal error ends the run before every check reports.
+        # Checks report as [OK], [FAIL], [WARN] or [--]. The first three ran,
+        # so they make up the total; a warning is not a pass and is named
+        # separately. A [--] check never ran — speaker identification on an
+        # install without it, or a run the user cancelled — so it is reported
+        # as skipped instead of counting towards the total, which would read
+        # a healthy machine as 6/7. The counts come from the emitted lines,
+        # since a fatal error ends the run before every check reports.
         passed_count = sum(1 for c in result.checks if c.startswith("[OK]"))
         warn_count = sum(1 for c in result.checks if c.startswith("[WARN]"))
+        skipped_count = sum(1 for c in result.checks if c.startswith("[--]"))
         total_checks = sum(1 for c in result.checks
                            if c.startswith(("[OK]", "[FAIL]", "[WARN]")))
-        warn_suffix = f", {plural(warn_count, 'warning')}" if warn_count else ""
+        parts = [f"{passed_count}/{total_checks} passed"]
+        if warn_count:
+            parts.append(plural(warn_count, "warning"))
+        if skipped_count:
+            parts.append(f"{skipped_count} skipped")
+        summary = ", ".join(parts)
         if result.passed:
             self._selftest_status.configure(
-                text=f"{passed_count}/{total_checks} passed{warn_suffix} "
-                     f"({result.elapsed:.1f}s)",
+                text=f"{summary} ({result.elapsed:.1f}s)",
                 foreground=C.LOG_PASS_FG, cursor="hand2")
         else:
             self._selftest_status.configure(
-                text=f"{passed_count}/{total_checks} passed{warn_suffix} "
-                     f"\u2014 see details",
+                text=f"{summary} \u2014 see details",
                 foreground=C.LOG_FAIL_FG, cursor="hand2")
             # Auto-open detail dialog on failure
             self._show_selftest_result(result)
