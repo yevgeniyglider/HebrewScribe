@@ -325,7 +325,7 @@ class TestProbeDurationSeconds(unittest.TestCase):
         self.assertIn("stream=duration:format=duration", argv)
         self.assertIn("a:0", argv)
 
-    def test_wav_fallback_when_ffprobe_is_unusable(self, ):
+    def test_wav_fallback_when_ffprobe_is_unusable(self):
         import wave
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:

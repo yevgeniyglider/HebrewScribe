@@ -314,10 +314,15 @@ def is_package_available(module_name: str) -> bool:
         return False
 
 
-def ffmpeg_available() -> bool:
+def _tool_available(name: str) -> bool:
+    """True when the bundled or PATH copy of *name* runs and reports a version.
+
+    ffmpeg and ffprobe are installed and can fail independently, so each is
+    checked separately rather than one standing in for the other.
+    """
     try:
         completed = subprocess.run(
-            [_bundled_bin("ffmpeg"), "-version"],
+            [_bundled_bin(name), "-version"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -326,24 +331,16 @@ def ffmpeg_available() -> bool:
         )
         return completed.returncode == 0
     except Exception:
-        logger.debug("ffmpeg not found or not working", exc_info=True)
+        logger.debug("%s not found or not working", name, exc_info=True)
         return False
+
+
+def ffmpeg_available() -> bool:
+    return _tool_available("ffmpeg")
 
 
 def ffprobe_available() -> bool:
-    try:
-        completed = subprocess.run(
-            [_bundled_bin("ffprobe"), "-version"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=5,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        return completed.returncode == 0
-    except Exception:
-        logger.debug("ffprobe not found or not working", exc_info=True)
-        return False
+    return _tool_available("ffprobe")
 
 
 def probe_duration_seconds(path: Path) -> Optional[float]:
