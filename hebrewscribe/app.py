@@ -258,6 +258,7 @@ class TranscriberApp(tk.Tk):
             save_json(CONFIG_PATH, self.config_data)
 
         self.worker_thread: Optional[threading.Thread] = None
+        self._folder_scan_thread: Optional[threading.Thread] = None
         self.event_queue: "queue.Queue[Tuple[str, dict]]" = queue.Queue()
         self.pause_event = threading.Event()
         self.pause_event.set()
@@ -3315,6 +3316,31 @@ class TranscriberApp(tk.Tk):
                     or (self._recorder is not None
                         and self._recorder.is_recording()))
 
+    def _folder_scan_active(self) -> bool:
+        """Single source of truth for "a folder scan is in progress"."""
+        return bool(self._folder_scan_thread
+                    and self._folder_scan_thread.is_alive())
+
+    def _update_add_button_state(self) -> None:
+        """Own the Add folder button's label and enabled state.
+
+        Two conditions disable the button and they overlap: a run can start
+        during a scan and finish before it. Both callers ask here instead of
+        deciding for themselves, so neither can release the button while the
+        other still needs it held.
+
+        The run lock is read from its flag rather than through _run_active():
+        a finished run releases the controls from the event handler while the
+        worker thread is still tearing down, so the predicate would report a
+        run in progress and leave the button disabled with nothing left to
+        release it.
+        """
+        scanning = self._folder_scan_active()
+        self._btn_add_folder.configure(
+            text="\u231b Scanning\u2026" if scanning else "Add folder")
+        self._set_button_enabled(self._btn_add_folder,
+                                 not scanning and not self._run_locked)
+
     def _set_run_locked(self, locked: bool) -> None:
         """Freeze/unfreeze every control that must not be used mid-run.
 
@@ -3327,7 +3353,7 @@ class TranscriberApp(tk.Tk):
         self._update_queue_button_state()
         self._update_move_button_state()
         self._set_button_enabled(self._btn_add_files, not locked)
-        self._set_button_enabled(self._btn_add_folder, not locked)
+        self._update_add_button_state()
         if getattr(self, "_empty_add_btn", None) is not None:
             self._set_button_enabled(self._empty_add_btn, not locked)
         if getattr(self, "_retry_btn", None) is not None:
@@ -3613,30 +3639,28 @@ class TranscriberApp(tk.Tk):
         The walk runs on a background thread so the window stays responsive on
         large trees, and the button reports that a scan is in progress.
         """
+        if self._folder_scan_active():
+            # Asked before the dialog rather than after it, so a second click
+            # cannot collect a folder from the user and then discard it.
+            return
         folder = filedialog.askdirectory(initialdir=str(Path.home()))
         if not folder:
             return
-        scan = getattr(self, "_folder_scan_thread", None)
-        if scan is not None and scan.is_alive():
-            return  # a scan is already in progress
-        self._folder_scan_root = folder
-        self._folder_scan_result: Optional[List[str]] = None
-        self._btn_add_folder.configure(text="\u231b Scanning\u2026")
-        self._set_button_enabled(self._btn_add_folder, False)
         self._folder_scan_thread = threading.Thread(
-            target=self._folder_scan_worker, daemon=True)
+            target=self._folder_scan_worker, args=(folder,), daemon=True)
         self._folder_scan_thread.start()
-        self._poll_folder_scan()
+        self._update_add_button_state()
 
-    def _folder_scan_worker(self) -> None:
-        """Background thread: walk the tree and store the matching paths.
+    def _folder_scan_worker(self, root: str) -> None:
+        """Background thread: walk *root* and report the matching paths.
 
-        Touches no widget and schedules no callback; the result reaches the main
-        thread through the attribute the poller reads.
+        Touches no widget and schedules no callback; the result travels back
+        on the event queue, the same channel every other background result
+        uses.
         """
         found: List[str] = []
         try:
-            for child in Path(self._folder_scan_root).rglob("*"):
+            for child in Path(root).rglob("*"):
                 try:
                     if child.is_file() and child.suffix.lower() in AUDIO_EXTENSIONS:
                         found.append(str(child))
@@ -3644,30 +3668,8 @@ class TranscriberApp(tk.Tk):
                     # An unreadable entry is skipped; the walk continues.
                     logger.debug("Skipped unreadable entry %s", child, exc_info=True)
         except Exception:
-            logger.warning("Folder scan failed for %s",
-                           self._folder_scan_root, exc_info=True)
-        self._folder_scan_result = found
-
-    def _poll_folder_scan(self) -> None:
-        """Poll for scan completion from the main thread."""
-        if self._folder_scan_thread and self._folder_scan_thread.is_alive():
-            self.after(200, self._poll_folder_scan)
-            return
-        self._btn_add_folder.configure(text="Add folder")
-        # A run may have started during the walk, and the run lock owns the
-        # button in that case.
-        self._set_button_enabled(self._btn_add_folder, not self._run_locked)
-        found = self._folder_scan_result
-        if not found:
-            # Before the first run the log pane isn't visible yet, so a
-            # log-only notice would be invisible.
-            messagebox.showinfo(
-                "No files added",
-                "No supported audio/video files were found in:\n"
-                f"{self._folder_scan_root}",
-                parent=self)
-            return
-        self._append_files(sorted(found))
+            logger.warning("Folder scan failed for %s", root, exc_info=True)
+        self.post_event("folder_scan_done", files=found, root=root)
 
     def _append_files(self, new_files: List[str]) -> Optional[int]:
         """Add *new_files* to the queue. Returns how many were added, or None
@@ -5091,6 +5093,19 @@ class TranscriberApp(tk.Tk):
             self.file_durations[path_str] = dur
             self.set_tree_row(path_str, duration_text=format_hms(dur))
             self._update_batch_duration_summary()
+        elif kind == "folder_scan_done":
+            self._update_add_button_state()
+            found = payload.get("files") or []
+            if found:
+                self._append_files(sorted(found))
+            else:
+                # Before the first run the log pane isn't visible yet, so a
+                # log-only notice would be invisible. Deferred rather than
+                # opened here, because a modal inside an event handler stops
+                # the queue being drained.
+                self._notify_no_files(
+                    "No supported audio/video files were found in:\n"
+                    f"{payload.get('root', '')}")
         elif kind == "job_status":
             self.job_status_var.set(payload["message"])
         elif kind == "download_start":

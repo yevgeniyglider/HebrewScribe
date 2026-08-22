@@ -263,14 +263,14 @@ class TestSelfTestProgress:
 # ---------------------------------------------------------------------------
 
 class _ScanHarness:
-    def __init__(self, root, run_locked=False):
-        self._folder_scan_root = str(root)
-        self._folder_scan_result = None
+    def __init__(self, run_locked=False):
         self._folder_scan_thread = _DeadThread()
         self._btn_add_folder = _FakeWidget(text="Add folder")
         self._run_locked = run_locked
         self.enabled = {}
         self.appended = []
+        self.events = []
+        self.notices = []
 
     def _set_button_enabled(self, btn, enabled):
         self.enabled[id(btn)] = enabled
@@ -278,13 +278,21 @@ class _ScanHarness:
     def _append_files(self, files):
         self.appended.append(files)
 
+    def post_event(self, kind, **payload):
+        self.events.append((kind, payload))
+
+    def _notify_no_files(self, message, title="No files added"):
+        self.notices.append(message)
+
     def after(self, delay, func):
-        raise AssertionError("must not reschedule once the scan has ended")
+        raise AssertionError("the scan reports through the event queue")
 
 
 _ScanHarness.add_folder = TranscriberApp.add_folder
 _ScanHarness._folder_scan_worker = TranscriberApp._folder_scan_worker
-_ScanHarness._poll_folder_scan = TranscriberApp._poll_folder_scan
+_ScanHarness._folder_scan_active = TranscriberApp._folder_scan_active
+_ScanHarness._update_add_button_state = TranscriberApp._update_add_button_state
+_ScanHarness._handle_event = TranscriberApp._handle_event
 
 
 @pytest.fixture()
@@ -298,15 +306,21 @@ def tree(tmp_path):
     return tmp_path
 
 
+def _scanned(app):
+    """The file list from the event the walk posted."""
+    kind, payload = app.events[-1]
+    assert kind == "folder_scan_done"
+    return sorted(Path(p).name for p in payload["files"])
+
+
 class TestFolderScan:
     def test_the_walk_is_recursive_and_extension_filtered(self, tree):
-        app = _ScanHarness(tree)
-        app._folder_scan_worker()
-        names = sorted(Path(p).name for p in app._folder_scan_result)
-        assert names == ["a.mp3", "b.WAV"]
+        app = _ScanHarness()
+        app._folder_scan_worker(str(tree))
+        assert _scanned(app) == ["a.mp3", "b.WAV"]
 
     def test_an_unreadable_entry_does_not_abandon_the_tree(self, tree):
-        app = _ScanHarness(tree)
+        app = _ScanHarness()
         real_is_file = Path.is_file
 
         def flaky_is_file(self):
@@ -315,47 +329,50 @@ class TestFolderScan:
             return real_is_file(self)
 
         with patch.object(Path, "is_file", flaky_is_file):
-            app._folder_scan_worker()
-        assert sorted(Path(p).name for p in app._folder_scan_result) == \
-            ["a.mp3", "b.WAV"]
+            app._folder_scan_worker(str(tree))
+        assert _scanned(app) == ["a.mp3", "b.WAV"]
 
-    def test_a_scan_failure_leaves_an_empty_result_not_an_exception(self):
-        app = _ScanHarness("/no/such/folder/anywhere")
+    def test_a_scan_failure_reports_an_empty_result_not_an_exception(self):
+        app = _ScanHarness()
         with patch.object(Path, "rglob", side_effect=OSError("gone")):
-            app._folder_scan_worker()
-        assert app._folder_scan_result == []
+            app._folder_scan_worker("/no/such/folder/anywhere")
+        assert _scanned(app) == []
 
-    def test_results_are_queued_sorted_and_the_button_comes_back(self, tree):
-        app = _ScanHarness(tree)
-        app._folder_scan_result = ["z.mp3", "a.mp3"]
-        app._poll_folder_scan()
+    def test_the_walk_reports_the_folder_it_was_given(self, tree):
+        """The root travels in the payload, not on the app object."""
+        app = _ScanHarness()
+        app._folder_scan_worker(str(tree))
+        assert app.events[-1][1]["root"] == str(tree)
+
+    def test_results_are_queued_sorted_and_the_button_comes_back(self):
+        app = _ScanHarness()
+        app._handle_event("folder_scan_done",
+                          {"files": ["z.mp3", "a.mp3"], "root": "/x"})
         assert app.appended == [["a.mp3", "z.mp3"]]
         assert app._btn_add_folder.cget("text") == "Add folder"
         assert app.enabled[id(app._btn_add_folder)] is True
 
-    def test_an_empty_result_explains_itself(self, tree):
-        app = _ScanHarness(tree)
-        app._folder_scan_result = []
-        with patch.object(app_mod.messagebox, "showinfo") as info:
-            app._poll_folder_scan()
-        assert info.call_count == 1
+    def test_an_empty_result_explains_itself(self):
+        app = _ScanHarness()
+        app._handle_event("folder_scan_done", {"files": [], "root": "/x"})
+        assert len(app.notices) == 1
+        assert "/x" in app.notices[0]
         assert app.appended == []
 
-    def test_a_run_started_during_the_scan_keeps_the_button_locked(self, tree):
-        """The run lock owns these buttons; the scan does not undo it."""
-        app = _ScanHarness(tree, run_locked=True)
-        app._folder_scan_result = ["a.mp3"]
-        app._poll_folder_scan()
+    def test_a_run_started_during_the_scan_keeps_the_button_locked(self):
+        """The run lock owns this button too, and finishing a scan cannot
+        release it."""
+        app = _ScanHarness(run_locked=True)
+        app._handle_event("folder_scan_done",
+                          {"files": ["a.mp3"], "root": "/x"})
         assert app.enabled[id(app._btn_add_folder)] is False
 
-    def test_the_poller_waits_while_the_scan_runs(self, tree):
-        app = _ScanHarness(tree)
+    def test_a_scan_in_progress_holds_the_button_and_says_so(self):
+        app = _ScanHarness()
         app._folder_scan_thread = _LiveThread()
-        scheduled = []
-        app.after = lambda delay, func: scheduled.append(delay)
-        app._poll_folder_scan()
-        assert scheduled == [200]
-        assert app.appended == []
+        app._update_add_button_state()
+        assert app.enabled[id(app._btn_add_folder)] is False
+        assert app._btn_add_folder.cget("text") == "\u231b Scanning\u2026"
 
 
 class TestAddFolderDoesNotBlock:
@@ -363,15 +380,14 @@ class TestAddFolderDoesNotBlock:
     large trees."""
 
     def test_the_walk_runs_on_a_background_thread(self, tree):
-        app = _ScanHarness(tree)
-        app.after = lambda delay, func: None
+        app = _ScanHarness()
         started = {}
 
         class _RecordingThread:
-            def __init__(self, target=None, daemon=None):
+            def __init__(self, target=None, args=(), daemon=None):
                 started["target"] = target
+                started["args"] = args
                 started["daemon"] = daemon
-                self._done = False
 
             def start(self):
                 started["started"] = True
@@ -381,17 +397,28 @@ class TestAddFolderDoesNotBlock:
 
         with patch.object(app_mod.filedialog, "askdirectory",
                           return_value=str(tree)), \
-                patch.object(app_mod.threading, "Thread", _RecordingThread), \
-                patch.object(app_mod.messagebox, "showinfo"):
+                patch.object(app_mod.threading, "Thread", _RecordingThread):
             app.add_folder()
         assert started.get("started") is True
         assert started.get("daemon") is True
         assert started["target"] == app._folder_scan_worker
+        assert started["args"] == (str(tree),)
 
-    def test_a_cancelled_dialog_starts_nothing(self, tree):
-        app = _ScanHarness(tree)
+    def test_a_cancelled_dialog_starts_nothing(self):
+        app = _ScanHarness()
         with patch.object(app_mod.filedialog, "askdirectory",
                           return_value=""), \
                 patch.object(app_mod.threading, "Thread") as thread:
             app.add_folder()
+        assert thread.call_count == 0
+
+    def test_a_scan_in_progress_is_never_asked_for_a_folder(self):
+        """The guard sits above the dialog, so a folder the user picks during
+        a scan cannot be collected and then dropped."""
+        app = _ScanHarness()
+        app._folder_scan_thread = _LiveThread()
+        with patch.object(app_mod.filedialog, "askdirectory") as ask, \
+                patch.object(app_mod.threading, "Thread") as thread:
+            app.add_folder()
+        assert ask.call_count == 0
         assert thread.call_count == 0
