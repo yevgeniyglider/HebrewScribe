@@ -13,9 +13,24 @@ logger = logging.getLogger("HebrewScribe")
 
 
 def get_log_dir() -> Path:
-    """Return the log directory (~/.hebrewscribe/logs/), creating it if needed."""
+    """Return the log directory (~/.hebrewscribe/logs/), creating it if needed.
+
+    The directory is created private to the user. The log records the names of
+    the files that were transcribed, so on a shared computer it should not be
+    readable by other accounts. Windows takes the directory's permissions from
+    the user profile, which is already private, and ignores the mode.
+    """
     log_dir = Path.home() / ".hebrewscribe" / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
+    # Applied after mkdir rather than through it, since exist_ok leaves the
+    # mode of an existing directory unchanged. Only the log directory is set:
+    # its parent also holds the model cache, which a user may want left open.
+    # A filesystem that does not support the mode is not a reason to fail.
+    try:
+        log_dir.chmod(0o700)
+    except OSError:
+        logger.debug("Could not restrict log directory permissions: %s",
+                     log_dir, exc_info=True)
     return log_dir
 
 

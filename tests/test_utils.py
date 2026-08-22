@@ -1,6 +1,8 @@
 """Smoke tests for utility functions and output writers."""
 
 import json
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -8,7 +10,7 @@ from unittest.mock import patch
 from hebrewscribe.utils import (
     format_timestamp, format_hms, safe_stem, unique_stem,
     load_json, save_json, AUDIO_EXTENSIONS, plural, shorten,
-    ffprobe_available, probe_duration_seconds,
+    ffprobe_available, probe_duration_seconds, get_log_dir,
 )
 from hebrewscribe.outputs import write_txt, write_srt
 
@@ -341,6 +343,47 @@ class TestProbeDurationSeconds(unittest.TestCase):
         with patch("hebrewscribe.utils.subprocess.run",
                    return_value=_Completed(1, "")):
             self.assertIsNone(probe_duration_seconds(Path("broken.mp3")))
+
+
+@unittest.skipIf(sys.platform == "win32",
+                 "POSIX modes are not honoured on Windows")
+class TestLogDirIsPrivate(unittest.TestCase):
+    """The log names the files that were transcribed, so it stays private."""
+
+    def test_a_new_log_directory_is_owner_only(self):
+        with tempfile.TemporaryDirectory() as home:
+            with patch("hebrewscribe.utils.Path.home", return_value=Path(home)):
+                log_dir = get_log_dir()
+            self.assertEqual(log_dir.stat().st_mode & 0o777, 0o700)
+
+    def test_the_parent_directory_is_left_alone(self):
+        """~/.hebrewscribe also holds the model cache, and is left as it is."""
+        with tempfile.TemporaryDirectory() as home:
+            parent = Path(home) / ".hebrewscribe"
+            parent.mkdir()
+            parent.chmod(0o755)
+            with patch("hebrewscribe.utils.Path.home", return_value=Path(home)):
+                get_log_dir()
+            self.assertEqual(parent.stat().st_mode & 0o777, 0o755)
+
+    def test_an_existing_world_readable_directory_is_tightened(self):
+        """mkdir(exist_ok=True) leaves the mode alone, so it is set after."""
+        with tempfile.TemporaryDirectory() as home:
+            existing = Path(home) / ".hebrewscribe" / "logs"
+            existing.mkdir(parents=True)
+            existing.chmod(0o755)
+            with patch("hebrewscribe.utils.Path.home", return_value=Path(home)):
+                log_dir = get_log_dir()
+            self.assertEqual(log_dir.stat().st_mode & 0o777, 0o700)
+
+    def test_a_directory_that_refuses_the_mode_is_still_returned(self):
+        """Logging must not fail because permissions could not be set."""
+        with tempfile.TemporaryDirectory() as home:
+            with patch("hebrewscribe.utils.Path.home", return_value=Path(home)), \
+                    patch("hebrewscribe.utils.Path.chmod",
+                          side_effect=OSError("read-only")):
+                log_dir = get_log_dir()
+            self.assertTrue(log_dir.is_dir())
 
 
 if __name__ == "__main__":
