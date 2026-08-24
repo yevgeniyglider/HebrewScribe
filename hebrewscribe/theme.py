@@ -50,6 +50,9 @@ class Colors:
     # --- Borders ---
     BORDER_CARD = "#e0e4ea"        # card outlines
     BORDER_SEPARATOR = "#d0d4da"   # explicit dividers
+    BORDER_FIELD = "#767676"       # entry/combobox/checkbox boundaries (3:1 minimum)
+    MENU_BORDER = "#c0c0c0"        # chip-menu edge on the dialog ground
+    MENU_SEPARATOR = "#e1e4e8"     # chip-menu row dividers
     BORDER_LIGHT = "#e0e0e0"       # separator, progress track background
     CARD_ACCENT_STRIPE = "#c0c8d4" # left-edge accent stripe (neutral grey)
 
@@ -132,9 +135,10 @@ class Colors:
     TOOLTIP_FG = "#f0f0f0"
 
     # --- Scrollbar ---
-    SCROLLBAR_BG = "#e8e8e8"
+    SCROLLBAR_BG = "#e8e8e8"       # progressbar trough
+    SCROLLBAR_THUMB = "#8a8a8a"    # solid thumb (3:1 on the window ground)
     SCROLLBAR_TROUGH = "#f5f5f5"
-    SCROLLBAR_ACTIVE = "#c0c0c0"
+    SCROLLBAR_ACTIVE = "#6e6e6e"
 
     # --- Action bar shadow gradient (top to bottom, painted above action bar) ---
     SHADOW_LIGHT = "#e8e8e8"
@@ -238,7 +242,7 @@ def install_modern_theme(dpi_scale: float = 1.0) -> None:
                     "padding": (6, 4),
                     "arrowsize": 14,
                     # Kill clam's 3D bevel: flat 1px border, muted arrow
-                    "bordercolor": Colors.BORDER_SEPARATOR,
+                    "bordercolor": Colors.BORDER_FIELD,
                     "lightcolor": Colors.BG_ELEVATED,
                     "darkcolor": Colors.BG_ELEVATED,
                     "arrowcolor": Colors.TEXT_SECONDARY,
@@ -259,7 +263,7 @@ def install_modern_theme(dpi_scale: float = 1.0) -> None:
                     "padding": (6, 4),
                     "selectbackground": Colors.ACCENT,
                     "selectforeground": "white",
-                    "bordercolor": Colors.BORDER_SEPARATOR,
+                    "bordercolor": Colors.BORDER_FIELD,
                     "lightcolor": Colors.BG_ELEVATED,
                     "darkcolor": Colors.BG_ELEVATED,
                 },
@@ -271,7 +275,7 @@ def install_modern_theme(dpi_scale: float = 1.0) -> None:
                     "background": Colors.BG_PRIMARY,
                     "foreground": Colors.TEXT_PRIMARY,
                     "indicatormargin": (1, 1, 4, 1),
-                    "padding": (4, 2),
+                    "padding": (0, 2),
                 },
                 "map": {
                     "background": [("active", Colors.BG_CARD_ALT)],
@@ -344,12 +348,14 @@ def install_modern_theme(dpi_scale: float = 1.0) -> None:
             # --- Scrollbar ---
             "Vertical.TScrollbar": {
                 "configure": {
-                    "background": Colors.SCROLLBAR_BG,
+                    "background": Colors.SCROLLBAR_THUMB,
                     "troughcolor": Colors.SCROLLBAR_TROUGH,
                     "borderwidth": 0,
                     "arrowsize": 0,
                     "width": _s(10),
-                    "bordercolor": Colors.SCROLLBAR_TROUGH,
+                    "bordercolor": Colors.SCROLLBAR_THUMB,
+                    "lightcolor": Colors.SCROLLBAR_THUMB,
+                    "darkcolor": Colors.SCROLLBAR_THUMB,
                 },
                 "map": {
                     "background": [
@@ -360,12 +366,14 @@ def install_modern_theme(dpi_scale: float = 1.0) -> None:
             },
             "Horizontal.TScrollbar": {
                 "configure": {
-                    "background": Colors.SCROLLBAR_BG,
+                    "background": Colors.SCROLLBAR_THUMB,
                     "troughcolor": Colors.SCROLLBAR_TROUGH,
                     "borderwidth": 0,
                     "arrowsize": 0,
                     "width": _s(10),
-                    "bordercolor": Colors.SCROLLBAR_TROUGH,
+                    "bordercolor": Colors.SCROLLBAR_THUMB,
+                    "lightcolor": Colors.SCROLLBAR_THUMB,
+                    "darkcolor": Colors.SCROLLBAR_THUMB,
                 },
                 "map": {
                     "background": [
@@ -457,7 +465,7 @@ def _install_check_indicator(style, _s) -> None:
         _CHECK_IMAGES.append(img)
         return img
 
-    img_off = _draw(Colors.BG_ELEVATED, Colors.BORDER_SEPARATOR)
+    img_off = _draw(Colors.BG_ELEVATED, Colors.BORDER_FIELD)
     img_on = _draw(Colors.ACCENT, Colors.ACCENT, check="white")
     img_dis_off = _draw(Colors.BTN_DISABLED_BG, Colors.BORDER_LIGHT)
     img_dis_on = _draw(Colors.TEXT_PLACEHOLDER, Colors.TEXT_PLACEHOLDER,
