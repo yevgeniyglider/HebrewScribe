@@ -1786,6 +1786,13 @@ class TranscriberApp(tk.Tk):
         ttk.Label(header,
                   text="The recommended choices work well for most recordings.",
                   font=self.FONT_SMALL, foreground=C.TEXT_TERTIARY).pack(
+            anchor="w")
+        # The receipt line reads the current choices back in plain words.
+        # It mirrors state the controls below own; nothing edits it.
+        self._settings_receipt_var = tk.StringVar()
+        ttk.Label(header, textvariable=self._settings_receipt_var,
+                  font=self.FONT_SMALL, foreground=C.TEXT_SECONDARY,
+                  wraplength=_s(520), justify="left").pack(
             anchor="w", pady=(0, _s(4)))
 
         # --- Footer, packed before the body so OK and Reset keep their row
@@ -1814,23 +1821,17 @@ class TranscriberApp(tk.Tk):
                        pady=(_s(8), _s(4)))
         self._adv_canvas = tk.Canvas(body_wrap, background=C.BG_PRIMARY,
                                      highlightthickness=0, borderwidth=0)
-        adv_scroll = ttk.Scrollbar(body_wrap, orient="vertical",
-                                   command=self._adv_canvas.yview)
-        self._adv_canvas.configure(yscrollcommand=adv_scroll.set)
-        adv_scroll.pack(side="right", fill="y")
+        self._adv_scroll = ttk.Scrollbar(body_wrap, orient="vertical",
+                                         command=self._adv_canvas.yview)
+        self._adv_canvas.configure(yscrollcommand=self._adv_scroll.set)
+        self._adv_scroll.pack(side="right", fill="y")
         self._adv_canvas.pack(side="left", fill="both", expand=True)
         body = tk.Frame(self._adv_canvas, background=C.BG_PRIMARY)
         self._adv_body = body
         self._adv_body_window = self._adv_canvas.create_window(
             (0, 0), window=body, anchor="nw")
-        body.bind("<Configure>", lambda e: self._adv_canvas.configure(
-            scrollregion=self._adv_canvas.bbox("all")))
-        # The body must track the canvas width, or fill="x" children stop at
-        # their requested size and the column looks ragged.
-        self._adv_canvas.bind(
-            "<Configure>",
-            lambda e: self._adv_canvas.itemconfigure(self._adv_body_window,
-                                                     width=e.width))
+        body.bind("<Configure>", self._on_adv_body_configure)
+        self._adv_canvas.bind("<Configure>", self._on_adv_canvas_configure)
         # Wheel events go to the widget under the pointer; the toplevel is in
         # every child's bindtags, so one binding covers the whole dialog.
         self._adv_dialog.bind("<MouseWheel>", self._on_adv_mousewheel)
@@ -1853,18 +1854,49 @@ class TranscriberApp(tk.Tk):
             lbl.pack(anchor="w", padx=(indent, 0), pady=pady)
             return lbl
 
+        def collapsed_header(key: str, title: str, preview: str, top: int):
+            """One disclosure row: a bold title, then a contents preview.
+
+            The preview names what the closed section holds, so nothing has
+            to be opened to be found; _toggle_adv_section hides it while the
+            section is open, when the controls themselves are on screen.
+            Returns the section's panel frame for the caller to fill.
+            """
+            row = tk.Frame(body, background=C.BG_PRIMARY, cursor="hand2")
+            row.pack(anchor="w", fill="x", pady=(top, 0))
+            title_lbl = tk.Label(row, text="▸ " + title,
+                                 font=self.FONT_LABEL_BOLD,
+                                 background=C.BG_PRIMARY,
+                                 foreground=C.TEXT_SECONDARY, cursor="hand2")
+            title_lbl.pack(side="left")
+            preview_lbl = tk.Label(row, text="— " + preview,
+                                   font=self.FONT_SMALL,
+                                   background=C.BG_PRIMARY,
+                                   foreground=C.TEXT_TERTIARY,
+                                   cursor="hand2", anchor="w")
+            preview_lbl.pack(side="left", padx=(_s(6), 0))
+            panel = tk.Frame(body, background=C.BG_PRIMARY)
+            # Not packed: _toggle_adv_section opens it on demand.
+            for widget in (row, title_lbl, preview_lbl):
+                widget.bind("<Button-1>",
+                            lambda e: self._toggle_adv_section(key))
+            self._adv_sections[key] = (row, title_lbl, preview_lbl, panel,
+                                       title)
+            return panel
+
         # ── Speed vs. accuracy ──
         section_title("Speed vs. accuracy", top=0)
         cards_row = tk.Frame(body, background=C.BG_PRIMARY)
         cards_row.pack(fill="x", pady=(_s(2), 0))
         self._preset_cards = {}
         card_specs = (
-            ("fast", "Fast", "Quickest results, rougher text. Good for "
-                             "drafts and very long recordings.", False),
-            ("balanced", "Balanced", "Good accuracy at a sensible speed.",
-             False),
-            ("quality", "Most accurate", "The best transcript it can "
-                                         "produce. Slower.", True),
+            ("fast", self._PRESET_DISPLAY["fast"],
+             "Quickest results, rougher text. Good for drafts and very "
+             "long recordings.", False),
+            ("balanced", self._PRESET_DISPLAY["balanced"],
+             "Good accuracy at a sensible speed.", False),
+            ("quality", self._PRESET_DISPLAY["quality"],
+             "The best transcript it can produce. Slower.", True),
         )
         for col, (key, name, desc, recommended) in enumerate(card_specs):
             cards_row.columnconfigure(col, weight=1, uniform="preset")
@@ -1901,16 +1933,10 @@ class TranscriberApp(tk.Tk):
 
         # ── Fine-tune (collapsed) ──
         self._adv_sections = {}
-        ft_header = tk.Label(body, text="▸ Fine-tune (advanced)",
-                             font=self.FONT_SMALL, background=C.BG_PRIMARY,
-                             foreground=C.ACCENT, cursor="hand2")
-        ft_header.pack(anchor="w", pady=(_s(2), 0))
-        ft_header.bind("<Button-1>",
-                       lambda e: self._toggle_adv_section("finetune"))
-        ft_panel = tk.Frame(body, background=C.BG_PRIMARY)
-        # Not packed: _toggle_adv_section opens it on demand.
-        self._adv_sections["finetune"] = (ft_header, ft_panel,
-                                          "Fine-tune (advanced)")
+        ft_panel = collapsed_header(
+            "finetune", "Fine-tune (advanced)",
+            "beam size, batch size, silence skipping, sentence context",
+            top=_s(2))
         ft_inner = tk.Frame(ft_panel, background=C.BG_PRIMARY)
         ft_inner.pack(fill="x", padx=(_s(16), 0), pady=(_s(4), _s(2)))
         hint(ft_inner, "Changing these switches the preset above to Custom. "
@@ -2060,17 +2086,10 @@ class TranscriberApp(tk.Tk):
         hint(body, speakers_hint, pady=(_s(3), 0))
 
         # ── Troubleshooting & storage (collapsed) ──
-        ts_header = tk.Label(body, text="▸ Troubleshooting & storage",
-                             font=self.FONT_LABEL_BOLD,
-                             background=C.BG_PRIMARY,
-                             foreground=C.TEXT_SECONDARY, cursor="hand2")
-        ts_header.pack(anchor="w", pady=(_s(14), 0))
-        ts_header.bind("<Button-1>",
-                       lambda e: self._toggle_adv_section("trouble"))
-        ts_panel = tk.Frame(body, background=C.BG_PRIMARY)
-        # Not packed: _toggle_adv_section opens it on demand.
-        self._adv_sections["trouble"] = (ts_header, ts_panel,
-                                         "Troubleshooting & storage")
+        ts_panel = collapsed_header(
+            "trouble", "Troubleshooting & storage",
+            "computer check, engine, device, precision, downloaded models",
+            top=_s(14))
         ts_inner = tk.Frame(ts_panel, background=C.BG_PRIMARY)
         ts_inner.pack(fill="x", padx=(_s(16), 0), pady=(_s(4), 0))
         hint(ts_inner, "Only needed when something isn't working. Every "
@@ -2111,25 +2130,39 @@ class TranscriberApp(tk.Tk):
         tk.Label(dv_row, text="Processing device", font=self.FONT_LABEL,
                  background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
                  width=18, anchor="w").pack(side="left")
+        self._device_display_var = tk.StringVar(
+            value=self._AUTO_CHOICE_DISPLAY.get(self.device_var.get(),
+                                                self.device_var.get()))
         self.device_combo = ttk.Combobox(
-            dv_row, textvariable=self.device_var, state="readonly",
-            values=["auto", "cpu", "cuda"], width=16)
+            dv_row, textvariable=self._device_display_var, state="readonly",
+            values=[self._AUTO_CHOICE_DISPLAY.get(v, v)
+                    for v in ("auto", "cpu", "cuda")], width=16)
         self.device_combo.pack(side="left")
-        hint(ts_inner, "auto picks for this computer. Switch to cpu only "
-                       "if transcription fails.", pady=(0, _s(6)))
+        self.device_combo.bind(
+            "<<ComboboxSelected>>",
+            lambda e: self._on_device_display_changed())
+        hint(ts_inner, "Automatic picks for this computer. Switch to CPU "
+                       "only if transcription fails.", pady=(0, _s(6)))
 
         ct_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
         ct_row.pack(fill="x")
         tk.Label(ct_row, text="Precision", font=self.FONT_LABEL,
                  background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
                  width=18, anchor="w").pack(side="left")
+        self._compute_display_var = tk.StringVar(
+            value=self._AUTO_CHOICE_DISPLAY.get(self.compute_type_var.get(),
+                                                self.compute_type_var.get()))
         self.compute_combo = ttk.Combobox(
-            ct_row, textvariable=self.compute_type_var, state="readonly",
-            values=["auto", "default", "int8", "int8_float16", "float16",
-                    "float32"], width=16)
+            ct_row, textvariable=self._compute_display_var, state="readonly",
+            values=[self._AUTO_CHOICE_DISPLAY.get(v, v)
+                    for v in ("auto", "default", "int8", "int8_float16",
+                              "float16", "float32")], width=16)
         self.compute_combo.pack(side="left")
-        hint(ts_inner, "How the model runs its arithmetic. auto picks what "
-                       "this computer supports.", pady=(0, _s(6)))
+        self.compute_combo.bind(
+            "<<ComboboxSelected>>",
+            lambda e: self._on_compute_display_changed())
+        hint(ts_inner, "How the model runs its arithmetic. Automatic picks "
+                       "what this computer supports.", pady=(0, _s(6)))
 
         md_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
         md_row.pack(fill="x")
@@ -2179,6 +2212,13 @@ class TranscriberApp(tk.Tk):
             "write", lambda *_: self._update_preset_cards())
         self._update_preset_cards()
 
+        # The receipt follows every choice it names. Seeded right after
+        # registering, for the same reason as the card highlight above.
+        for var in (self.speed_preset_var, self.task_var,
+                    self.num_speakers_var, *self.format_vars.values()):
+            var.trace_add("write", lambda *_: self._update_settings_receipt())
+        self._update_settings_receipt()
+
 
     def _update_model_dir_button_state(self) -> None:
         """Own the "Open model folder" button's enabled state.
@@ -2217,15 +2257,49 @@ class TranscriberApp(tk.Tk):
 
     def _toggle_adv_section(self, key: str) -> None:
         """Open or close one on-demand section of the Settings dialog."""
-        section_header, panel, base = self._adv_sections[key]
+        row, title_lbl, preview_lbl, panel, base = self._adv_sections[key]
         if panel.winfo_manager():
             panel.pack_forget()
-            section_header.configure(text="▸ " + base)
+            title_lbl.configure(text="▸ " + base)
+            preview_lbl.pack(side="left", padx=(self._s(6), 0),
+                             after=title_lbl)
         else:
-            panel.pack(fill="x", after=section_header)
-            section_header.configure(text="▾ " + base)
+            panel.pack(fill="x", after=row)
+            title_lbl.configure(text="▾ " + base)
+            preview_lbl.pack_forget()
         if self._adv_dialog.winfo_viewable():
             self._size_advanced_dialog(recenter=False)
+
+    def _on_adv_body_configure(self, _event) -> None:
+        """The body changed size: refresh the scroll range and the bar."""
+        self._adv_canvas.configure(scrollregion=self._adv_canvas.bbox("all"))
+        self._update_adv_scroll_visibility()
+
+    def _on_adv_canvas_configure(self, event) -> None:
+        """The canvas changed size: the body must track its width, or
+        fill="x" children stop at their requested size and the column
+        looks ragged."""
+        self._adv_canvas.itemconfigure(self._adv_body_window,
+                                       width=event.width)
+        self._update_adv_scroll_visibility()
+
+    def _update_adv_scroll_visibility(self) -> None:
+        """Show the scrollbar only while the body overflows the canvas.
+
+        Packing is touched only when the answer changes; that is what
+        terminates the <Configure> cascade a re-pack causes. The body's
+        labels wrap at a fixed width, so its requested height does not
+        depend on the sliver of width the bar takes.
+        """
+        needed = (self._adv_body.winfo_reqheight()
+                  > self._adv_canvas.winfo_height())
+        shown = bool(self._adv_scroll.winfo_manager())
+        if needed and not shown:
+            # Packed before the expanding canvas, or it gets no width.
+            self._adv_scroll.pack(side="right", fill="y",
+                                  before=self._adv_canvas)
+        elif shown and not needed:
+            self._adv_scroll.pack_forget()
 
     def _on_adv_mousewheel(self, event) -> None:
         """Scroll the Settings body. Windows reports the wheel delta in
@@ -2249,6 +2323,14 @@ class TranscriberApp(tk.Tk):
         self.task_var.set(d["last_task"])
         self.device_var.set(d["last_device"])
         self.compute_type_var.set(d["last_compute_type"])
+        if getattr(self, "_device_display_var", None) is not None:
+            self._device_display_var.set(
+                self._AUTO_CHOICE_DISPLAY.get(d["last_device"],
+                                              d["last_device"]))
+        if getattr(self, "_compute_display_var", None) is not None:
+            self._compute_display_var.set(
+                self._AUTO_CHOICE_DISPLAY.get(d["last_compute_type"],
+                                              d["last_compute_type"]))
         for fmt, var in self.format_vars.items():
             var.set(fmt in d["last_formats"])
         self.num_speakers_var.set(str(d["last_num_speakers"]))
@@ -2458,7 +2540,7 @@ class TranscriberApp(tk.Tk):
     def _show_selftest_result(self, result: SelfTestResult) -> None:
         """Show a dialog with the full self-test report."""
         dlg = tk.Toplevel(self)
-        title = "Self-test passed" if result.passed else "Self-test failed"
+        title = "Check passed" if result.passed else "Check failed"
         dlg.title(title)
         dlg.resizable(True, True)
         dlg.configure(background=C.BG_PRIMARY)
@@ -2730,6 +2812,18 @@ class TranscriberApp(tk.Tk):
                     "return to a preset.",
     }
 
+    # One table for every place a preset is named to the user — the cards
+    # and the header's receipt line both read it, so they cannot disagree.
+    _PRESET_DISPLAY = {
+        "fast": "Fast",
+        "balanced": "Balanced",
+        "quality": "Most accurate",
+        "custom": "Custom (set in Fine-tune)",
+    }
+
+    # Output formats as the receipt line names them.
+    _FORMAT_SHORT = {"txt": "Text", "srt": "Subtitles", "json": "Data file"}
+
     # First-run configuration. load_json returns this table only when no
     # config file exists yet; _reset_to_recommended reads the same table, so
     # "what a fresh install does" has one definition.
@@ -2757,6 +2851,11 @@ class TranscriberApp(tk.Tk):
     }
 
     _DIARIZE_DEVICE_DISPLAY = {"auto": "Auto (MPS)", "cpu": "CPU"}
+
+    # The automatic choice, in the dialog's words. Only "auto" carries a
+    # friendly name; the technical values (cpu, cuda, int8, ...) are shown
+    # as they are stored.
+    _AUTO_CHOICE_DISPLAY = {"auto": "Automatic"}
 
     _SPEAKERS_AUTO_LABEL = "Automatic"
 
@@ -2804,6 +2903,48 @@ class TranscriberApp(tk.Tk):
             if name == display:
                 self.diarize_device_var.set(code)
                 break
+
+    def _on_device_display_changed(self) -> None:
+        """Translate the device display name back to its config code."""
+        display = self._device_display_var.get()
+        for code, name in self._AUTO_CHOICE_DISPLAY.items():
+            if name == display:
+                self.device_var.set(code)
+                return
+        self.device_var.set(display)
+
+    def _on_compute_display_changed(self) -> None:
+        """Translate the precision display name back to its config code."""
+        display = self._compute_display_var.get()
+        for code, name in self._AUTO_CHOICE_DISPLAY.items():
+            if name == display:
+                self.compute_type_var.set(code)
+                return
+        self.compute_type_var.set(display)
+
+    def _settings_receipt_text(self) -> str:
+        """The one-line summary of the dialog's current choices."""
+        preset = self.speed_preset_var.get()
+        preset_name = self._PRESET_DISPLAY.get(preset, preset)
+        chosen = [self._FORMAT_SHORT[fmt]
+                  for fmt, var in self.format_vars.items() if var.get()]
+        formats = " + ".join(chosen) if chosen else "No output format selected"
+        task = ("Translated to English"
+                if self.task_var.get() == "translate"
+                else "Spoken language kept")
+        speakers_display = self._speakers_display_from_value(
+            self.num_speakers_var.get())
+        if speakers_display == self._SPEAKERS_AUTO_LABEL:
+            speakers = "Speakers automatic"
+        else:
+            speakers = "Speakers: " + speakers_display
+        return "Now: " + " · ".join((preset_name, formats, task, speakers))
+
+    def _update_settings_receipt(self) -> None:
+        """Refresh the header's receipt line (a no-op until the dialog
+        builds — the traced vars exist before the label does)."""
+        if hasattr(self, "_settings_receipt_var"):
+            self._settings_receipt_var.set(self._settings_receipt_text())
 
     def _apply_speed_preset(self, _event=None) -> None:
         """Apply the selected speed preset to the advanced controls."""
