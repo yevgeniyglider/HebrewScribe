@@ -72,6 +72,7 @@ class Colors:
     ACCENT = "#2a5cdb"
     ACCENT_HOVER = "#4a7aef"
     ACCENT_PRESS = "#1a44b0"
+    CHIP_UNDERLINE = "#9db4ea"     # underline bar beneath sentence chips
 
     # --- Button styles ---
     BTN_SECONDARY_BG = "#e8e8e8"

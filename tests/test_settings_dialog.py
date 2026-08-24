@@ -2,8 +2,8 @@
 
 The dialog widgets themselves never build under the headless tkinter stub,
 so these tests cover the pure mappings and the var-level actions the dialog
-wires: the speaker-count display, the availability hints, preset-card
-selection, and Reset to recommended.
+wires: the sentence phrases and their menus, the availability hints, and
+Reset to recommended.
 """
 
 import unittest
@@ -29,11 +29,7 @@ class _ResetHarness:
 
     _CONFIG_DEFAULTS = TranscriberApp._CONFIG_DEFAULTS
     _DIARIZE_DEVICE_DISPLAY = TranscriberApp._DIARIZE_DEVICE_DISPLAY
-    _SPEAKERS_AUTO_LABEL = TranscriberApp._SPEAKERS_AUTO_LABEL
     SPEED_PRESETS = TranscriberApp.SPEED_PRESETS
-    PRESET_DESCRIPTIONS = TranscriberApp.PRESET_DESCRIPTIONS
-    _speakers_display_from_value = staticmethod(
-        TranscriberApp._speakers_display_from_value)
     _apply_speed_preset = TranscriberApp._apply_speed_preset
     _reset_to_recommended = TranscriberApp._reset_to_recommended
 
@@ -49,7 +45,6 @@ class _ResetHarness:
         self.format_vars = {"txt": _FakeVar(False), "srt": _FakeVar(False),
                             "json": _FakeVar(True)}
         self.num_speakers_var = _FakeVar("3")
-        self._speakers_display_var = _FakeVar("3")
         self.diarize_device_var = _FakeVar("cpu")
         self._diarize_device_display_var = _FakeVar("CPU")
         self.overwrite_outputs_var = _FakeVar(True)
@@ -58,33 +53,6 @@ class _ResetHarness:
 
     def save_config_from_ui(self):
         self.saved += 1
-
-
-class TestSpeakersDisplayMapping(unittest.TestCase):
-    def test_zero_displays_as_automatic(self):
-        self.assertEqual(
-            TranscriberApp._speakers_display_from_value("0"), "Automatic")
-
-    def test_positive_count_displays_as_itself(self):
-        self.assertEqual(TranscriberApp._speakers_display_from_value("3"), "3")
-
-    def test_junk_displays_as_automatic(self):
-        self.assertEqual(
-            TranscriberApp._speakers_display_from_value("x"), "Automatic")
-
-    def test_automatic_maps_back_to_zero(self):
-        self.assertEqual(
-            TranscriberApp._speakers_value_from_display("Automatic"), "0")
-
-    def test_count_maps_back_to_itself(self):
-        self.assertEqual(
-            TranscriberApp._speakers_value_from_display("4"), "4")
-
-    def test_round_trip_preserves_every_offered_value(self):
-        for value in ["0"] + [str(n) for n in range(1, 11)]:
-            display = TranscriberApp._speakers_display_from_value(value)
-            self.assertEqual(
-                TranscriberApp._speakers_value_from_display(display), value)
 
 
 class TestInstallHint(unittest.TestCase):
@@ -99,8 +67,8 @@ class TestInstallHint(unittest.TestCase):
         self.assertNotIn("pip", hint)
 
 
-class TestPresetCardSelection(unittest.TestCase):
-    def test_selecting_a_card_applies_its_preset(self):
+class TestPresetSelection(unittest.TestCase):
+    def test_choosing_an_accuracy_item_applies_its_preset(self):
         h = _ResetHarness()
         TranscriberApp._select_speed_preset(h, "quality")
         self.assertEqual(h.speed_preset_var.get(), "quality")
@@ -132,9 +100,8 @@ class TestResetToRecommended(unittest.TestCase):
         self.assertTrue(self.h.format_vars["srt"].get())
         self.assertFalse(self.h.format_vars["json"].get())
 
-    def test_speakers_reset_including_the_display(self):
+    def test_speakers_reset_including_the_device_display(self):
         self.assertEqual(self.h.num_speakers_var.get(), "0")
-        self.assertEqual(self.h._speakers_display_var.get(), "Automatic")
         self.assertEqual(self.h.diarize_device_var.get(), "auto")
         self.assertEqual(self.h._diarize_device_display_var.get(),
                          "Auto (MPS)")
@@ -212,16 +179,22 @@ class TestResetReseedsEngineDisplays(unittest.TestCase):
         self.assertEqual(h.compute_type_var.get(), "auto")
 
 
-class _ReceiptHarness:
-    """Carries the four choices the receipt line reads."""
+class _SentenceHarness:
+    """Carries the vars the sentence phrases and segments read."""
 
-    _PRESET_DISPLAY = TranscriberApp._PRESET_DISPLAY
+    _PRESET_PHRASES = TranscriberApp._PRESET_PHRASES
     _FORMAT_SHORT = TranscriberApp._FORMAT_SHORT
-    _SPEAKERS_AUTO_LABEL = TranscriberApp._SPEAKERS_AUTO_LABEL
-    _speakers_display_from_value = staticmethod(
-        TranscriberApp._speakers_display_from_value)
-    _settings_receipt_text = TranscriberApp._settings_receipt_text
-    _update_settings_receipt = TranscriberApp._update_settings_receipt
+    _accuracy_phrase = TranscriberApp._accuracy_phrase
+    _formats_phrase = TranscriberApp._formats_phrase
+    _translation_phrase = TranscriberApp._translation_phrase
+    _speakers_phrase = TranscriberApp._speakers_phrase
+    _overwrite_phrase = TranscriberApp._overwrite_phrase
+    _sentence1_segments = TranscriberApp._sentence1_segments
+    _sentence2_segments = TranscriberApp._sentence2_segments
+    _choose_translation = TranscriberApp._choose_translation
+    _choose_speakers = TranscriberApp._choose_speakers
+    _choose_overwrite = TranscriberApp._choose_overwrite
+    _toggle_format = TranscriberApp._toggle_format
 
     def __init__(self):
         self.speed_preset_var = _FakeVar("quality")
@@ -229,66 +202,214 @@ class _ReceiptHarness:
         self.num_speakers_var = _FakeVar("0")
         self.format_vars = {"txt": _FakeVar(True), "srt": _FakeVar(True),
                             "json": _FakeVar(False)}
+        self.overwrite_outputs_var = _FakeVar(False)
+        self.saved = 0
+
+    def save_config_from_ui(self):
+        self.saved += 1
 
 
-class TestSettingsReceipt(unittest.TestCase):
-    def test_first_run_choices_compose_the_expected_line(self):
-        h = _ReceiptHarness()
-        self.assertEqual(
-            TranscriberApp._settings_receipt_text(h),
-            "Now: Most accurate · Text + Subtitles · "
-            "Spoken language kept · Speakers automatic")
+def _sentence_text(segments):
+    return "".join(text for text, _chip in segments)
 
-    def test_a_hand_edit_reads_as_custom(self):
-        h = _ReceiptHarness()
-        h.speed_preset_var.set("custom")
-        self.assertIn("Custom (set in Fine-tune)",
-                      TranscriberApp._settings_receipt_text(h))
 
-    def test_translation_reads_as_translated(self):
-        h = _ReceiptHarness()
-        h.task_var.set("translate")
-        self.assertIn("Translated to English",
-                      TranscriberApp._settings_receipt_text(h))
+def _chip_keys(segments):
+    return [chip for _text, chip in segments if chip is not None]
 
-    def test_a_speaker_count_is_named(self):
-        h = _ReceiptHarness()
-        h.num_speakers_var.set("3")
-        self.assertIn("Speakers: 3", TranscriberApp._settings_receipt_text(h))
 
-    def test_junk_speaker_count_reads_as_automatic(self):
-        h = _ReceiptHarness()
-        h.num_speakers_var.set("x")
-        self.assertIn("Speakers automatic",
-                      TranscriberApp._settings_receipt_text(h))
+class TestSentencePhrases(unittest.TestCase):
+    def test_accuracy_phrase_per_preset(self):
+        h = _SentenceHarness()
+        expected = {
+            "fast": "as fast as possible",
+            "balanced": "balancing speed and accuracy",
+            "quality": "as accurately as possible",
+            "custom": "with custom fine-tune settings",
+        }
+        for preset, phrase in expected.items():
+            h.speed_preset_var.set(preset)
+            self.assertEqual(TranscriberApp._accuracy_phrase(h), phrase)
 
-    def test_no_formats_uses_the_readiness_bar_phrase(self):
-        h = _ReceiptHarness()
-        for var in h.format_vars.values():
-            var.set(False)
-        self.assertIn("No output format selected",
-                      TranscriberApp._settings_receipt_text(h))
+    def test_unknown_preset_reads_as_custom(self):
+        h = _SentenceHarness()
+        h.speed_preset_var.set("nonsense")
+        self.assertEqual(TranscriberApp._accuracy_phrase(h),
+                         "with custom fine-tune settings")
 
-    def test_a_single_format_is_named_alone(self):
-        h = _ReceiptHarness()
+    def test_formats_phrase_composes_from_the_checked_set(self):
+        h = _SentenceHarness()
+        self.assertEqual(TranscriberApp._formats_phrase(h),
+                         "Text + Subtitles")
+        h.format_vars["json"].set(True)
+        self.assertEqual(TranscriberApp._formats_phrase(h),
+                         "Text + Subtitles + Data file")
         h.format_vars["txt"].set(False)
         h.format_vars["srt"].set(False)
-        h.format_vars["json"].set(True)
-        self.assertIn("· Data file ·", TranscriberApp._settings_receipt_text(h))
+        self.assertEqual(TranscriberApp._formats_phrase(h), "Data file")
 
-    def test_update_is_a_no_op_before_the_dialog_builds(self):
-        h = _ReceiptHarness()
-        TranscriberApp._update_settings_receipt(h)  # must not raise
-        h._settings_receipt_var = _FakeVar("")
-        TranscriberApp._update_settings_receipt(h)
-        self.assertEqual(h._settings_receipt_var.get(),
-                         TranscriberApp._settings_receipt_text(h))
+    def test_no_checked_format_has_a_non_blank_wording(self):
+        h = _SentenceHarness()
+        for var in h.format_vars.values():
+            var.set(False)
+        self.assertEqual(TranscriberApp._formats_phrase(h),
+                         "no output files")
 
-    def test_display_tables_cover_exactly_the_offered_values(self):
-        self.assertEqual(set(TranscriberApp._PRESET_DISPLAY),
+    def test_translation_phrase_both_values(self):
+        h = _SentenceHarness()
+        self.assertEqual(TranscriberApp._translation_phrase(h),
+                         "keeping the spoken language")
+        h.task_var.set("translate")
+        self.assertEqual(TranscriberApp._translation_phrase(h),
+                         "translating it to English")
+
+    def test_speakers_phrase_counts_and_automatic(self):
+        h = _SentenceHarness()
+        self.assertEqual(TranscriberApp._speakers_phrase(h),
+                         "speakers counted automatically")
+        h.num_speakers_var.set("1")
+        self.assertEqual(TranscriberApp._speakers_phrase(h), "1 speaker")
+        h.num_speakers_var.set("3")
+        self.assertEqual(TranscriberApp._speakers_phrase(h), "3 speakers")
+
+    def test_junk_speaker_count_reads_as_automatic(self):
+        h = _SentenceHarness()
+        h.num_speakers_var.set("x")
+        self.assertEqual(TranscriberApp._speakers_phrase(h),
+                         "speakers counted automatically")
+
+    def test_overwrite_phrase_both_values(self):
+        h = _SentenceHarness()
+        self.assertEqual(TranscriberApp._overwrite_phrase(h),
+                         "keep both copies")
+        h.overwrite_outputs_var.set(True)
+        self.assertEqual(TranscriberApp._overwrite_phrase(h),
+                         "replace the old one")
+
+
+class TestSentenceComposition(unittest.TestCase):
+    def test_first_run_sentence_reads_in_full(self):
+        h = _SentenceHarness()
+        self.assertEqual(
+            _sentence_text(TranscriberApp._sentence1_segments(h)),
+            "Transcribe as accurately as possible into Text + Subtitles, "
+            "keeping the spoken language, with speakers counted "
+            "automatically when “Identify speakers” is on.")
+
+    def test_sentence_one_chips_in_reading_order(self):
+        h = _SentenceHarness()
+        self.assertEqual(
+            _chip_keys(TranscriberApp._sentence1_segments(h)),
+            ["accuracy", "formats", "translation", "speakers"])
+
+    def test_a_hand_edit_rewords_the_first_phrase(self):
+        h = _SentenceHarness()
+        h.speed_preset_var.set("custom")
+        self.assertTrue(
+            _sentence_text(TranscriberApp._sentence1_segments(h)).startswith(
+                "Transcribe with custom fine-tune settings into "))
+
+    def test_the_conditional_tail_is_static_text_not_a_chip(self):
+        segments = TranscriberApp._sentence1_segments(_SentenceHarness())
+        tail_text, tail_chip = segments[-1]
+        self.assertEqual(tail_text,
+                         " when “Identify speakers” is on.")
+        self.assertIsNone(tail_chip)
+
+    def test_second_sentence_reads_in_full_both_ways(self):
+        h = _SentenceHarness()
+        self.assertEqual(
+            _sentence_text(TranscriberApp._sentence2_segments(h)),
+            "If a transcript already exists, keep both copies.")
+        h.overwrite_outputs_var.set(True)
+        self.assertEqual(
+            _sentence_text(TranscriberApp._sentence2_segments(h)),
+            "If a transcript already exists, replace the old one.")
+
+    def test_second_sentence_chip_is_the_overwrite_choice(self):
+        self.assertEqual(
+            _chip_keys(TranscriberApp._sentence2_segments(_SentenceHarness())),
+            ["overwrite"])
+
+
+class TestChipMenuTables(unittest.TestCase):
+    def test_accuracy_menu_covers_exactly_the_presets(self):
+        self.assertEqual([key for key, *_ in TranscriberApp._ACCURACY_MENU],
+                         list(TranscriberApp.SPEED_PRESETS))
+
+    def test_accuracy_menu_labels_are_the_sentence_phrases(self):
+        for key, label, _desc, _rec in TranscriberApp._ACCURACY_MENU:
+            self.assertEqual(label.lower(),
+                             TranscriberApp._PRESET_PHRASES[key])
+
+    def test_the_recommended_accuracy_item_is_the_quality_preset(self):
+        recommended = [key for key, _label, _desc, rec
+                       in TranscriberApp._ACCURACY_MENU if rec]
+        self.assertEqual(recommended, ["quality"])
+
+    def test_formats_menu_covers_exactly_the_output_formats(self):
+        self.assertEqual([key for key, *_ in TranscriberApp._FORMATS_MENU],
+                         list(OUTPUT_FORMATS))
+
+    def test_translation_menu_recommends_keeping_the_language(self):
+        values = [key for key, *_ in TranscriberApp._TRANSLATION_MENU]
+        self.assertEqual(values, ["transcribe", "translate"])
+        recommended = [key for key, _label, _desc, rec
+                       in TranscriberApp._TRANSLATION_MENU if rec]
+        self.assertEqual(recommended, ["transcribe"])
+
+    def test_speakers_menu_offers_automatic_plus_one_to_ten(self):
+        values = [key for key, *_ in TranscriberApp._SPEAKERS_MENU]
+        self.assertEqual(values, ["0"] + [str(n) for n in range(1, 11)])
+        recommended = [key for key, _label, _desc, rec
+                       in TranscriberApp._SPEAKERS_MENU if rec]
+        self.assertEqual(recommended, ["0"])
+
+    def test_overwrite_menu_recommends_keeping_both(self):
+        values = [key for key, *_ in TranscriberApp._OVERWRITE_MENU]
+        self.assertEqual(values, [False, True])
+        recommended = [key for key, _label, _desc, rec
+                       in TranscriberApp._OVERWRITE_MENU if rec]
+        self.assertEqual(recommended, [False])
+
+    def test_phrase_tables_cover_exactly_the_offered_values(self):
+        self.assertEqual(set(TranscriberApp._PRESET_PHRASES),
                          set(TranscriberApp.SPEED_PRESETS) | {"custom"})
         self.assertEqual(set(TranscriberApp._FORMAT_SHORT),
                          set(OUTPUT_FORMATS))
+
+    def test_every_menu_marks_exactly_one_recommended_item(self):
+        for table in (TranscriberApp._ACCURACY_MENU,
+                      TranscriberApp._TRANSLATION_MENU,
+                      TranscriberApp._SPEAKERS_MENU,
+                      TranscriberApp._OVERWRITE_MENU):
+            self.assertEqual(
+                sum(1 for _key, _label, _desc, rec in table if rec), 1)
+
+
+class TestChipActions(unittest.TestCase):
+    def test_choosing_translation_writes_the_task_var(self):
+        h = _SentenceHarness()
+        TranscriberApp._choose_translation(h, "translate")
+        self.assertEqual(h.task_var.get(), "translate")
+
+    def test_choosing_a_speaker_count_writes_the_var(self):
+        h = _SentenceHarness()
+        TranscriberApp._choose_speakers(h, "4")
+        self.assertEqual(h.num_speakers_var.get(), "4")
+
+    def test_choosing_overwrite_writes_the_var_and_saves(self):
+        h = _SentenceHarness()
+        TranscriberApp._choose_overwrite(h, True)
+        self.assertTrue(h.overwrite_outputs_var.get())
+        self.assertEqual(h.saved, 1)
+
+    def test_toggling_a_format_flips_only_that_var(self):
+        h = _SentenceHarness()
+        TranscriberApp._toggle_format(h, "json")
+        self.assertTrue(h.format_vars["json"].get())
+        self.assertTrue(h.format_vars["txt"].get())
+        TranscriberApp._toggle_format(h, "json")
+        self.assertFalse(h.format_vars["json"].get())
 
 
 class _FakeWidget:

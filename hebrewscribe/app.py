@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 from hebrewscribe.utils import (
     AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, LANGUAGE_DISPLAY, OUTPUT_FORMATS,
@@ -446,6 +446,8 @@ class TranscriberApp(tk.Tk):
     FONT_SMALL = (SYSTEM_FONT, _fs(9))
     FONT_BUTTON = (SYSTEM_FONT, _fs(10))
     FONT_START = (SYSTEM_FONT, _fs(11), "bold")
+    FONT_SENTENCE = (SYSTEM_FONT, _fs(11))
+    FONT_SENTENCE_CHIP = (SYSTEM_FONT, _fs(11), "bold")
 
     # --- Color system: semantic palette from Colors class ---
     CLR_IDLE_BG = C.STATUS_IDLE_BG
@@ -1735,9 +1737,6 @@ class TranscriberApp(tk.Tk):
                     "Label each line with the speaker. Labels follow the\n"
                     "transcript language (\u05d3\u05d5\u05d1\u05e8 1 for Hebrew, Speaker 1 otherwise).\n"
                     "Runs before transcription, so each file takes longer.")
-        ToolTip(self.num_speakers_combo,
-                "Automatic detects the number of speakers. Set the exact\n"
-                "count if you know it (e.g. 2 for an interview) — improves accuracy.")
         if getattr(self, "diarize_device_combo", None) is not None:
             ToolTip(self.diarize_device_combo,
                     "Auto uses Apple Silicon GPU acceleration (MPS) when\n"
@@ -1760,20 +1759,21 @@ class TranscriberApp(tk.Tk):
     def _build_advanced_dialog(self) -> None:
         """Create the Settings dialog.
 
-        One column, ordered by the questions that bring a user here: speed,
-        output files, translation, speakers. The technical controls live in
-        two sections that open on demand, and every control carries a plain
-        one-line consequence, so the column reads without a manual.
+        The everyday choices read as two sentences that state what will
+        happen; each underlined phrase opens a small menu of the
+        alternatives with the trade-off written on each. The technical
+        controls live in two sections that open on demand.
         """
         _s = self._s
         self._adv_dialog = tk.Toplevel(self)
         self._adv_dialog.title("Settings")
         self._adv_dialog.geometry(f"{_s(620)}x{_s(560)}")
         self._adv_dialog.resizable(True, True)
-        self._adv_dialog.minsize(_s(560), _s(420))
+        self._adv_dialog.minsize(_s(560), _s(300))
         if self._icon_path:
             self._adv_dialog.iconbitmap(self._icon_path)
-        self._bind_dialog_dismiss(self._adv_dialog, self._adv_dialog.withdraw)
+        self._bind_dialog_dismiss(self._adv_dialog,
+                                  self._dismiss_advanced_dialog)
         # Keep it above its owner instead of drifting behind the main window.
         self._adv_dialog.transient(self)
         self._adv_dialog.withdraw()
@@ -1784,15 +1784,8 @@ class TranscriberApp(tk.Tk):
         header.pack(fill="x", padx=_s(20), pady=(_s(14), 0))
         ttk.Label(header, text="Settings", font=self.FONT_SECTION).pack(anchor="w")
         ttk.Label(header,
-                  text="The recommended choices work well for most recordings.",
+                  text="Click any underlined phrase to change it.",
                   font=self.FONT_SMALL, foreground=C.TEXT_TERTIARY).pack(
-            anchor="w")
-        # The receipt line reads the current choices back in plain words.
-        # It mirrors state the controls below own; nothing edits it.
-        self._settings_receipt_var = tk.StringVar()
-        ttk.Label(header, textvariable=self._settings_receipt_var,
-                  font=self.FONT_SMALL, foreground=C.TEXT_SECONDARY,
-                  wraplength=_s(520), justify="left").pack(
             anchor="w", pady=(0, _s(4)))
 
         # --- Footer, packed before the body so OK and Reset keep their row
@@ -1813,7 +1806,7 @@ class TranscriberApp(tk.Tk):
         # OK closes; changes apply as they are made.
         self._make_button(
             footer, text="    OK    ", variant="primary",
-            command=self._adv_dialog.withdraw).pack(side="right")
+            command=self._dismiss_advanced_dialog).pack(side="right")
 
         # --- Scrollable body ---
         body_wrap = tk.Frame(self._adv_dialog, background=C.BG_PRIMARY)
@@ -1841,11 +1834,6 @@ class TranscriberApp(tk.Tk):
             "<Button-5>", lambda e: self._adv_canvas.yview_scroll(1, "units"))
 
         wrap = _s(520)
-
-        def section_title(text: str, top: int = _s(14)) -> None:
-            tk.Label(body, text=text, font=self.FONT_LABEL_BOLD,
-                     background=C.BG_PRIMARY, foreground=C.TEXT_SECONDARY
-                     ).pack(anchor="w", pady=(top, _s(2)))
 
         def hint(parent, text: str, indent: int = 0, pady=(0, 0)):
             lbl = tk.Label(parent, text=text, font=self.FONT_SMALL,
@@ -1884,63 +1872,29 @@ class TranscriberApp(tk.Tk):
                                        title)
             return panel
 
-        # ── Speed vs. accuracy ──
-        section_title("Speed vs. accuracy", top=0)
-        cards_row = tk.Frame(body, background=C.BG_PRIMARY)
-        cards_row.pack(fill="x", pady=(_s(2), 0))
-        self._preset_cards = {}
-        card_specs = (
-            ("fast", self._PRESET_DISPLAY["fast"],
-             "Quickest results, rougher text. Good for drafts and very "
-             "long recordings.", False),
-            ("balanced", self._PRESET_DISPLAY["balanced"],
-             "Good accuracy at a sensible speed.", False),
-            ("quality", self._PRESET_DISPLAY["quality"],
-             "The best transcript it can produce. Slower.", True),
-        )
-        for col, (key, name, desc, recommended) in enumerate(card_specs):
-            cards_row.columnconfigure(col, weight=1, uniform="preset")
-            card = tk.Frame(cards_row, background=C.BG_CARD,
-                            highlightbackground=C.BORDER_CARD,
-                            highlightthickness=1)
-            card.grid(row=0, column=col, sticky="nsew",
-                      padx=(0 if col == 0 else _s(6), 0))
-            radio = tk.Radiobutton(
-                card, text=name, variable=self.speed_preset_var, value=key,
-                command=self._apply_speed_preset, font=self.FONT_LABEL_BOLD,
-                background=C.BG_CARD, activebackground=C.BG_CARD,
-                highlightthickness=0, borderwidth=0, anchor="w",
-                cursor="hand2")
-            radio.pack(anchor="w", padx=_s(6), pady=(_s(6), 0))
-            if recommended:
-                tk.Label(card, text="Recommended", font=self.FONT_SMALL,
-                         background=C.BG_CARD, foreground=C.ACCENT
-                         ).pack(anchor="w", padx=_s(10))
-            tk.Label(card, text=desc, font=self.FONT_SMALL,
-                     background=C.BG_CARD, foreground=C.TEXT_TERTIARY,
-                     justify="left", anchor="w", wraplength=_s(150)
-                     ).pack(fill="x", padx=_s(10), pady=(_s(2), _s(8)))
-            # A click anywhere on the card selects — the radio is small.
-            for widget in (card,) + tuple(card.winfo_children()):
-                if widget is not radio:
-                    widget.bind("<Button-1>",
-                                lambda e, k=key: self._select_speed_preset(k))
-            self._preset_cards[key] = card
-        self._inline_preset_desc = tk.Label(
-            body, text="", font=self.FONT_SMALL,
-            background=C.BG_PRIMARY, foreground=C.TEXT_TERTIARY, anchor="w")
-        self._inline_preset_desc.pack(anchor="w", pady=(_s(3), 0))
+        # ── The sentences ──
+        # The everyday layer is two sentences; each underlined phrase is a
+        # chip whose menu offers the alternatives. The frames are rendered
+        # by _update_sentence_settings, which the var traces below keep
+        # current.
+        self._chip_widgets = {}
+        self._chip_menu = None
+        self._sentence1_frame = tk.Frame(body, background=C.BG_PRIMARY)
+        self._sentence1_frame.pack(anchor="w", fill="x", pady=(_s(10), 0))
+        self._sentence2_frame = tk.Frame(body, background=C.BG_PRIMARY)
+        self._sentence2_frame.pack(anchor="w", fill="x", pady=(_s(6), 0))
 
         # ── Fine-tune (collapsed) ──
         self._adv_sections = {}
         ft_panel = collapsed_header(
             "finetune", "Fine-tune (advanced)",
             "beam size, batch size, silence skipping, sentence context",
-            top=_s(2))
+            top=_s(22))
         ft_inner = tk.Frame(ft_panel, background=C.BG_PRIMARY)
         ft_inner.pack(fill="x", padx=(_s(16), 0), pady=(_s(4), _s(2)))
-        hint(ft_inner, "Changing these switches the preset above to Custom. "
-                       "Reset to recommended undoes it.", pady=(0, _s(6)))
+        hint(ft_inner, "Changing these makes the sentence above read "
+                       "“with custom fine-tune settings”. Reset to "
+                       "recommended undoes it.", pady=(0, _s(6)))
         ft_grid = tk.Frame(ft_inner, background=C.BG_PRIMARY)
         ft_grid.pack(anchor="w", fill="x")
         tk.Label(ft_grid, text="Beam size", font=self.FONT_SMALL,
@@ -1978,118 +1932,14 @@ class TranscriberApp(tk.Tk):
         hint(ft_inner, "Can improve flow, but may repeat a mistake down "
                        "the page.", indent=_s(24))
 
-        # ── Files you receive ──
-        section_title("Files you receive")
-        fmt_meta = {
-            "txt": ("Text document (.txt)",
-                    "the transcript as plain text — opens in Word and any editor"),
-            "srt": ("Subtitles (.srt)",
-                    "captions for video players and YouTube"),
-            "json": ("Data file (.json)",
-                     "text with exact timestamps, for technical use"),
-        }
-        for fmt in OUTPUT_FORMATS:
-            fmt_label, fmt_desc = fmt_meta.get(fmt, (fmt.upper(), ""))
-            fmt_row = tk.Frame(body, background=C.BG_PRIMARY)
-            fmt_row.pack(fill="x", pady=(_s(2), 0))
-            ttk.Checkbutton(fmt_row, text=fmt_label,
-                            variable=self.format_vars[fmt]).pack(side="left")
-            if fmt_desc:
-                tk.Label(fmt_row, text="— " + fmt_desc, font=self.FONT_SMALL,
-                         background=C.BG_PRIMARY, foreground=C.TEXT_TERTIARY
-                         ).pack(side="left", padx=(_s(6), 0))
-        overwrite_check = ttk.Checkbutton(
-            body,
-            text="Replace transcripts already in the output folder",
-            variable=self.overwrite_outputs_var,
-            command=self.save_config_from_ui)
-        overwrite_check.pack(anchor="w", pady=(_s(8), 0))
-        ToolTip(overwrite_check,
-                "Off: a transcript that would overwrite an existing file is "
-                "saved under a new name instead, so nothing is ever lost. "
-                "Re-running the same files fills the folder with copies.\n\n"
-                "On: re-running a file replaces its earlier transcript. "
-                "The old one is deleted, not moved to the recycle bin.")
-        hint(body, "Leave this off unless re-running the same files often.",
-             indent=_s(24))
-
-        # ── Translation ──
-        section_title("Translation")
-        tr_row = tk.Frame(body, background=C.BG_PRIMARY)
-        tr_row.pack(fill="x", pady=(_s(2), 0))
-        ttk.Radiobutton(tr_row, text="Keep the spoken language",
-                        variable=self.task_var, value="transcribe"
-                        ).pack(side="left")
-        tk.Label(tr_row, text="· Recommended", font=self.FONT_SMALL,
-                 background=C.BG_PRIMARY, foreground=C.ACCENT
-                 ).pack(side="left", padx=(_s(6), 0))
-        tr_row2 = tk.Frame(body, background=C.BG_PRIMARY)
-        tr_row2.pack(fill="x", pady=(_s(4), 0))
-        ttk.Radiobutton(tr_row2, text="Translate the transcript to English",
-                        variable=self.task_var, value="translate"
-                        ).pack(side="left")
-        tk.Label(tr_row2, text="— whatever the spoken language",
-                 font=self.FONT_SMALL, background=C.BG_PRIMARY,
-                 foreground=C.TEXT_TERTIARY).pack(side="left", padx=(_s(6), 0))
-
-        # ── Speakers ──
-        # Always built; when the engine is absent the controls are disabled
-        # and the hint carries the availability line (visible-with-hint
-        # precedent of the experimental-recording toggle below).
-        section_title("Speakers")
-        sp_row = tk.Frame(body, background=C.BG_PRIMARY)
-        sp_row.pack(fill="x", pady=(_s(2), 0))
-        tk.Label(sp_row, text="Number of speakers", font=self.FONT_LABEL,
-                 background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY
-                 ).pack(side="left")
-        self._speakers_display_var = tk.StringVar(
-            value=self._speakers_display_from_value(
-                self.num_speakers_var.get()))
-        self.num_speakers_combo = ttk.Combobox(
-            sp_row, textvariable=self._speakers_display_var, state="readonly",
-            values=[self._SPEAKERS_AUTO_LABEL]
-            + [str(n) for n in range(1, 11)], width=10)
-        self.num_speakers_combo.pack(side="left", padx=(_s(8), 0))
-        self.num_speakers_combo.bind(
-            "<<ComboboxSelected>>",
-            lambda e: self._on_num_speakers_selected())
-
-        if sys.platform == "darwin":
-            tk.Label(sp_row, text="Processing device", font=self.FONT_LABEL,
-                     background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY
-                     ).pack(side="left", padx=(_s(20), 0))
-            self._diarize_device_display_var = tk.StringVar(
-                value=self._DIARIZE_DEVICE_DISPLAY.get(
-                    self.diarize_device_var.get(), "Auto (MPS)"))
-            self.diarize_device_combo = ttk.Combobox(
-                sp_row, textvariable=self._diarize_device_display_var,
-                state="readonly",
-                values=list(self._DIARIZE_DEVICE_DISPLAY.values()), width=12)
-            self.diarize_device_combo.pack(side="left", padx=(_s(8), 0))
-            self.diarize_device_combo.bind(
-                "<<ComboboxSelected>>",
-                lambda e: self._on_diarize_device_display_changed())
-        else:
-            # Non-mac platforms have no device choice: the worker's "auto"
-            # resolves to CUDA-if-available, else CPU.
-            self.diarize_device_combo = None
-
-        speakers_hint = ("Used when “Identify speakers” is ticked "
-                         "in the main window. Automatic suits most "
-                         "recordings.")
-        if not _HAS_PYANNOTE:
-            speakers_hint += "\n" + self._install_hint(
-                'pip install -e ".[diarization]" from the project root')
-            self.num_speakers_combo.configure(state="disabled")
-            if self.diarize_device_combo is not None:
-                self.diarize_device_combo.configure(state="disabled")
-        hint(body, speakers_hint, pady=(_s(3), 0))
-
         # ── Troubleshooting & storage (collapsed) ──
+        ts_preview = ("computer check, engine, device, precision, "
+                      "downloaded models")
+        if sys.platform == "darwin":
+            ts_preview = ("computer check, engine, device, precision, "
+                          "speaker ID, downloaded models")
         ts_panel = collapsed_header(
-            "trouble", "Troubleshooting & storage",
-            "computer check, engine, device, precision, downloaded models",
-            top=_s(14))
+            "trouble", "Troubleshooting & storage", ts_preview, top=_s(8))
         ts_inner = tk.Frame(ts_panel, background=C.BG_PRIMARY)
         ts_inner.pack(fill="x", padx=(_s(16), 0), pady=(_s(4), 0))
         hint(ts_inner, "Only needed when something isn't working. Every "
@@ -2164,6 +2014,32 @@ class TranscriberApp(tk.Tk):
         hint(ts_inner, "How the model runs its arithmetic. Automatic picks "
                        "what this computer supports.", pady=(0, _s(6)))
 
+        if sys.platform == "darwin":
+            sd_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
+            sd_row.pack(fill="x")
+            tk.Label(sd_row, text="Speaker ID device", font=self.FONT_LABEL,
+                     background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
+                     width=18, anchor="w").pack(side="left")
+            self._diarize_device_display_var = tk.StringVar(
+                value=self._DIARIZE_DEVICE_DISPLAY.get(
+                    self.diarize_device_var.get(), "Auto (MPS)"))
+            self.diarize_device_combo = ttk.Combobox(
+                sd_row, textvariable=self._diarize_device_display_var,
+                state="readonly",
+                values=list(self._DIARIZE_DEVICE_DISPLAY.values()), width=12)
+            self.diarize_device_combo.pack(side="left")
+            self.diarize_device_combo.bind(
+                "<<ComboboxSelected>>",
+                lambda e: self._on_diarize_device_display_changed())
+            if not _HAS_PYANNOTE:
+                self.diarize_device_combo.configure(state="disabled")
+            hint(ts_inner, "Where speaker identification runs. Automatic "
+                           "is right for this Mac.", pady=(0, _s(6)))
+        else:
+            # Non-mac platforms have no device choice: the worker's "auto"
+            # resolves to CUDA-if-available, else CPU.
+            self.diarize_device_combo = None
+
         md_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
         md_row.pack(fill="x")
         tk.Label(md_row, text="Downloaded models", font=self.FONT_LABEL,
@@ -2183,8 +2059,6 @@ class TranscriberApp(tk.Tk):
              pady=(0, _s(4)))
 
         # ── Experimental ──
-        ttk.Separator(body, orient="horizontal").pack(
-            fill="x", pady=(_s(14), _s(8)))
         self._exp_rec_check = ttk.Checkbutton(
             body, text="Enable live recording (experimental)",
             variable=self._experimental_recording_var,
@@ -2197,27 +2071,24 @@ class TranscriberApp(tk.Tk):
             # back by save_config_from_ui, silently losing the preference of a
             # user whose sounddevice install is only temporarily broken.
             self._exp_rec_check.configure(state="disabled")
-        self._exp_rec_check.pack(anchor="w")
+        self._exp_rec_check.pack(anchor="w", pady=(_s(14), 0))
         exp_desc = "Real-time speech-to-text from your microphone."
         if not _HAS_SOUNDDEVICE:
             exp_desc += "\n" + self._install_hint(
                 "pip install sounddevice silero-vad faster-whisper")
         hint(body, exp_desc, indent=_s(24), pady=(0, _s(6)))
 
-        # Card highlight follows the var, so a manual fine-tune edit — which
-        # flips the preset to "custom" through its traces — deselects all
-        # three cards. Seed right after registering: the var already holds
-        # the saved preset, and the trace alone would never fire for it.
-        self.speed_preset_var.trace_add(
-            "write", lambda *_: self._update_preset_cards())
-        self._update_preset_cards()
-
-        # The receipt follows every choice it names. Seeded right after
-        # registering, for the same reason as the card highlight above.
+        # The sentences follow every choice they name — a manual fine-tune
+        # edit flips the preset var to "custom" through its traces, and the
+        # first phrase rewords itself. Seeded right after registering: the
+        # vars already hold the saved choices, and the trace alone would
+        # never fire for them.
         for var in (self.speed_preset_var, self.task_var,
-                    self.num_speakers_var, *self.format_vars.values()):
-            var.trace_add("write", lambda *_: self._update_settings_receipt())
-        self._update_settings_receipt()
+                    self.num_speakers_var, self.overwrite_outputs_var,
+                    *self.format_vars.values()):
+            var.trace_add("write",
+                          lambda *_: self._update_sentence_settings())
+        self._update_sentence_settings()
 
 
     def _update_model_dir_button_state(self) -> None:
@@ -2231,29 +2102,314 @@ class TranscriberApp(tk.Tk):
                                  get_primary_model_cache_dir() is not None)
 
     def _select_speed_preset(self, name: str) -> None:
-        """Select a preset card — clicks on the card body land here."""
+        """Select a speed preset — accuracy menu items land here."""
         self.speed_preset_var.set(name)
         self._apply_speed_preset()
 
-    def _update_preset_cards(self) -> None:
-        """Color the preset cards to match the preset var ("custom" = none)."""
-        selected = self.speed_preset_var.get()
-        for name, card in self._preset_cards.items():
-            if name == selected:
-                bg, border = C.CARD_SELECTED_BG, C.CARD_SELECTED_BORDER
-            else:
-                bg, border = C.BG_CARD, C.BORDER_CARD
-            card.configure(background=bg, highlightbackground=border)
-            for child in card.winfo_children():
-                child.configure(background=bg)
-                if isinstance(child, tk.Radiobutton):
-                    child.configure(activebackground=bg)
+    def _update_sentence_settings(self) -> None:
+        """Recompose both sentences (a no-op until the dialog builds — the
+        traced vars exist before the widgets do)."""
+        if not hasattr(self, "_sentence1_frame"):
+            return
+        self._render_sentence(self._sentence1_frame,
+                              self._sentence1_segments())
+        self._render_sentence(self._sentence2_frame,
+                              self._sentence2_segments())
 
-    def _on_num_speakers_selected(self) -> None:
-        """Translate the speaker-count display back to its numeric value."""
-        self.num_speakers_var.set(
-            self._speakers_value_from_display(
-                self._speakers_display_var.get()))
+    def _render_sentence(self, container: tk.Frame, segments: list) -> None:
+        """Lay one sentence out as flowed rows of labels.
+
+        A chip never breaks internally and punctuation right after a chip
+        stays glued to it, so lines break only between words. The wrap
+        width is fixed, which keeps the flow independent of when the
+        dialog is mapped.
+        """
+        _s = self._s
+        for child in container.winfo_children():
+            child.destroy()
+        # Tokens: [chip-key or None, text, glued trailing punctuation].
+        tokens: list = []
+        for text, chip in segments:
+            if chip is not None:
+                tokens.append([chip, text, ""])
+                continue
+            for word in text.split():
+                if word[0] in ",.;:" and tokens:
+                    tokens[-1][2] += word
+                else:
+                    tokens.append([None, word, ""])
+        body_font = tkfont.Font(font=self.FONT_SENTENCE)
+        chip_font = tkfont.Font(font=self.FONT_SENTENCE_CHIP)
+        space = body_font.measure(" ")
+        max_w = _s(520)
+        row = None
+        row_w = 0
+        for chip, text, suffix in tokens:
+            if chip is None:
+                width = body_font.measure(text + suffix)
+            else:
+                width = (chip_font.measure(text) + _s(3) + _s(8)
+                         + body_font.measure(suffix))
+            if row is None or (row_w and row_w + width > max_w):
+                row = tk.Frame(container, background=C.BG_PRIMARY)
+                row.pack(anchor="w", pady=(0, _s(5)))
+                row_w = 0
+            self._render_sentence_token(row, chip, text, suffix, space)
+            row_w += width + space
+
+    def _render_sentence_token(self, row: tk.Frame, chip: Optional[str],
+                               text: str, suffix: str, space: int) -> None:
+        """One word or one chip, with the chip's underline and chevron."""
+        _s = self._s
+        tok = tk.Frame(row, background=C.BG_PRIMARY)
+        tok.pack(side="left", padx=(0, space))
+        if chip is None:
+            tk.Label(tok, text=text + suffix, font=self.FONT_SENTENCE,
+                     background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
+                     borderwidth=0, padx=0, pady=0).grid(
+                row=0, column=0, sticky="w")
+            # A transparent bar mirrors the chip underline, so every token
+            # is the same height and the row's centering keeps baselines
+            # level.
+            tk.Frame(tok, background=C.BG_PRIMARY, height=_s(2)).grid(
+                row=1, column=0, sticky="ew")
+            return
+        phrase = tk.Label(tok, text=text, font=self.FONT_SENTENCE_CHIP,
+                          background=C.BG_PRIMARY,
+                          foreground=C.ACCENT_PRESS, cursor="hand2",
+                          borderwidth=0, padx=0, pady=0)
+        phrase.grid(row=0, column=0, sticky="w")
+        # The chevron is drawn, not typed: the triangle glyph renders as a
+        # tiny raised mark at this size, and a polygon keeps its shape on
+        # every platform.
+        chev_w, chev_h = _s(8), _s(5)
+        chevron = tk.Canvas(tok, width=chev_w, height=chev_h,
+                            background=C.BG_PRIMARY, highlightthickness=0,
+                            borderwidth=0, cursor="hand2")
+        chev_id = chevron.create_polygon(
+            0, 0, chev_w, 0, chev_w // 2, chev_h,
+            fill=C.ACCENT_PRESS, outline="")
+        chevron.grid(row=0, column=1, padx=(_s(3), 0))
+        underline = tk.Frame(tok, background=C.CHIP_UNDERLINE, height=_s(2),
+                             cursor="hand2")
+        underline.grid(row=1, column=0, columnspan=2, sticky="ew")
+        if suffix:
+            tk.Label(tok, text=suffix, font=self.FONT_SENTENCE,
+                     background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
+                     borderwidth=0, padx=0, pady=0).grid(
+                row=0, column=2, sticky="w")
+        self._chip_widgets[chip] = tok
+
+        def hover(on: bool) -> None:
+            fg = C.ACCENT if on else C.ACCENT_PRESS
+            phrase.configure(foreground=fg)
+            chevron.itemconfigure(chev_id, fill=fg)
+            underline.configure(
+                background=C.ACCENT_HOVER if on else C.CHIP_UNDERLINE)
+
+        for widget in (phrase, chevron, underline):
+            widget.bind("<Button-1>",
+                        lambda e, k=chip: self._open_chip_menu(k))
+            widget.bind("<Enter>", lambda e: hover(True))
+            widget.bind("<Leave>", lambda e: hover(False))
+
+    # --- Chip menus ------------------------------------------------------
+
+    def _open_chip_menu(self, key: str) -> None:
+        """Open the small menu of alternatives under a sentence chip."""
+        self._close_chip_menu()
+        anchor = self._chip_widgets.get(key)
+        if anchor is None:
+            return
+        _s = self._s
+        menu = tk.Toplevel(self._adv_dialog)
+        menu.withdraw()
+        menu.overrideredirect(True)
+        try:
+            menu.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        menu.configure(background=C.BORDER_SEPARATOR)
+        inner = tk.Frame(menu, background=C.BG_ELEVATED)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+        self._chip_menu = menu
+        self._chip_menu_inner = inner
+        self._chip_menu_key = key
+        self._fill_chip_menu(inner, key)
+        menu.update_idletasks()
+        x = anchor.winfo_rootx()
+        y = anchor.winfo_rooty() + anchor.winfo_height() + _s(4)
+        w = menu.winfo_reqwidth()
+        h = menu.winfo_reqheight()
+        scr_w, scr_h = self.winfo_screenwidth(), self.winfo_screenheight()
+        x = max(0, min(x, scr_w - w))
+        if y + h > scr_h:
+            y = max(0, anchor.winfo_rooty() - h - _s(4))
+        menu.geometry(f"+{x}+{y}")
+        menu.deiconify()
+        # With the grab below, a press lands here wherever it happens; a
+        # press outside the menu's own rectangle dismisses it.
+        menu.bind("<Button-1>", self._on_chip_menu_press, add="+")
+        try:
+            menu.grab_set()
+        except tk.TclError:
+            pass
+        # Keyboard dismissal is best-effort: an undecorated window is not
+        # guaranteed focus on every platform, and click-outside always
+        # works.
+        try:
+            menu.focus_force()
+        except tk.TclError:
+            pass
+        menu.bind("<Escape>", lambda e: self._close_chip_menu())
+
+    def _close_chip_menu(self) -> None:
+        """Dismiss the open chip menu, if any."""
+        menu = getattr(self, "_chip_menu", None)
+        self._chip_menu = None
+        if menu is None:
+            return
+        try:
+            menu.grab_release()
+        except tk.TclError:
+            pass
+        try:
+            menu.destroy()
+        except tk.TclError:
+            pass
+
+    def _on_chip_menu_press(self, event):
+        """Close the menu when a press lands outside its rectangle."""
+        menu = self._chip_menu
+        if menu is None:
+            return None
+        inside = (menu.winfo_rootx() <= event.x_root
+                  < menu.winfo_rootx() + menu.winfo_width()
+                  and menu.winfo_rooty() <= event.y_root
+                  < menu.winfo_rooty() + menu.winfo_height())
+        if not inside:
+            self._close_chip_menu()
+            return "break"
+        return None
+
+    def _pick_from_menu(self, action, value) -> None:
+        """Close the menu, then apply a choice — the grab must release
+        before the action runs anything that could open a dialog."""
+        self._close_chip_menu()
+        action(value)
+
+    def _toggle_format_from_menu(self, fmt: str) -> None:
+        """Flip one format and refresh the open menu's check marks; the
+        menu stays open so several formats can be chosen in one visit."""
+        self._toggle_format(fmt)
+        if self._chip_menu is None:
+            return
+        for child in self._chip_menu_inner.winfo_children():
+            child.destroy()
+        self._fill_chip_menu(self._chip_menu_inner, self._chip_menu_key)
+
+    def _fill_chip_menu(self, inner: tk.Frame, key: str) -> None:
+        """Build one chip menu's rows from its table."""
+        _s = self._s
+        tk.Frame(inner, width=_s(330), height=1,
+                 background=C.BG_ELEVATED).pack()
+        rows: list = []
+        if key == "accuracy":
+            current = self.speed_preset_var.get()
+            for value, label, desc, rec in self._ACCURACY_MENU:
+                rows.append((label, desc, rec, value == current,
+                             lambda v=value: self._pick_from_menu(
+                                 self._select_speed_preset, v)))
+        elif key == "formats":
+            for value, label, desc in self._FORMATS_MENU:
+                rows.append((label, desc, False,
+                             bool(self.format_vars[value].get()),
+                             lambda v=value:
+                             self._toggle_format_from_menu(v)))
+        elif key == "translation":
+            current = self.task_var.get()
+            for value, label, desc, rec in self._TRANSLATION_MENU:
+                rows.append((label, desc, rec, value == current,
+                             lambda v=value: self._pick_from_menu(
+                                 self._choose_translation, v)))
+        elif key == "speakers":
+            current = str(self.num_speakers_var.get()).strip()
+            if current not in {v for v, *_ in self._SPEAKERS_MENU}:
+                current = "0"
+            for value, label, desc, rec in self._SPEAKERS_MENU:
+                rows.append((label, desc, rec, value == current,
+                             lambda v=value: self._pick_from_menu(
+                                 self._choose_speakers, v)))
+        elif key == "overwrite":
+            current = bool(self.overwrite_outputs_var.get())
+            for value, label, desc, rec in self._OVERWRITE_MENU:
+                rows.append((label, desc, rec, value == current,
+                             lambda v=value: self._pick_from_menu(
+                                 self._choose_overwrite, v)))
+        for index, spec in enumerate(rows):
+            if index:
+                tk.Frame(inner, background=C.BG_CARD_ALT, height=1).pack(
+                    fill="x")
+            self._chip_menu_row(inner, *spec)
+        if key == "speakers" and not _HAS_PYANNOTE:
+            tk.Frame(inner, background=C.BG_CARD_ALT, height=1).pack(
+                fill="x")
+            tk.Label(inner, text=self._install_hint(
+                         'pip install -e ".[diarization]" from the '
+                         'project root'),
+                     font=self.FONT_SMALL, background=C.BG_ELEVATED,
+                     foreground=C.TEXT_TERTIARY, justify="left", anchor="w",
+                     wraplength=_s(300)).pack(
+                fill="x", padx=_s(10), pady=_s(6))
+
+    def _chip_menu_row(self, parent: tk.Frame, label: str, desc: str,
+                       recommended: bool, current: bool, command) -> None:
+        """One menu item: check column, label, badge, trade-off line."""
+        _s = self._s
+        base_bg = C.CARD_RECOMMENDED_BG if current else C.BG_ELEVATED
+        row = tk.Frame(parent, background=base_bg, cursor="hand2")
+        row.pack(fill="x")
+        row.columnconfigure(1, weight=1)
+        bottom = _s(7) if not desc else 0
+        tk.Label(row, text="✓" if current else "", width=2,
+                 font=self.FONT_LABEL, background=base_bg,
+                 foreground=C.ACCENT, cursor="hand2").grid(
+            row=0, column=0, sticky="nw", padx=(_s(6), 0),
+            pady=(_s(7), bottom))
+        line = tk.Frame(row, background=base_bg)
+        line.grid(row=0, column=1, sticky="w", pady=(_s(7), bottom))
+        tk.Label(line, text=label,
+                 font=self.FONT_LABEL_BOLD if current else self.FONT_LABEL,
+                 background=base_bg, foreground=C.TEXT_PRIMARY,
+                 cursor="hand2").pack(side="left")
+        if recommended:
+            tk.Label(line, text="Recommended", font=self.FONT_SMALL,
+                     background=base_bg, foreground=C.ACCENT,
+                     cursor="hand2").pack(side="left", padx=(_s(8), 0))
+        if desc:
+            tk.Label(row, text=desc, font=self.FONT_SMALL,
+                     background=base_bg, foreground=C.TEXT_TERTIARY,
+                     justify="left", anchor="w", wraplength=_s(280),
+                     cursor="hand2").grid(
+                row=1, column=1, sticky="w", pady=(0, _s(7)))
+
+        widgets = [row, line] + line.winfo_children() + [
+            child for child in row.winfo_children() if child is not line]
+
+        def hover(on: bool) -> None:
+            bg = C.BG_CARD_ALT if on and not current else base_bg
+            for widget in widgets:
+                widget.configure(background=bg)
+
+        for widget in widgets:
+            widget.bind("<Button-1>", lambda e: command())
+            widget.bind("<Enter>", lambda e: hover(True))
+            widget.bind("<Leave>", lambda e: hover(False))
+
+    def _dismiss_advanced_dialog(self) -> None:
+        """Close the Settings dialog and any open chip menu with it."""
+        self._close_chip_menu()
+        self._adv_dialog.withdraw()
 
     def _toggle_adv_section(self, key: str) -> None:
         """Open or close one on-demand section of the Settings dialog."""
@@ -2334,9 +2490,6 @@ class TranscriberApp(tk.Tk):
         for fmt, var in self.format_vars.items():
             var.set(fmt in d["last_formats"])
         self.num_speakers_var.set(str(d["last_num_speakers"]))
-        if getattr(self, "_speakers_display_var", None) is not None:
-            self._speakers_display_var.set(
-                self._speakers_display_from_value(d["last_num_speakers"]))
         self.diarize_device_var.set(d["diarize_device"])
         if getattr(self, "_diarize_device_display_var", None) is not None:
             self._diarize_device_display_var.set(
@@ -2361,7 +2514,7 @@ class TranscriberApp(tk.Tk):
         dlg.update_idletasks()
         scr_w, scr_h = self.winfo_screenwidth(), self.winfo_screenheight()
         req_w = min(max(_s(620), dlg.winfo_reqwidth()), scr_w - _s(40))
-        req_h = min(max(_s(420), dlg.winfo_reqheight()), scr_h - _s(120))
+        req_h = min(max(_s(300), dlg.winfo_reqheight()), scr_h - _s(120))
         if not recenter:
             dlg.geometry(f"{req_w}x{req_h}")
             return
@@ -2802,27 +2955,141 @@ class TranscriberApp(tk.Tk):
         "quality":  {"beam_size": 5, "vad_filter": True,  "condition_on_previous_text": True,  "batch_size": 0},
     }
 
-    # Shown under the preset cards. Each card carries its own trade-off text,
-    # so only "custom" — which has no card — needs a line here.
-    PRESET_DESCRIPTIONS = {
-        "fast":     "",
-        "balanced": "",
-        "quality":  "",
-        "custom":   "Custom — set by hand in Fine-tune. Pick a card to "
-                    "return to a preset.",
-    }
-
-    # One table for every place a preset is named to the user — the cards
-    # and the header's receipt line both read it, so they cannot disagree.
-    _PRESET_DISPLAY = {
-        "fast": "Fast",
-        "balanced": "Balanced",
-        "quality": "Most accurate",
-        "custom": "Custom (set in Fine-tune)",
-    }
-
-    # Output formats as the receipt line names them.
+    # Output formats as the sentence names them.
     _FORMAT_SHORT = {"txt": "Text", "srt": "Subtitles", "json": "Data file"}
+
+    # --- The sentence layer -----------------------------------------------
+    # The everyday choices read as two sentences; each underlined phrase is
+    # a chip that opens a small menu of the alternatives. The tk variables
+    # stay the single model — the sentence is a view over them, recomposed
+    # by traces, so Reset to recommended and the Fine-tune interplay work
+    # exactly as they do for any other control.
+
+    # One phrase per preset — the sentence and the accuracy menu both read
+    # this table (a test holds the menu labels to it), so they cannot drift.
+    _PRESET_PHRASES = {
+        "fast": "as fast as possible",
+        "balanced": "balancing speed and accuracy",
+        "quality": "as accurately as possible",
+        "custom": "with custom fine-tune settings",
+    }
+
+    # Menu tables: (value, label, trade-off, recommended). The recommended
+    # badge marks the shipped default from _CONFIG_DEFAULTS.
+    _ACCURACY_MENU = (
+        ("fast", "As fast as possible",
+         "Quickest results, rougher text. Good for drafts and very long "
+         "recordings.", False),
+        ("balanced", "Balancing speed and accuracy",
+         "Good accuracy at a sensible speed.", False),
+        ("quality", "As accurately as possible",
+         "The best transcript it can produce. Slower.", True),
+    )
+
+    _FORMATS_MENU = (
+        ("txt", "Text document (.txt)",
+         "The transcript as plain text — opens in Word and any editor."),
+        ("srt", "Subtitles (.srt)",
+         "Captions for video players and YouTube."),
+        ("json", "Data file (.json)",
+         "Text with exact timestamps, for technical use."),
+    )
+
+    _TRANSLATION_MENU = (
+        ("transcribe", "Keep the spoken language", "", True),
+        ("translate", "Translate the transcript to English",
+         "Whatever the spoken language.", False),
+    )
+
+    _SPEAKERS_MENU = tuple(
+        [("0", "Automatic",
+          "HebrewScribe counts the speakers itself.", True)]
+        + [(str(n), plural(n, "speaker"), "", False)
+           for n in range(1, 11)])
+
+    _OVERWRITE_MENU = (
+        (False, "Keep both copies",
+         "A transcript that would land on an existing file is saved under "
+         "a new name; nothing is lost.", True),
+        (True, "Replace the old one",
+         "The old transcript is deleted, not moved to the recycle bin.",
+         False),
+    )
+
+    def _accuracy_phrase(self) -> str:
+        """The speed-vs-accuracy choice as the sentence says it."""
+        return self._PRESET_PHRASES.get(self.speed_preset_var.get(),
+                                        self._PRESET_PHRASES["custom"])
+
+    def _formats_phrase(self) -> str:
+        """The checked output formats as the sentence says them."""
+        chosen = [self._FORMAT_SHORT[fmt]
+                  for fmt, var in self.format_vars.items() if var.get()]
+        return " + ".join(chosen) if chosen else "no output files"
+
+    def _translation_phrase(self) -> str:
+        """The translation choice as the sentence says it."""
+        return ("translating it to English"
+                if self.task_var.get() == "translate"
+                else "keeping the spoken language")
+
+    def _speakers_phrase(self) -> str:
+        """The speaker-count choice as the sentence says it."""
+        try:
+            n = int(str(self.num_speakers_var.get()).strip())
+        except (ValueError, TypeError):
+            n = 0
+        return plural(n, "speaker") if n > 0 else (
+            "speakers counted automatically")
+
+    def _overwrite_phrase(self) -> str:
+        """The existing-transcript choice as the sentence says it."""
+        return ("replace the old one" if self.overwrite_outputs_var.get()
+                else "keep both copies")
+
+    def _sentence1_segments(self) -> list:
+        """The first sentence as (text, chip-key) segments, in reading
+        order. The tail is static on purpose: speaker identification runs
+        only when the main window's toggle says so, and the sentence must
+        not claim otherwise."""
+        return [
+            ("Transcribe ", None),
+            (self._accuracy_phrase(), "accuracy"),
+            (" into ", None),
+            (self._formats_phrase(), "formats"),
+            (", ", None),
+            (self._translation_phrase(), "translation"),
+            (", with ", None),
+            (self._speakers_phrase(), "speakers"),
+            (" when “Identify speakers” is on.", None),
+        ]
+
+    def _sentence2_segments(self) -> list:
+        """The second sentence: what happens to an existing transcript."""
+        return [
+            ("If a transcript already exists, ", None),
+            (self._overwrite_phrase(), "overwrite"),
+            (".", None),
+        ]
+
+    def _choose_translation(self, value: str) -> None:
+        """Translation menu items land here."""
+        self.task_var.set(value)
+
+    def _choose_speakers(self, value: str) -> None:
+        """Speaker-count menu items land here."""
+        self.num_speakers_var.set(value)
+
+    def _choose_overwrite(self, value: bool) -> None:
+        """Overwrite menu items land here; saved immediately because the
+        choice affects what a run does to files already on disk."""
+        self.overwrite_outputs_var.set(value)
+        self.save_config_from_ui()
+
+    def _toggle_format(self, fmt: str) -> None:
+        """Format menu check items land here."""
+        var = self.format_vars[fmt]
+        var.set(not var.get())
 
     # First-run configuration. load_json returns this table only when no
     # config file exists yet; _reset_to_recommended reads the same table, so
@@ -2856,24 +3123,6 @@ class TranscriberApp(tk.Tk):
     # friendly name; the technical values (cpu, cuda, int8, ...) are shown
     # as they are stored.
     _AUTO_CHOICE_DISPLAY = {"auto": "Automatic"}
-
-    _SPEAKERS_AUTO_LABEL = "Automatic"
-
-    @staticmethod
-    def _speakers_display_from_value(value: object) -> str:
-        """Combobox text for a stored speaker count (0 or junk = Automatic)."""
-        try:
-            n = int(str(value).strip())
-        except (ValueError, TypeError):
-            return TranscriberApp._SPEAKERS_AUTO_LABEL
-        return str(n) if n > 0 else TranscriberApp._SPEAKERS_AUTO_LABEL
-
-    @staticmethod
-    def _speakers_value_from_display(display: str) -> str:
-        """Numeric string for a combobox selection ("Automatic" = 0)."""
-        if display == TranscriberApp._SPEAKERS_AUTO_LABEL:
-            return "0"
-        return display
 
     @staticmethod
     def _install_hint(pip_line: str, frozen: Optional[bool] = None) -> str:
@@ -2922,36 +3171,9 @@ class TranscriberApp(tk.Tk):
                 return
         self.compute_type_var.set(display)
 
-    def _settings_receipt_text(self) -> str:
-        """The one-line summary of the dialog's current choices."""
-        preset = self.speed_preset_var.get()
-        preset_name = self._PRESET_DISPLAY.get(preset, preset)
-        chosen = [self._FORMAT_SHORT[fmt]
-                  for fmt, var in self.format_vars.items() if var.get()]
-        formats = " + ".join(chosen) if chosen else "No output format selected"
-        task = ("Translated to English"
-                if self.task_var.get() == "translate"
-                else "Spoken language kept")
-        speakers_display = self._speakers_display_from_value(
-            self.num_speakers_var.get())
-        if speakers_display == self._SPEAKERS_AUTO_LABEL:
-            speakers = "Speakers automatic"
-        else:
-            speakers = "Speakers: " + speakers_display
-        return "Now: " + " · ".join((preset_name, formats, task, speakers))
-
-    def _update_settings_receipt(self) -> None:
-        """Refresh the header's receipt line (a no-op until the dialog
-        builds — the traced vars exist before the label does)."""
-        if hasattr(self, "_settings_receipt_var"):
-            self._settings_receipt_var.set(self._settings_receipt_text())
-
     def _apply_speed_preset(self, _event=None) -> None:
         """Apply the selected speed preset to the advanced controls."""
         preset = self.speed_preset_var.get()
-        desc = self.PRESET_DESCRIPTIONS.get(preset, "")
-        if hasattr(self, "_inline_preset_desc"):
-            self._inline_preset_desc.configure(text=desc)
         vals = self.SPEED_PRESETS.get(preset)
         if vals is None:
             return  # "custom" -- leave everything alone
@@ -4042,9 +4264,6 @@ class TranscriberApp(tk.Tk):
         detected = self._detect_preset_from_values()
         if detected != self.speed_preset_var.get():
             self.speed_preset_var.set(detected)
-            desc = self.PRESET_DESCRIPTIONS.get(detected, "")
-            if hasattr(self, "_inline_preset_desc"):
-                self._inline_preset_desc.configure(text=desc)
 
     def _populate_backends(self) -> None:
         backends = []

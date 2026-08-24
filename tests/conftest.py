@@ -23,6 +23,11 @@ if "tkinter" not in sys.modules:
     _tk_stub.TclError = type("TclError", (Exception,), {})
     _tk_stub.StringVar = lambda *a, **kw: None
     _tk_stub.BooleanVar = lambda *a, **kw: None
+    _tk_stub.font = types.ModuleType("tkinter.font")
+    _tk_stub.font.Font = type("Font", (), {
+        "__init__": lambda *a, **kw: None,
+        "measure": lambda *a, **kw: 0,
+    })
     _tk_stub.filedialog = types.ModuleType("tkinter.filedialog")
     _tk_stub.messagebox = types.ModuleType("tkinter.messagebox")
     # No-op dialogs so app methods exercised headless (e.g. _append_files'
@@ -49,6 +54,7 @@ if "tkinter" not in sys.modules:
     })
     _tk_stub.ttk.Style = _style_stub
     sys.modules["tkinter"] = _tk_stub
+    sys.modules["tkinter.font"] = _tk_stub.font
     sys.modules["tkinter.filedialog"] = _tk_stub.filedialog
     sys.modules["tkinter.messagebox"] = _tk_stub.messagebox
     sys.modules["tkinter.ttk"] = _tk_stub.ttk
