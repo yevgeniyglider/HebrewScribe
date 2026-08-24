@@ -1791,14 +1791,13 @@ class TranscriberApp(tk.Tk):
         # --- Footer, packed before the body so OK and Reset keep their row
         # however tall the column grows ---
         footer = tk.Frame(self._adv_dialog, background=C.BG_PRIMARY)
-        footer.pack(side="bottom", fill="x", padx=_s(16), pady=(_s(10), _s(12)))
+        footer.pack(side="bottom", fill="x", padx=_s(20), pady=(_s(10), _s(12)))
         tk.Frame(self._adv_dialog, background=C.BORDER_LIGHT, height=1).pack(
-            side="bottom", fill="x", padx=_s(16))
+            side="bottom", fill="x", padx=_s(20))
 
         self._reset_btn = self._make_button(
             footer, text="Reset to recommended",
-            command=self._reset_to_recommended,
-            font=self.FONT_SMALL, padx=8, pady=2)
+            command=self._reset_to_recommended)
         self._reset_btn.pack(side="left")
         ToolTip(self._reset_btn,
                 "Return every setting in this window to the values\n"
@@ -1838,38 +1837,55 @@ class TranscriberApp(tk.Tk):
         def hint(parent, text: str, indent: int = 0, pady=(0, 0)):
             lbl = tk.Label(parent, text=text, font=self.FONT_SMALL,
                            background=C.BG_PRIMARY, foreground=C.TEXT_TERTIARY,
-                           justify="left", anchor="w", wraplength=wrap - indent)
+                           justify="left", anchor="w", wraplength=wrap - indent,
+                           borderwidth=0, padx=0)
             lbl.pack(anchor="w", padx=(indent, 0), pady=pady)
             return lbl
 
         def collapsed_header(key: str, title: str, preview: str, top: int):
-            """One disclosure row: a bold title, then a contents preview.
+            """One disclosure row: a marker, a bold title, then a contents
+            preview.
 
             The preview names what the closed section holds, so nothing has
             to be opened to be found; _toggle_adv_section hides it while the
             section is open, when the controls themselves are on screen.
-            Returns the section's panel frame for the caller to fill.
+            The marker sits in a fixed-width cell the same width as the
+            panel indent, so an open section's content lines up under the
+            header's own text. Returns the panel frame for the caller to
+            fill.
             """
             row = tk.Frame(body, background=C.BG_PRIMARY, cursor="hand2")
             row.pack(anchor="w", fill="x", pady=(top, 0))
-            title_lbl = tk.Label(row, text="▸ " + title,
+            row.columnconfigure(0, minsize=_s(16))
+            marker = tk.Label(row, text="▸", font=self.FONT_LABEL_BOLD,
+                              background=C.BG_PRIMARY,
+                              foreground=C.TEXT_SECONDARY, cursor="hand2",
+                              borderwidth=0, padx=0, anchor="w")
+            marker.grid(row=0, column=0, sticky="w")
+            title_lbl = tk.Label(row, text=title,
                                  font=self.FONT_LABEL_BOLD,
                                  background=C.BG_PRIMARY,
-                                 foreground=C.TEXT_SECONDARY, cursor="hand2")
-            title_lbl.pack(side="left")
+                                 foreground=C.TEXT_SECONDARY, cursor="hand2",
+                                 borderwidth=0, padx=0)
+            title_lbl.grid(row=0, column=1, sticky="w")
             preview_lbl = tk.Label(row, text="— " + preview,
                                    font=self.FONT_SMALL,
                                    background=C.BG_PRIMARY,
                                    foreground=C.TEXT_TERTIARY,
-                                   cursor="hand2", anchor="w")
-            preview_lbl.pack(side="left", padx=(_s(6), 0))
+                                   cursor="hand2", anchor="w",
+                                   borderwidth=0, padx=0)
+            preview_lbl.grid(row=0, column=2, sticky="w", padx=(_s(6), 0))
             panel = tk.Frame(body, background=C.BG_PRIMARY)
             # Not packed: _toggle_adv_section opens it on demand.
-            for widget in (row, title_lbl, preview_lbl):
+            widgets = (row, marker, title_lbl, preview_lbl)
+            for widget in widgets:
                 widget.bind("<Button-1>",
                             lambda e: self._toggle_adv_section(key))
-            self._adv_sections[key] = (row, title_lbl, preview_lbl, panel,
-                                       title)
+                widget.bind("<Enter>", lambda e, ws=widgets: [
+                    w.configure(background=C.BG_CARD_ALT) for w in ws])
+                widget.bind("<Leave>", lambda e, ws=widgets: [
+                    w.configure(background=C.BG_PRIMARY) for w in ws])
+            self._adv_sections[key] = (row, marker, preview_lbl, panel)
             return panel
 
         # ── The sentences ──
@@ -1893,12 +1909,14 @@ class TranscriberApp(tk.Tk):
         ft_inner = tk.Frame(ft_panel, background=C.BG_PRIMARY)
         ft_inner.pack(fill="x", padx=(_s(16), 0), pady=(_s(4), _s(2)))
         hint(ft_inner, "Changing these makes the sentence above read "
-                       "“with custom fine-tune settings”. Reset to "
-                       "recommended undoes it.", pady=(0, _s(6)))
+                       "“with custom fine-tune settings”. "
+                       "Reset to recommended undoes it.",
+             pady=(0, _s(6)))
         ft_grid = tk.Frame(ft_inner, background=C.BG_PRIMARY)
         ft_grid.pack(anchor="w", fill="x")
-        tk.Label(ft_grid, text="Beam size", font=self.FONT_SMALL,
-                 background=C.BG_PRIMARY, foreground=C.TEXT_SECONDARY).grid(
+        tk.Label(ft_grid, text="Beam size", font=self.FONT_LABEL,
+                 background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
+                 borderwidth=0, padx=0).grid(
             row=0, column=0, sticky="w")
         self.beam_entry = ttk.Entry(ft_grid, textvariable=self.beam_size_var,
                                     width=6)
@@ -1906,10 +1924,12 @@ class TranscriberApp(tk.Tk):
         tk.Label(ft_grid, text="How many readings are compared.\nHigher is "
                                "slower, sometimes better.",
                  font=self.FONT_SMALL, background=C.BG_PRIMARY,
-                 foreground=C.TEXT_TERTIARY, justify="left").grid(
+                 foreground=C.TEXT_TERTIARY, justify="left",
+                 borderwidth=0, padx=0).grid(
             row=2, column=0, sticky="w", pady=(_s(2), 0))
-        tk.Label(ft_grid, text="Batch size", font=self.FONT_SMALL,
-                 background=C.BG_PRIMARY, foreground=C.TEXT_SECONDARY).grid(
+        tk.Label(ft_grid, text="Batch size", font=self.FONT_LABEL,
+                 background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
+                 borderwidth=0, padx=0).grid(
             row=0, column=1, sticky="w", padx=(_s(24), 0))
         self.batch_size_entry = ttk.Entry(
             ft_grid, textvariable=self.batch_size_var, width=6)
@@ -1917,20 +1937,21 @@ class TranscriberApp(tk.Tk):
                                    padx=(_s(24), 0), pady=(_s(2), 0))
         tk.Label(ft_grid, text="0 lets HebrewScribe decide.",
                  font=self.FONT_SMALL, background=C.BG_PRIMARY,
-                 foreground=C.TEXT_TERTIARY, justify="left").grid(
+                 foreground=C.TEXT_TERTIARY, justify="left",
+                 borderwidth=0, padx=0).grid(
             row=2, column=1, sticky="nw", padx=(_s(24), 0), pady=(_s(2), 0))
         self.vad_check = ttk.Checkbutton(
             ft_inner, text="Skip silent stretches (VAD)",
             variable=self.vad_var)
         self.vad_check.pack(anchor="w", pady=(_s(8), 0))
         hint(ft_inner, "Faster, and usually harmless to keep on.",
-             indent=_s(24))
+             indent=_s(20))
         self.cond_prev_check = ttk.Checkbutton(
             ft_inner, text="Carry context between sentences",
             variable=self.condition_on_previous_text_var)
         self.cond_prev_check.pack(anchor="w", pady=(_s(4), 0))
         hint(ft_inner, "Can improve flow, but may repeat a mistake down "
-                       "the page.", indent=_s(24))
+                       "the page.", indent=_s(20))
 
         # ── Troubleshooting & storage (collapsed) ──
         ts_preview = ("computer check, engine, device, precision, "
@@ -1950,14 +1971,15 @@ class TranscriberApp(tk.Tk):
         st_row.pack(fill="x")
         tk.Label(st_row, text="Check this computer", font=self.FONT_LABEL,
                  background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
-                 width=18, anchor="w").pack(side="left")
+                 width=18, anchor="w", borderwidth=0, padx=0).pack(side="left")
         self._selftest_btn = self._make_button(
             st_row, text="▶ Run check", command=self._run_selftest,
             font=self.FONT_SMALL, padx=8, pady=2)
         self._selftest_btn.pack(side="left")
         self._selftest_status = tk.Label(
             st_row, text="", font=self.FONT_SMALL,
-            background=C.BG_PRIMARY, foreground=C.TEXT_TERTIARY)
+            background=C.BG_PRIMARY, foreground=C.TEXT_TERTIARY,
+            borderwidth=0, padx=0)
         self._selftest_status.pack(side="left", padx=(_s(8), 0))
         hint(ts_inner, "Verifies that transcription works on this machine.",
              pady=(0, _s(6)))
@@ -1966,7 +1988,7 @@ class TranscriberApp(tk.Tk):
         be_row.pack(fill="x")
         tk.Label(be_row, text="Transcription engine", font=self.FONT_LABEL,
                  background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
-                 width=18, anchor="w").pack(side="left")
+                 width=18, anchor="w", borderwidth=0, padx=0).pack(side="left")
         self.backend_combo = ttk.Combobox(
             be_row, textvariable=self.backend_var, state="readonly", width=16)
         self.backend_combo.pack(side="left")
@@ -1979,7 +2001,7 @@ class TranscriberApp(tk.Tk):
         dv_row.pack(fill="x")
         tk.Label(dv_row, text="Processing device", font=self.FONT_LABEL,
                  background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
-                 width=18, anchor="w").pack(side="left")
+                 width=18, anchor="w", borderwidth=0, padx=0).pack(side="left")
         self._device_display_var = tk.StringVar(
             value=self._AUTO_CHOICE_DISPLAY.get(self.device_var.get(),
                                                 self.device_var.get()))
@@ -1998,7 +2020,7 @@ class TranscriberApp(tk.Tk):
         ct_row.pack(fill="x")
         tk.Label(ct_row, text="Precision", font=self.FONT_LABEL,
                  background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
-                 width=18, anchor="w").pack(side="left")
+                 width=18, anchor="w", borderwidth=0, padx=0).pack(side="left")
         self._compute_display_var = tk.StringVar(
             value=self._AUTO_CHOICE_DISPLAY.get(self.compute_type_var.get(),
                                                 self.compute_type_var.get()))
@@ -2019,7 +2041,7 @@ class TranscriberApp(tk.Tk):
             sd_row.pack(fill="x")
             tk.Label(sd_row, text="Speaker ID device", font=self.FONT_LABEL,
                      background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
-                     width=18, anchor="w").pack(side="left")
+                     width=18, anchor="w", borderwidth=0, padx=0).pack(side="left")
             self._diarize_device_display_var = tk.StringVar(
                 value=self._DIARIZE_DEVICE_DISPLAY.get(
                     self.diarize_device_var.get(), "Auto (MPS)"))
@@ -2044,7 +2066,7 @@ class TranscriberApp(tk.Tk):
         md_row.pack(fill="x")
         tk.Label(md_row, text="Downloaded models", font=self.FONT_LABEL,
                  background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
-                 width=18, anchor="w").pack(side="left")
+                 width=18, anchor="w", borderwidth=0, padx=0).pack(side="left")
         self._open_model_dir_btn = self._make_button(
             md_row, text="Open model folder",
             command=self._open_model_cache_dir,
@@ -2076,7 +2098,7 @@ class TranscriberApp(tk.Tk):
         if not _HAS_SOUNDDEVICE:
             exp_desc += "\n" + self._install_hint(
                 "pip install sounddevice silero-vad faster-whisper")
-        hint(body, exp_desc, indent=_s(24), pady=(0, _s(6)))
+        hint(body, exp_desc, indent=_s(20), pady=(0, _s(6)))
 
         # The sentences follow every choice they name — a manual fine-tune
         # edit flips the preset var to "custom" through its traces, and the
@@ -2229,7 +2251,7 @@ class TranscriberApp(tk.Tk):
             menu.attributes("-topmost", True)
         except tk.TclError:
             pass
-        menu.configure(background=C.BORDER_SEPARATOR)
+        menu.configure(background=C.MENU_BORDER)
         inner = tk.Frame(menu, background=C.BG_ELEVATED)
         inner.pack(fill="both", expand=True, padx=1, pady=1)
         self._chip_menu = menu
@@ -2348,11 +2370,11 @@ class TranscriberApp(tk.Tk):
                                  self._choose_overwrite, v)))
         for index, spec in enumerate(rows):
             if index:
-                tk.Frame(inner, background=C.BG_CARD_ALT, height=1).pack(
+                tk.Frame(inner, background=C.MENU_SEPARATOR, height=1).pack(
                     fill="x")
             self._chip_menu_row(inner, *spec)
         if key == "speakers" and not _HAS_PYANNOTE:
-            tk.Frame(inner, background=C.BG_CARD_ALT, height=1).pack(
+            tk.Frame(inner, background=C.MENU_SEPARATOR, height=1).pack(
                 fill="x")
             tk.Label(inner, text=self._install_hint(
                          'pip install -e ".[diarization]" from the '
@@ -2413,16 +2435,15 @@ class TranscriberApp(tk.Tk):
 
     def _toggle_adv_section(self, key: str) -> None:
         """Open or close one on-demand section of the Settings dialog."""
-        row, title_lbl, preview_lbl, panel, base = self._adv_sections[key]
+        row, marker, preview_lbl, panel = self._adv_sections[key]
         if panel.winfo_manager():
             panel.pack_forget()
-            title_lbl.configure(text="▸ " + base)
-            preview_lbl.pack(side="left", padx=(self._s(6), 0),
-                             after=title_lbl)
+            marker.configure(text="▸")
+            preview_lbl.grid()
         else:
             panel.pack(fill="x", after=row)
-            title_lbl.configure(text="▾ " + base)
-            preview_lbl.pack_forget()
+            marker.configure(text="▾")
+            preview_lbl.grid_remove()
         if self._adv_dialog.winfo_viewable():
             self._size_advanced_dialog(recenter=False)
 
@@ -2996,7 +3017,8 @@ class TranscriberApp(tk.Tk):
     )
 
     _TRANSLATION_MENU = (
-        ("transcribe", "Keep the spoken language", "", True),
+        ("transcribe", "Keep the spoken language",
+         "The transcript stays in the language you hear.", True),
         ("translate", "Translate the transcript to English",
          "Whatever the spoken language.", False),
     )

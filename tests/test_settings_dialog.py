@@ -413,11 +413,13 @@ class TestChipActions(unittest.TestCase):
 
 
 class _FakeWidget:
-    """Records pack/pack_forget/configure calls for structural assertions."""
+    """Records geometry and configure calls for structural assertions."""
 
     def __init__(self, managed=False, reqheight=0, height=0):
         self.pack_calls = []
         self.forget_calls = 0
+        self.grid_calls = 0
+        self.grid_remove_calls = 0
         self.config = {}
         self._managed = managed
         self._reqheight = reqheight
@@ -429,6 +431,14 @@ class _FakeWidget:
 
     def pack_forget(self):
         self.forget_calls += 1
+        self._managed = False
+
+    def grid(self, **kwargs):
+        self.grid_calls += 1
+        self._managed = True
+
+    def grid_remove(self):
+        self.grid_remove_calls += 1
         self._managed = False
 
     def configure(self, **kwargs):
@@ -451,12 +461,11 @@ class _ToggleHarness:
 
     def __init__(self):
         self.row = _FakeWidget()
-        self.title = _FakeWidget()
+        self.marker = _FakeWidget()
         self.preview = _FakeWidget(managed=True)
         self.panel = _FakeWidget()
         self._adv_sections = {
-            "finetune": (self.row, self.title, self.preview, self.panel,
-                         "Fine-tune (advanced)"),
+            "finetune": (self.row, self.marker, self.preview, self.panel),
         }
         self._adv_dialog = type(
             "FakeDialog", (), {"winfo_viewable": lambda self: False})()
@@ -471,20 +480,16 @@ class TestToggleAdvSection(unittest.TestCase):
         TranscriberApp._toggle_adv_section(h, "finetune")
         self.assertEqual(len(h.panel.pack_calls), 1)
         self.assertIs(h.panel.pack_calls[0].get("after"), h.row)
-        self.assertEqual(h.title.config.get("text"),
-                         "▾ Fine-tune (advanced)")
-        self.assertEqual(h.preview.forget_calls, 1)
+        self.assertEqual(h.marker.config.get("text"), "▾")
+        self.assertEqual(h.preview.grid_remove_calls, 1)
 
     def test_closing_restores_the_collapsed_state(self):
         h = _ToggleHarness()
         TranscriberApp._toggle_adv_section(h, "finetune")
         TranscriberApp._toggle_adv_section(h, "finetune")
         self.assertEqual(h.panel.forget_calls, 1)
-        self.assertEqual(h.title.config.get("text"),
-                         "▸ Fine-tune (advanced)")
-        self.assertEqual(len(h.preview.pack_calls), 1)
-        self.assertIs(h.preview.pack_calls[0].get("after"), h.title)
-        self.assertEqual(h.preview.pack_calls[0].get("side"), "left")
+        self.assertEqual(h.marker.config.get("text"), "▸")
+        self.assertEqual(h.preview.grid_calls, 1)
 
 
 class _ScrollHarness:
