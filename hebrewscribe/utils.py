@@ -478,13 +478,26 @@ def safe_stem(path: Path) -> str:
     return stem
 
 
-def unique_stem(source_file: Path, out_dir: Path, formats: List[str], used_stems: set) -> str:
-    """Return a stem guaranteed not to collide with existing output files or earlier batch items."""
+def unique_stem(source_file: Path, out_dir: Path, formats: List[str],
+                used_stems: set, overwrite: bool = False) -> str:
+    """Return a stem for this file's output files.
+
+    By default nothing already on disk is ever replaced: a stem that would
+    collide gets a suffix, so re-running a batch into the same folder leaves
+    the earlier transcripts untouched.
+
+    With *overwrite* set, files left by an earlier run are replaced instead —
+    but two files inside the *same* batch still cannot share a stem, or the
+    second would silently destroy the first. So *used_stems* is honoured
+    either way; only what is already on disk is treated as replaceable.
+    """
     base = safe_stem(source_file)
 
     def _collides(candidate: str) -> bool:
         if candidate.lower() in used_stems:
             return True
+        if overwrite:
+            return False
         for fmt in formats:
             if (out_dir / f"{candidate}.{fmt}").exists():
                 return True

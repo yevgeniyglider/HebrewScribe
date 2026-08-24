@@ -3,6 +3,7 @@
 import queue
 import tempfile
 import threading
+import types
 from pathlib import Path
 
 
@@ -27,6 +28,46 @@ SYMLINKS_AVAILABLE = symlinks_available()
 NEEDS_SYMLINKS = "creating a symlink requires a privilege this runner lacks"
 
 
+class _CudaDeviceProperties:
+    """Strict stand-in for torch's device-properties object.
+
+    Only the fields torch actually exposes resolve here. A MagicMock answers
+    to any attribute, which would let a wrong field name look like a working
+    probe against code that raises on a real device.
+    """
+
+    def __init__(self, total_memory):
+        self.total_memory = total_memory
+        self.name = "Fake GPU"
+        self.major, self.minor = 8, 6
+
+    def __getattr__(self, item):
+        raise AttributeError(
+            f"torch device properties have no attribute {item!r}")
+
+
+def fake_cuda_torch(free_gb, total_gb=None):
+    """A torch module stub reporting an available CUDA device.
+
+    Shared so every GPU test probes the same field names the real library
+    exposes. Attribute lookups outside that set raise, which is the point.
+    """
+    total_gb = total_gb if total_gb is not None else free_gb * 2
+    free_bytes = int(free_gb * (1024 ** 3))
+    total_bytes = int(total_gb * (1024 ** 3))
+    props = _CudaDeviceProperties(total_bytes)
+    torch = types.ModuleType("torch")
+    torch.cuda = types.SimpleNamespace(
+        is_available=lambda: True,
+        current_device=lambda: 0,
+        get_device_name=lambda idx=0: props.name,
+        get_device_properties=lambda idx=0: props,
+        mem_get_info=lambda idx=0: (free_bytes, total_bytes),
+        memory_allocated=lambda idx=0: 0,
+    )
+    return torch
+
+
 class MockApp:
     """Minimal mock implementing the WorkerHost protocol.
 
@@ -42,10 +83,22 @@ class MockApp:
         self.cancel_requested = False
         self.events = []
         self._files = list(files) if files else []
+        self._started = 0
 
     def post_event(self, kind, **payload):
         self.events.append((kind, payload))
 
     def next_file(self):
         """Return the next file from the queue, or None if empty."""
-        return self._files.pop(0) if self._files else None
+        if not self._files:
+            return None
+        self._started += 1
+        return self._files.pop(0)
+
+    def run_total(self):
+        """How many files this run covers, as things stand.
+
+        The real app counts what it has started plus what is still queued;
+        here the queue only shrinks, so the two are the same number.
+        """
+        return max(1, self._started + len(self._files))

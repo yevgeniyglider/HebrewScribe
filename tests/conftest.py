@@ -18,6 +18,9 @@ if "tkinter" not in sys.modules:
     _tk_stub.Frame = object
     _tk_stub.Canvas = object
     _tk_stub.PhotoImage = type("PhotoImage", (), {"__init__": lambda *a, **kw: None})
+    # Real tkinter raises this from any call on a destroyed widget, and app.py
+    # catches it by name in several places.
+    _tk_stub.TclError = type("TclError", (Exception,), {})
     _tk_stub.StringVar = lambda *a, **kw: None
     _tk_stub.BooleanVar = lambda *a, **kw: None
     _tk_stub.filedialog = types.ModuleType("tkinter.filedialog")

@@ -243,11 +243,14 @@ class TranscriberApp(tk.Tk):
             "last_compute_type": "auto",
             "last_beam_size": 5,
             "last_vad_filter": True,
-            "last_condition_on_previous_text": False,
+            # Matches SPEED_PRESETS["quality"], the default preset applied on
+            # every launch — the other three advanced values agree with it too.
+            "last_condition_on_previous_text": True,
             "last_batch_size": 0,
             "last_speed_preset": "quality",
             "last_formats": ["txt", "srt"],
             "experimental_recording": False,
+            "overwrite_outputs": False,
             "last_diarize": False,
             "last_num_speakers": 0,
             "diarize_device": "auto",
@@ -286,7 +289,18 @@ class TranscriberApp(tk.Tk):
         self.file_errors: Dict[str, str] = {}  # path -> error message for failed files
         self.file_durations: Dict[str, Optional[float]] = {}  # path -> audio seconds
         self._file_wall_starts: Dict[str, float] = {}  # path -> wall-clock start of transcription
+        # Paused seconds already accumulated when each file started, so a pause
+        # is subtracted from the files it actually spanned. See _paused_now.
+        self._file_paused_starts: Dict[str, float] = {}
+        # Paths this run has begun. The run's denominator is these plus what
+        # is still queued, which is why it is a set: a file retried after
+        # model recovery starts twice and must count once.
+        self._run_started_paths: set = set()
         self._job_wall_start: float = 0.0  # wall-clock start of current job
+        # Time the run spent paused. Speed and ETA divide work by elapsed
+        # time, so paused time is excluded from every elapsed figure.
+        self._paused_total: float = 0.0
+        self._pause_started_at: Optional[float] = None
         self._no_files_notice_pending = False  # see _notify_no_files
         self._run_locked = False  # see _run_active / _set_run_locked
 
@@ -303,7 +317,7 @@ class TranscriberApp(tk.Tk):
         self.beam_size_var = tk.StringVar(value=str(self.config_data.get("last_beam_size", 5)))
         self.vad_var = tk.BooleanVar(value=self.config_data.get("last_vad_filter", True))
         self.condition_on_previous_text_var = tk.BooleanVar(
-            value=self.config_data.get("last_condition_on_previous_text", False))
+            value=self.config_data.get("last_condition_on_previous_text", True))
         self.batch_size_var = tk.StringVar(
             value=str(self.config_data.get("last_batch_size", 0)))
         self.speed_preset_var = tk.StringVar(
@@ -345,6 +359,8 @@ class TranscriberApp(tk.Tk):
 
         self.format_vars = {fmt: tk.BooleanVar(value=fmt in self.config_data.get("last_formats", ["txt", "srt"])) for fmt in OUTPUT_FORMATS}
         self.prevent_sleep_var = tk.BooleanVar(value=self.config_data.get("prevent_sleep", True))
+        self.overwrite_outputs_var = tk.BooleanVar(
+            value=self.config_data.get("overwrite_outputs", False))
         self._experimental_recording_var = tk.BooleanVar(
             value=self.config_data.get("experimental_recording", False))
         self._sleep_inhibitor = SleepInhibitor()
@@ -378,6 +394,9 @@ class TranscriberApp(tk.Tk):
         # line separating two turns belongs.
         self._preview_has_content: bool = False
         self._preview_labeled: bool = False
+
+        # The dictation text as last written to disk; "" until a save.
+        self._rec_saved_text: str = ""
 
         # GPU / device info
         self.device_info_var = tk.StringVar(value="")
@@ -1355,11 +1374,25 @@ class TranscriberApp(tk.Tk):
         self.refresh_models()
 
     def _on_close(self) -> None:
-        """Handle window close. Confirm if a transcription job or recording is active."""
+        """Handle window close, confirming anything a quit would destroy.
+
+        Two things are worth a prompt: a transcription in flight, and dictated
+        text that has not been saved. The dictation pane is a plain text
+        widget with no backing file, so quitting discards it — the same loss
+        the Clear button already confirms.
+        """
         if self.worker_thread and self.worker_thread.is_alive():
             if not messagebox.askyesno(
                 "Quit?",
                 "A transcription is running. Quit anyway?",
+                parent=self,
+            ):
+                return
+        if self._unsaved_dictation():
+            if not messagebox.askyesno(
+                "Quit?",
+                "The dictated text has not been saved and will be lost. "
+                "Quit anyway?",
                 parent=self,
             ):
                 return
@@ -1376,6 +1409,24 @@ class TranscriberApp(tk.Tk):
             logger.debug("Config save on close failed", exc_info=True)
         self._sleep_inhibitor.release()
         self.destroy()
+
+    def _unsaved_dictation(self) -> bool:
+        """True when the dictation pane holds text that is not yet on disk.
+
+        Keyed on the text rather than on the microphone being live, so
+        stopping dictation and then quitting is covered too — and compared
+        against what was last saved, so the prompt does not claim a loss
+        immediately after a successful save. The pane may not exist at all:
+        live recording is behind an experimental toggle.
+        """
+        widget = getattr(self, "_rec_text", None)
+        if widget is None:
+            return False
+        try:
+            current = widget.get("1.0", "end-1c").strip()
+        except tk.TclError:
+            return False
+        return bool(current) and current != getattr(self, "_rec_saved_text", "")
 
     def _update_model_info_line(self) -> None:
         """Keep the main-window model line in step with the resolved model."""
@@ -1594,6 +1645,24 @@ class TranscriberApp(tk.Tk):
         lang = self.language_var.get().strip()
         return "rtl" if lang == "he" else "ltr"
 
+    def _bind_dialog_dismiss(self, dlg, dismiss) -> None:
+        """Wire every way of closing *dlg* to one call.
+
+        The close box, Escape and Return all go through *dismiss*, so a guard
+        flag or a saved value cannot be skipped by picking a different exit.
+        The key bindings return "break": <Escape> is bound with bind_all to
+        cancel a run, and without it dismissing a dialog mid-run would raise
+        the cancel prompt behind the closing window.
+        """
+        def _dismiss(event=None) -> str:
+            dismiss()
+            return "break"
+
+        dlg.protocol("WM_DELETE_WINDOW", _dismiss)
+        dlg.bind("<Escape>", _dismiss)
+        dlg.bind("<Return>", _dismiss)
+        return _dismiss
+
     def _center_dialog(self, dlg) -> None:
         """Centre a modal on the main window, clamped to the screen.
 
@@ -1744,7 +1813,7 @@ class TranscriberApp(tk.Tk):
         self._adv_dialog.minsize(_s(500), _s(380))
         if self._icon_path:
             self._adv_dialog.iconbitmap(self._icon_path)
-        self._adv_dialog.protocol("WM_DELETE_WINDOW", self._adv_dialog.withdraw)
+        self._bind_dialog_dismiss(self._adv_dialog, self._adv_dialog.withdraw)
         # Keep it above its owner instead of drifting behind the main window.
         self._adv_dialog.transient(self)
         self._adv_dialog.withdraw()
@@ -1921,6 +1990,25 @@ class TranscriberApp(tk.Tk):
                 fmt_row, text=fmt.upper(),
                 variable=self.format_vars[fmt]).pack(side="left", padx=(0, _s(20)))
 
+        ttk.Separator(output_tab, orient="horizontal").pack(
+            fill="x", pady=(_s(18), _s(12)))
+        overwrite_check = ttk.Checkbutton(
+            output_tab,
+            text="Replace transcripts already in the output folder",
+            variable=self.overwrite_outputs_var,
+            command=self.save_config_from_ui)
+        overwrite_check.pack(anchor="w")
+        ToolTip(overwrite_check,
+                "Off: a transcript that would overwrite an existing file is "
+                "saved under a new name instead, so nothing is ever lost. "
+                "Re-running the same files fills the folder with copies.\n\n"
+                "On: re-running a file replaces its earlier transcript. "
+                "The old one is deleted, not moved to the recycle bin.")
+        tk.Label(output_tab,
+                 text="Leave this off unless re-running the same files often.",
+                 font=self.FONT_SMALL, background=C.BG_PRIMARY,
+                 foreground=C.TEXT_TERTIARY).pack(anchor="w", pady=(_s(4), 0))
+
         # --- Experimental features (below tabs, above footer) ---
         ttk.Separator(self._adv_dialog, orient="horizontal").pack(
             fill="x", padx=_s(16), pady=(_s(10), 0))
@@ -1977,12 +2065,44 @@ class TranscriberApp(tk.Tk):
             command=self._open_model_cache_dir,
             font=self.FONT_SMALL, padx=8, pady=2)
         self._open_model_dir_btn.pack(side="right", padx=(0, _s(8)))
-        cache_dir = get_primary_model_cache_dir()
-        if cache_dir is None:
-            self._open_model_dir_btn.configure(state="disabled")
+        self._update_model_dir_button_state()
         ToolTip(self._open_model_dir_btn,
                 "Open the folder where downloaded transcription models are stored.\n"
                 "You can delete models here to free disk space.")
+
+    def _update_model_dir_button_state(self) -> None:
+        """Own the "Open model folder" button's enabled state.
+
+        Asked again every time the dialog opens, never decided once at build
+        time: on a fresh install no cache directory exists yet, and the
+        first model download creates one.
+        """
+        self._set_button_enabled(self._open_model_dir_btn,
+                                 get_primary_model_cache_dir() is not None)
+
+    # A run in progress refuses six different actions. All six report it
+    # through here, so the title and the sentence have one definition; the
+    # caller supplies only the clause naming what it wanted to do.
+    _RUN_BUSY_TITLE = "Transcription in progress"
+
+    def _run_busy_message(self, what: str) -> str:
+        """The one sentence every run-in-progress refusal says."""
+        return (f"A transcription is running, so {what} Wait for it to "
+                "finish, or stop it first.")
+
+    def _notify_run_busy(self, what: str, defer: bool = False) -> None:
+        """Explain that a run is in progress and what to do about it.
+
+        *defer* routes the notice through _notify_no_files, which schedules
+        the dialog instead of opening it inline. Drag-and-drop needs that —
+        a modal opened from the drop handler holds the drag source — and it
+        is a delivery detail rather than a reason to write the sentence again.
+        """
+        message = self._run_busy_message(what)
+        if defer:
+            self._notify_no_files(message, title=self._RUN_BUSY_TITLE)
+        else:
+            messagebox.showinfo(self._RUN_BUSY_TITLE, message, parent=self)
 
     def _open_advanced_dialog(self) -> None:
         """Show the advanced settings dialog sized to its content, centered on parent."""
@@ -1990,14 +2110,13 @@ class TranscriberApp(tk.Tk):
         # made during one are silently discarded. Say so instead of accepting
         # them; the same rule the queue controls follow.
         if self._run_active():
-            messagebox.showinfo(
-                "Settings locked during a run",
-                "Advanced settings can't be changed while a transcription is "
-                "running — this run already has its settings. Stop or wait for "
-                "it to finish, then reopen this window.",
-                parent=self)
+            self._notify_run_busy(
+                "the advanced settings can't be changed — this run already "
+                "has its settings.")
             return
         _s = self._s
+        # A model may have been downloaded since the dialog was built.
+        self._update_model_dir_button_state()
         self._adv_dialog.deiconify()
         self._adv_dialog.update_idletasks()
         # Size to content rather than to a fixed geometry, so the bottom button
@@ -2069,8 +2188,7 @@ class TranscriberApp(tk.Tk):
     def _run_selftest(self) -> None:
         """Launch the self-test on a background thread."""
         if self._run_active():
-            messagebox.showinfo("Busy", "A transcription job is running. "
-                                "Wait for it to finish before testing.")
+            self._notify_run_busy("the self-test can't start.")
             return
 
         self._selftest_btn.configure(state="disabled", text="\u231b Testing\u2026")
@@ -2173,6 +2291,7 @@ class TranscriberApp(tk.Tk):
         text.insert("1.0", report)
         text.configure(state="disabled")
 
+        self._bind_dialog_dismiss(dlg, dlg.destroy)
         self._make_button(frame, text="Close",
                           command=dlg.destroy).pack(anchor="e", pady=(8, 0))
 
@@ -2650,7 +2769,7 @@ class TranscriberApp(tk.Tk):
             file_pct = kwargs.get("file_pct", -1)
             if idx == 0 and file_pct < 0:
                 # Pre-file phase (model load/download; file_started always has
-                # idx >= 1) \u2014 "Transcribing 0/N: loading model..." reads like a
+                # idx >= 1) \u2014 "Transcribing 0/N: loading model…" reads like a
                 # stall, so name the phase instead.
                 self.title(f"Loading model\u2026 \u2014 {APP_TITLE}")
                 self._taskbar.set_state(TaskbarProgress.TBPF_NORMAL)
@@ -2970,9 +3089,10 @@ class TranscriberApp(tk.Tk):
         path_str = item_to_path.get(selected[0], "")
         error = self.file_errors.get(path_str)
         if error:
-            messagebox.showerror(f"Error: {Path(path_str).name}", error)
+            messagebox.showerror(f"Error: {bidi_name(Path(path_str).name)}",
+                                 error, parent=self)
         else:
-            messagebox.showinfo("No error", "No error recorded for this file.")
+            messagebox.showinfo("No error", "No error recorded for this file.", parent=self)
 
     def _on_tree_double_click(self, event) -> None:
         """Double-click on a failed row shows its full error."""
@@ -2982,7 +3102,8 @@ class TranscriberApp(tk.Tk):
         item_to_path = {v: k for k, v in self.file_items.items()}
         path_str = item_to_path.get(row_id, "")
         if path_str and path_str in self.file_errors:
-            messagebox.showerror(f"Error: {Path(path_str).name}", self.file_errors[path_str])
+            messagebox.showerror(f"Error: {bidi_name(Path(path_str).name)}",
+                                 self.file_errors[path_str], parent=self)
 
     def _on_tree_hover(self, event) -> None:
         """Highlight the row under cursor with a subtle tint."""
@@ -3019,15 +3140,12 @@ class TranscriberApp(tk.Tk):
             if status in ("Failed", "Cancelled"):
                 failed_paths.append(path_str)
         if not failed_paths:
-            messagebox.showinfo("Nothing to retry", "No failed or cancelled files in the queue.")
+            messagebox.showinfo("Nothing to retry", "No failed or cancelled files in the queue.", parent=self)
             return
         # Check before touching any row: set_tree_row writes the status map the
         # running worker reads, and clearing file_errors is not reversible.
         if self._run_active():
-            messagebox.showinfo(
-                "Transcription in progress",
-                "A transcription job is already running. Wait for it to finish "
-                "before retrying failed files.")
+            self._notify_run_busy("failed files can't be retried.")
             return
         # Reset failed files to Queued — next_file() will pick them up
         for path_str in failed_paths:
@@ -3307,7 +3425,7 @@ class TranscriberApp(tk.Tk):
         Not derived from the worker thread alone: the thread has not been
         started yet when the controls are locked, and is still tearing down
         when they are released. Every control that must freeze during a run
-        asks this, so they can no longer disagree with each other.
+        asks this, so all of them answer the same way.
         """
         return bool(self._run_locked
                     or (self.worker_thread and self.worker_thread.is_alive()))
@@ -3322,6 +3440,54 @@ class TranscriberApp(tk.Tk):
         return bool(self._recording_locked
                     or (self._recorder is not None
                         and self._recorder.is_recording()))
+
+    def run_total(self) -> int:
+        """How many files this run will process, as things stand.
+
+        Part of the WorkerHost surface, and read on the worker thread. Files
+        can be removed from the queue while a run is going, so the figure is
+        read here rather than held from the moment Start was pressed. Counted
+        per run rather than from the whole queue: Done and Failed rows from
+        earlier runs stay in the tree and are not part of this one.
+        """
+        with self._queue_lock:
+            queued = sum(1 for path in self.file_paths
+                         if self.file_status.get(path) == "Queued")
+            started = len(self._run_started_paths)
+        return max(1, started + queued)
+
+    def _refresh_run_total(self) -> None:
+        """Re-point the batch progress bar and counter at the current total."""
+        if not self._run_active():
+            return
+        total = self.run_total()
+        self._current_file_total = total
+        self.overall_progress["maximum"] = total
+
+    def _file_elapsed(self, path_str: Optional[str]) -> float:
+        """Seconds spent on one file, excluding any pause that fell inside it."""
+        if not path_str or path_str not in self._file_wall_starts:
+            return 0.0
+        return self._elapsed(self._file_wall_starts[path_str],
+                             self._file_paused_starts.get(path_str, 0.0))
+
+    def _paused_now(self) -> float:
+        """Total seconds this run has spent paused, including a pause in progress."""
+        total = self._paused_total
+        if self._pause_started_at is not None:
+            total += time.time() - self._pause_started_at
+        return total
+
+    def _elapsed(self, started_at: float, paused_at_start: float = 0.0) -> float:
+        """Seconds of real work since *started_at*, excluding paused time.
+
+        *paused_at_start* is what _paused_now() read when the clock started, so
+        only pauses that fall inside the interval are subtracted.
+        """
+        if not started_at:
+            return 0.0
+        return max(0.0, time.time() - started_at
+                   - (self._paused_now() - paused_at_start))
 
     def _folder_scan_active(self) -> bool:
         """Single source of truth for "a folder scan is in progress"."""
@@ -3351,10 +3517,11 @@ class TranscriberApp(tk.Tk):
     def _set_run_locked(self, locked: bool) -> None:
         """Freeze/unfreeze every control that must not be used mid-run.
 
-        These used to decide independently and got different answers: Add and
-        Clear were greyed while Remove, the empty-state Add button and "Retry
-        failed" stayed live — and Retry failed re-queued rows into the running
-        batch. One owner, one rule.
+        One owner for the whole set. Add, Clear, Remove, the empty-state Add
+        button, "Retry failed" and Advanced Settings all answer to this method
+        rather than deciding for themselves, so they cannot disagree — and
+        "Retry failed" in particular can never re-queue rows into a running
+        batch.
         """
         self._run_locked = locked
         self._update_queue_button_state()
@@ -3690,10 +3857,7 @@ class TranscriberApp(tk.Tk):
             # The activity log is not the visible tab during a run, so the log
             # line alone was invisible; the self-test refuses with a modal for
             # the same situation.
-            self._notify_no_files(
-                "Files can't be added while a transcription is running.\n"
-                "Wait for it to finish, or stop it first.",
-                title="Transcription in progress")
+            self._notify_run_busy("files can't be added.", defer=True)
             return None
         was_empty = len(self.file_paths) == 0
         existing = set(self.file_paths)
@@ -3966,6 +4130,7 @@ class TranscriberApp(tk.Tk):
         with self._queue_lock:
             self.file_paths = [p for p in self.file_paths if p not in selected_paths]
         self.refresh_file_tree()
+        self._refresh_run_total()
         self.update_overall_summary()
         self._update_contextual_banner()
         self._update_queue_button_state()
@@ -4134,20 +4299,25 @@ class TranscriberApp(tk.Tk):
             diarize=self.diarize_var.get(),
             num_speakers=num_speakers,
             diarize_device=self.diarize_device_var.get().strip(),
+            overwrite_outputs=self.overwrite_outputs_var.get(),
         )
 
     def validate_before_run(self) -> Optional[RunOptions]:
         if self._run_active():
-            messagebox.showinfo("Already running", "A transcription job is already running.")
+            self._notify_run_busy("another one can't start.")
             return None
         if self._recording_active():
-            messagebox.showinfo("Recording active", "Stop the live recording first.")
+            messagebox.showinfo(
+                "Dictation in progress",
+                "Dictation is running, so a transcription can't start. "
+                "Stop the dictation first.",
+                parent=self)
             return None
 
         # Re-run readiness check (defensive — button should already be disabled if issues exist)
         self._check_readiness()
         if self.readiness_var.get():
-            messagebox.showerror("Not ready", self.readiness_var.get())
+            messagebox.showerror("Not ready", self.readiness_var.get(), parent=self)
             return None
         if not self._confirm_first_download():
             return None
@@ -4155,17 +4325,28 @@ class TranscriberApp(tk.Tk):
         try:
             opts = self.get_run_options()
         except Exception as e:
-            messagebox.showerror("Invalid settings", str(e))
+            messagebox.showerror("Invalid settings", str(e), parent=self)
             return None
 
         out_path = Path(opts.output_dir)
-        out_path.mkdir(parents=True, exist_ok=True)
+        # An ejected drive or a disconnected share raises here. Like every
+        # other failure in this method, it is reported as a sentence.
+        try:
+            out_path.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            messagebox.showerror(
+                "Cannot write to the output folder",
+                f"HebrewScribe could not use this folder:\n\n{out_path}\n\n"
+                f"{e.strerror or e}\n\nChoose a different folder and try again.",
+                parent=self)
+            return None
 
         if opts.backend == "openai-whisper" and not ffmpeg_available():
             messagebox.showwarning(
                 "FFmpeg not found",
                 "openai-whisper usually needs FFmpeg available in PATH.\n\nYou can still continue, but this backend may fail until FFmpeg is installed.",
-            )
+
+                parent=self)
 
         return opts
 
@@ -4261,7 +4442,8 @@ class TranscriberApp(tk.Tk):
         queued_count = counts["Queued"]
         if queued_count == 0:
             messagebox.showinfo("Nothing to transcribe",
-                                "No queued files. Add files or retry failed ones.")
+                                "No queued files. Add files or retry failed ones.",
+                                parent=self)
             return
 
         self._show_stats()  # reveal stats panel on first run
@@ -4278,6 +4460,10 @@ class TranscriberApp(tk.Tk):
         self._batch_audio_done = 0.0
         self._batch_audio_total = 0.0
         self._batch_wall_start = time.time()
+        self._paused_total = 0.0
+        self._pause_started_at = None
+        self._file_paused_starts.clear()
+        self._run_started_paths.clear()
         self._current_file_pct = 0.0
         self._current_file_idx = 0
         self._current_file_total = queued_count
@@ -4292,14 +4478,14 @@ class TranscriberApp(tk.Tk):
             # Hide entire settings panel during transcription
             if self._settings_container.winfo_manager():
                 self._settings_container.pack_forget()
-            self._apply_app_state("running", idx=0, total=queued_count, filename="loading model...")
+            self._apply_app_state("running", idx=0, total=queued_count, filename="loading model…")
             # Indeterminate progress during model loading
             self.current_progress.config(mode="indeterminate")
             self.current_progress.start(20)
             self.overall_progress["value"] = 0
             self.overall_progress["maximum"] = max(1, queued_count)
-            self.job_status_var.set("Starting...")
-            self.current_file_var.set("Preparing...")
+            self.job_status_var.set("Starting…")
+            self.current_file_var.set("Preparing…")
             self.current_phase_var.set("Loading model")
             self._current_lang = ""
             self._last_file_speed = None
@@ -4386,7 +4572,7 @@ class TranscriberApp(tk.Tk):
         self.pause_event.set()
         self._set_button_enabled(self.pause_button, True)
         self._set_button_enabled(self.resume_button, False)
-        self.job_status_var.set("Resuming...")
+        self.job_status_var.set("Resuming…")
         self._stop_pause_blink()
         self.log("Resume requested.")
 
@@ -4426,7 +4612,7 @@ class TranscriberApp(tk.Tk):
             return
         # Per-file elapsed
         if self._current_file_path and self._current_file_path in self._file_wall_starts:
-            file_wall = time.time() - self._file_wall_starts[self._current_file_path]
+            file_wall = self._file_elapsed(self._current_file_path)
             self._last_file_elapsed_s = file_wall
             # Compute speed from file duration and progress percent
             dur = self.file_durations.get(self._current_file_path)
@@ -4436,7 +4622,7 @@ class TranscriberApp(tk.Tk):
                 self._last_file_speed = processed / file_wall
         # Job-level elapsed
         elif self._job_wall_start > 0:
-            self._last_file_elapsed_s = time.time() - self._job_wall_start
+            self._last_file_elapsed_s = self._elapsed(self._job_wall_start)
         self._refresh_breathing_lines()
         self._elapsed_ticker_id = self.after(1000, self._tick_elapsed)
 
@@ -4455,7 +4641,7 @@ class TranscriberApp(tk.Tk):
             if torch.cuda.is_available():
                 idx = torch.cuda.current_device()
                 name = torch.cuda.get_device_name(idx)
-                total = torch.cuda.get_device_properties(idx).total_mem / (1024 ** 3)
+                total = torch.cuda.get_device_properties(idx).total_memory / (1024 ** 3)
                 free = (total - torch.cuda.memory_allocated(idx) / (1024 ** 3))
                 self.device_info_var.set(f"GPU: {name}  ({free:.1f}/{total:.1f} GB free)")
             elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
@@ -4480,7 +4666,7 @@ class TranscriberApp(tk.Tk):
             if torch.cuda.is_available():
                 idx = torch.cuda.current_device()
                 name = torch.cuda.get_device_name(idx)
-                total = torch.cuda.get_device_properties(idx).total_mem / (1024 ** 3)
+                total = torch.cuda.get_device_properties(idx).total_memory / (1024 ** 3)
                 allocated = torch.cuda.memory_allocated(idx) / (1024 ** 3)
                 self.device_info_var.set(
                     f"GPU: {name}  ({allocated:.1f}/{total:.1f} GB used)")
@@ -4565,8 +4751,7 @@ class TranscriberApp(tk.Tk):
         """Begin live speech-to-text recording."""
         # Block if batch transcription is running
         if self.worker_thread and self.worker_thread.is_alive():
-            from tkinter import messagebox
-            messagebox.showinfo("Busy", "Cannot record while batch transcription is running.")
+            self._notify_run_busy("dictation can't start.")
             return
 
         from hebrewscribe.recorder import LiveRecorder
@@ -4574,8 +4759,11 @@ class TranscriberApp(tk.Tk):
         # Resolve model spec from current language selection
         model_spec = self.get_selected_model_spec()
         if not model_spec:
-            from tkinter import messagebox
-            messagebox.showerror("No model", "Please select a language first.")
+            messagebox.showerror(
+                "No model selected",
+                "Dictation needs a transcription model. Choose a language, and "
+                "HebrewScribe will pick the model for it.",
+                parent=self)
             return
 
         language = self.language_var.get().strip()
@@ -4605,7 +4793,7 @@ class TranscriberApp(tk.Tk):
         # Update right panel heading
         self._run_subtitle.configure(text="Live speech-to-text")
 
-        self._rec_status_var.set("Starting...")
+        self._rec_status_var.set("Starting…")
 
         # Create and start recorder. The controls are already frozen, and the
         # freeze is a stored flag rather than something derived from the
@@ -4672,7 +4860,7 @@ class TranscriberApp(tk.Tk):
         recorder, self._recorder = self._recorder, None
         if recorder is None:
             return
-        self._rec_status_var.set("Stopping...")
+        self._rec_status_var.set("Stopping…")
         if self.record_button:
             self._set_button_enabled(self.record_button, False)
         threading.Thread(target=recorder.stop, daemon=True,
@@ -4688,7 +4876,6 @@ class TranscriberApp(tk.Tk):
     def _clear_rec_text(self) -> None:
         """Clear the recorded text area (confirmed — dictation has no undo)."""
         if self._rec_text.get("1.0", "end-1c").strip():
-            from tkinter import messagebox
             if not messagebox.askyesno(
                 "Clear text?",
                 "Clear the dictated text? This cannot be undone.",
@@ -4696,6 +4883,7 @@ class TranscriberApp(tk.Tk):
             ):
                 return
         self._rec_text.delete("1.0", "end")
+        self._rec_saved_text = ""
 
     def _save_rec_text(self) -> None:
         """Save recorded text to a file (minus display-only RLM marks)."""
@@ -4713,8 +4901,11 @@ class TranscriberApp(tk.Tk):
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(text)
             except OSError as e:
-                from tkinter import messagebox
-                messagebox.showerror("Save failed", str(e))
+                messagebox.showerror("Save failed", str(e), parent=self)
+                return
+            # What the quit prompt compares against. Stored as the pane
+            # renders it, marks and all, because that is what it reads back.
+            self._rec_saved_text = self._rec_text.get("1.0", "end-1c").strip()
 
     def next_file(self) -> Optional[str]:
         """Return the next Queued file path, or None if none remain.
@@ -4845,7 +5036,7 @@ class TranscriberApp(tk.Tk):
         if phase == "Paused":
             return ("Paused", self.CLR_PAUSED_FG)
         if phase in ("Finished", "Failed"):
-            wall = time.time() - self._batch_wall_start if self._batch_wall_start else 0
+            wall = self._elapsed(self._batch_wall_start)
             # Use the stored job wall time if available (more accurate post-completion)
             if self._last_job_wall > 0:
                 wall = self._last_job_wall
@@ -4858,7 +5049,7 @@ class TranscriberApp(tk.Tk):
                 color = self.CLR_ERROR_FG
             return (" \u00b7 ".join(parts), color)
         if phase in ("Cancelled", "Stopped"):
-            wall = time.time() - self._batch_wall_start if self._batch_wall_start else 0
+            wall = self._elapsed(self._batch_wall_start)
             if self._last_job_wall > 0:
                 wall = self._last_job_wall
             return (f"{phase} after {format_hms(wall)} real time", self.CLR_WARNING_FG)
@@ -4947,7 +5138,7 @@ class TranscriberApp(tk.Tk):
                 lines.append(f"Audio: {format_hms(audio_done)}")
 
         # Real time
-        wall = time.time() - self._batch_wall_start if self._batch_wall_start else 0
+        wall = self._elapsed(self._batch_wall_start)
         if self._last_job_wall > 0 and phase in ("Finished", "Cancelled", "Stopped", "Failed"):
             wall = self._last_job_wall
         if wall > 0:
@@ -4963,7 +5154,7 @@ class TranscriberApp(tk.Tk):
     def _get_file_elapsed_str(self) -> str:
         """Return formatted elapsed time for the current file."""
         if self._current_file_path and self._current_file_path in self._file_wall_starts:
-            elapsed = time.time() - self._file_wall_starts[self._current_file_path]
+            elapsed = self._file_elapsed(self._current_file_path)
             return format_hms(elapsed)
         # Post-completion: use last stored elapsed
         if self._last_file_elapsed_s > 0:
@@ -4991,7 +5182,7 @@ class TranscriberApp(tk.Tk):
 
     def _update_batch_eta(self) -> None:
         """Recompute batch-level ETA from cumulative audio processed vs wall time."""
-        wall_elapsed = time.time() - self._batch_wall_start
+        wall_elapsed = self._elapsed(self._batch_wall_start)
         # Include both completed files and the in-progress file's contribution
         audio_done = self._batch_audio_done + getattr(self, "_batch_audio_done_current", 0.0)
         # Warm-up gate: during model load, wall time grows while audio_done
@@ -5154,7 +5345,7 @@ class TranscriberApp(tk.Tk):
             self._detect_device_info()
             self._refresh_breathing_lines()
         elif kind == "current_file":
-            self.current_file_var.set(payload.get("name", "--"))
+            self.current_file_var.set(bidi_name(payload.get("name", "--")))
             self.current_phase_var.set(payload.get("phase", "--"))
             if payload.get("language"):
                 self._current_lang = payload["language"]
@@ -5217,8 +5408,12 @@ class TranscriberApp(tk.Tk):
             self._log_current_phase = "file"
             self._activity_on_file_started(path_str, payload["name"])
             self._file_wall_starts[path_str] = time.time()
+            self._file_paused_starts[path_str] = self._paused_now()
+            self._run_started_paths.add(path_str)
             self.set_tree_row(path_str, status="Running", progress_text="0%", progress_pct=0.0)
-            self.current_file_var.set(payload["name"])
+            # Same RTL base the window title and the queue rows already give
+            # this name; without it the card beside them scrambles.
+            self.current_file_var.set(bidi_name(payload["name"]))
             self.current_phase_var.set(payload.get("phase", "Starting"))
             self._cancel_progress_anim(self.current_progress)
             self.current_progress["value"] = 0
@@ -5268,7 +5463,7 @@ class TranscriberApp(tk.Tk):
             self._activity_on_file_finished(path_str)
             self._log_current_file = None
             # Show wall-clock elapsed time instead of bare "100%"
-            file_wall = time.time() - self._file_wall_starts.get(path_str, time.time())
+            file_wall = self._file_elapsed(path_str)
             elapsed_str = format_hms(file_wall) if file_wall > 0 else "Done"
             self.set_tree_row(path_str, status="Done", progress_text=elapsed_str, progress_pct=100.0)
             self._cancel_progress_anim(self.current_progress)
@@ -5299,11 +5494,18 @@ class TranscriberApp(tk.Tk):
             self.set_tree_row(path_str, status=payload.get("status", "Failed"),
                               progress_text=inline_err or payload.get("progress_text", "--"))
         elif kind == "paused":
+            # The worker re-posts this every 0.15 s while paused; only the
+            # first one starts the clock.
+            if self._pause_started_at is None:
+                self._pause_started_at = time.time()
             self.current_phase_var.set("Paused")
             self._taskbar.set_state(TaskbarProgress.TBPF_PAUSED)
             self._update_banner("paused", "Paused \u2014 waiting to resume\u2026")
             self._refresh_breathing_lines()
         elif kind == "resumed":
+            if self._pause_started_at is not None:
+                self._paused_total += time.time() - self._pause_started_at
+                self._pause_started_at = None
             if self.pause_event.is_set() and self.current_phase_var.get() == "Paused":
                 self.current_phase_var.set("Running")
                 self._taskbar.set_state(TaskbarProgress.TBPF_NORMAL)
@@ -5321,7 +5523,7 @@ class TranscriberApp(tk.Tk):
             self._stop_vram_ticker()
             self._current_file_path = None
             self.set_controls_running(False)
-            wall_seconds = time.time() - self._job_wall_start if self._job_wall_start else 0.0
+            wall_seconds = self._elapsed(self._job_wall_start)
             done_n = payload.get("done_count", 0)
             failed_n = payload.get("failed_count", 0)
             # Accumulate session stats
@@ -5367,7 +5569,7 @@ class TranscriberApp(tk.Tk):
             self._stop_vram_ticker()
             self._current_file_path = None
             self.set_controls_running(False)
-            wall_seconds = time.time() - self._job_wall_start if self._job_wall_start else 0.0
+            wall_seconds = self._elapsed(self._job_wall_start)
             self.job_status_var.set("Failed.")
             self.current_phase_var.set("Failed")
             self._last_job_wall = wall_seconds
@@ -5393,7 +5595,7 @@ class TranscriberApp(tk.Tk):
             self._stop_vram_ticker()
             self._current_file_path = None
             self.set_controls_running(False)
-            wall_seconds = time.time() - self._job_wall_start if self._job_wall_start else 0.0
+            wall_seconds = self._elapsed(self._job_wall_start)
             self.job_status_var.set("Failed.")
             self.current_phase_var.set("Failed")
             self._last_job_wall = wall_seconds
@@ -5455,6 +5657,10 @@ class TranscriberApp(tk.Tk):
                 )
                 self.record_button._btn_colors = colors
                 self._set_button_enabled(self.record_button, True)
+            # rec_stopped also arrives when a session ends on its own, with
+            # no call to _stop_recording to clear the reference. Drop it here
+            # so the next Record builds a fresh recorder.
+            self._recorder = None
             self._set_recording_locked(False)
             # Every non-error status is stale once recording has stopped —
             # including "● Transcribing…" from a segment still in flight at
@@ -5468,6 +5674,11 @@ class TranscriberApp(tk.Tk):
                 self._rec_status_var.set("Recording stopped")
                 self._rec_status_label.configure(foreground=C.TEXT_SECONDARY)
             self._rec_level_bar.place_configure(width=0)
+        else:
+            # An event kind with no branch above is dropped, and a dropped
+            # terminal event would leave the controls locked. Every kind is
+            # handled; this records the one that is not.
+            logger.warning("Unhandled worker event kind: %s", kind)
 
     # Worker methods (run_transcription_worker, load_model, transcribe_*,
     # write_outputs, cuda_available) extracted to hebrewscribe.worker.
@@ -5485,13 +5696,18 @@ class TranscriberApp(tk.Tk):
             return
         p = Path(path)
         if not p.exists():
-            messagebox.showerror("Folder not found", "Output folder does not exist.")
+            messagebox.showerror("Folder not found", "Output folder does not exist.", parent=self)
             return
         try:
             _open_path(p)
         except Exception:
             logger.debug("Could not open folder %s", p, exc_info=True)
-            messagebox.showinfo("Output folder", str(p))
+            messagebox.showerror(
+                "Could not open the output folder",
+                "HebrewScribe could not hand this folder to the file manager. "
+                "The transcripts are here:\n\n"
+                f"{p}",
+                parent=self)
 
     def _record_log(self, message: str, level: str = "info",
                     phase: Optional[str] = None, file_path: Optional[str] = None,
@@ -5649,6 +5865,15 @@ class TranscriberApp(tk.Tk):
                         tags=("user_action",))
             return
 
+    @staticmethod
+    def _activity_file_label(marker: str, name: str) -> str:
+        """Render a file node's text.
+
+        The one place the activity tree gives a name its bidi base, so every
+        status shares one definition.
+        """
+        return f"  {marker} {bidi_name(name)}"
+
     def _activity_on_file_started(self, path_str: str, name: str) -> None:
         """Create a file node in the activity tree when a file starts processing."""
         if not hasattr(self, "_activity_tree") or not self._activity_files_node:
@@ -5666,8 +5891,8 @@ class TranscriberApp(tk.Tk):
 
         node_id = tree.insert(
             self._activity_files_node, "end",
-            text=f"  \u2022 {name}",
-            values=("...", ""),
+            text=self._activity_file_label("\u2022", name),
+            values=("…", ""),
             tags=("file_running",), open=False)
         self._activity_file_nodes[path_str] = node_id
         tree.see(node_id)
@@ -5679,10 +5904,11 @@ class TranscriberApp(tk.Tk):
         tree = self._activity_tree
         node_id = self._activity_file_nodes[path_str]
         name = Path(path_str).name
-        file_wall = time.time() - self._file_wall_starts.get(path_str, time.time())
+        file_wall = self._file_elapsed(path_str)
         wall_str = format_hms(file_wall) if file_wall > 0 else "Done"
 
-        tree.item(node_id, text=f"  \u2713 {name}", values=(wall_str, ""),
+        tree.item(node_id, text=self._activity_file_label("\u2713", name),
+                  values=(wall_str, ""),
                   tags=("file_ok",))
 
         self._activity_files_done += 1
@@ -5699,7 +5925,7 @@ class TranscriberApp(tk.Tk):
 
         if status == "Cancelled":
             # Cancelled files get a neutral dash, not a failure X
-            tree.item(node_id, text=f"  \u2014 {name}",
+            tree.item(node_id, text=self._activity_file_label("\u2014", name),
                       values=("\u2014", ""),
                       tags=("user_action",))
         else:
@@ -5707,7 +5933,7 @@ class TranscriberApp(tk.Tk):
             first_line = ""
             if error_msg:
                 first_line = shorten(error_msg.split("\n")[0], 80)
-            tree.item(node_id, text=f"  \u2717 {name}",
+            tree.item(node_id, text=self._activity_file_label("\u2717", name),
                       values=("", ""),
                       tags=("file_fail",))
             if first_line:
@@ -5989,6 +6215,7 @@ class TranscriberApp(tk.Tk):
         self.config_data["last_formats"] = [fmt for fmt, var in self.format_vars.items() if var.get()]
         self.config_data["prevent_sleep"] = self.prevent_sleep_var.get()
         self.config_data["experimental_recording"] = self._experimental_recording_var.get()
+        self.config_data["overwrite_outputs"] = self.overwrite_outputs_var.get()
         # Live dictation clears the checkbox for its duration; the held
         # preference is what belongs in the config, not the cleared box.
         self.config_data["last_diarize"] = (

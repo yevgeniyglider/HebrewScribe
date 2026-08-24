@@ -394,13 +394,19 @@ def load_waveform(path: Path) -> dict:
                 ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                text=True,
+                errors="replace",
                 timeout=600,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if completed.returncode != 0:
+                # ffmpeg's last line names the cause — unsupported codec,
+                # no audio stream, permission — so it is passed on.
+                detail = (completed.stderr or "").strip().splitlines()
+                reason = detail[-1].strip() if detail else ""
                 raise DiarizationUnavailable(
                     f"ffmpeg could not convert {path.name} for speaker "
-                    "identification")
+                    "identification" + (f": {reason}" if reason else ""))
             arr, rate = _read_wave_file(Path(tmp.name))
             if rate != 16000:
                 raise DiarizationUnavailable(

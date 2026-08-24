@@ -1,0 +1,489 @@
+"""Regression tests for the paper-cut fixes.
+
+Each test pins one fixed behaviour, grouped by the module the behaviour
+lives in.
+"""
+
+import contextlib
+import os
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from hebrewscribe.utils import unique_stem
+from hebrewscribe.models import get_cache_dirs
+from hebrewscribe.icons import _SCALES
+from tests.helpers import MockApp, fake_cuda_torch
+from tests.test_recorder import _make_recorder
+from tests.test_worker import _make_fake_audio, _make_opts, _patch_worker
+
+
+class _TempDirCase(unittest.TestCase):
+    """Base for tests that need a throwaway directory."""
+
+    def _dir(self) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name)
+
+
+class TestOverwriteOutputs(_TempDirCase):
+    """`unique_stem` replaces earlier files only when asked to."""
+
+    def test_without_overwrite_an_existing_file_forces_a_new_stem(self):
+        out = self._dir()
+        (out / "interview.txt").write_text("old", encoding="utf-8")
+        stem = unique_stem(Path("/audio/interview.mp3"), out, ["txt"], set())
+        self.assertNotEqual(stem, "interview")
+
+    def test_with_overwrite_the_existing_file_is_reused(self):
+        out = self._dir()
+        (out / "interview.txt").write_text("old", encoding="utf-8")
+        stem = unique_stem(Path("/audio/interview.mp3"), out, ["txt"], set(),
+                           overwrite=True)
+        self.assertEqual(stem, "interview")
+
+    def test_overwrite_still_separates_two_files_in_one_batch(self):
+        # Replacing last run's output is opt-in; one batch item quietly
+        # destroying another's is never wanted.
+        out = self._dir()
+        used = set()
+        first = unique_stem(Path("/a/interview.mp3"), out, ["txt"], used,
+                            overwrite=True)
+        second = unique_stem(Path("/b/interview.mp3"), out, ["txt"], used,
+                             overwrite=True)
+        self.assertNotEqual(first, second)
+
+
+class TestCacheDirs(unittest.TestCase):
+    """huggingface_hub derives its cache from XDG_CACHE_HOME when set."""
+
+    def test_xdg_cache_home_is_searched(self):
+        with patch.dict(os.environ, {"XDG_CACHE_HOME": "/xdg-cache"},
+                        clear=False):
+            for name in ("HF_HOME", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"):
+                os.environ.pop(name, None)
+            roots = [str(p) for p in get_cache_dirs()]
+        self.assertIn(str(Path("/xdg-cache") / "huggingface" / "hub"), roots)
+
+    def test_absent_xdg_adds_nothing(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("XDG_CACHE_HOME", None)
+            roots = [str(p) for p in get_cache_dirs()]
+        self.assertFalse(any("xdg" in r.lower() for r in roots))
+
+
+class TestIconScales(unittest.TestCase):
+    """125% is the common Windows scale and needs its own entry."""
+
+    def test_a_125_percent_display_has_an_exact_match(self):
+        scales = [value for value, _suffix in _SCALES]
+        self.assertIn(1.25, scales)
+
+    def test_no_two_scales_are_equidistant_from_a_common_setting(self):
+        # An exact tie would be decided by rounding noise in the reported
+        # DPI, so two identical machines could draw different icon sizes.
+        for setting in (1.0, 1.25, 1.5, 2.0, 3.0):
+            distances = sorted(abs(setting - value) for value, _ in _SCALES)
+            self.assertLess(distances[0], distances[1],
+                            f"{setting} has no single nearest scale")
+
+
+class TestPreconvertCleanup(_TempDirCase):
+    """Converted WAVs are discarded once their source is finished with."""
+
+    def test_discard_removes_the_converted_copy(self):
+        from hebrewscribe import worker
+        tmpdir = self._dir()
+        source = Path("/audio/lecture.mp3")
+        with patch.object(worker, "_PRECONVERT_DIR", str(tmpdir)):
+            converted = tmpdir / worker._preconvert_name(source)
+            converted.write_bytes(b"RIFF")
+            worker.discard_preconverted(source)
+            self.assertFalse(converted.exists())
+
+    def test_discard_leaves_a_wav_source_alone(self):
+        # A .wav source is never converted; its path IS the input file.
+        from hebrewscribe import worker
+        tmpdir = self._dir()
+        source = tmpdir / "already.wav"
+        source.write_bytes(b"RIFF")
+        with patch.object(worker, "_PRECONVERT_DIR", str(tmpdir)):
+            worker.discard_preconverted(source)
+        self.assertTrue(source.exists())
+
+    def test_a_missing_converted_file_is_not_an_error(self):
+        from hebrewscribe import worker
+        tmpdir = self._dir()
+        with patch.object(worker, "_PRECONVERT_DIR", str(tmpdir)):
+            worker.discard_preconverted(Path("/audio/never-converted.mp3"))
+
+
+class TestBatchLoopDiscardsConvertedFiles(_TempDirCase):
+    """The batch loop must actually call the cleanup, not just own it.
+
+    Both halves were covered separately — the helper by its own tests and the
+    loop by the flow tests — while the one line joining them was asserted
+    nowhere.
+    """
+
+    def _run(self, names, **overrides):
+        """Run a batch over *names*, recording what got discarded."""
+        from unittest.mock import MagicMock
+        from hebrewscribe import worker
+        out_dir = self._dir()
+        files = []
+        for name in names:
+            files.append(_make_fake_audio(str(out_dir), name))
+        discarded = []
+        patches, _mocks = _patch_worker(
+            discard_preconverted=MagicMock(side_effect=discarded.append),
+            **overrides)
+        app = MockApp(files=files)
+        with contextlib.ExitStack() as stack:
+            for patcher in patches.values():
+                stack.enter_context(patcher)
+            worker.run_transcription_worker(
+                app, _make_opts(str(out_dir)), len(files))
+        return discarded
+
+    def test_every_finished_file_is_discarded(self):
+        discarded = self._run(["one.mp3", "two.mp3"])
+        self.assertEqual([p.name for p in discarded], ["one.mp3", "two.mp3"])
+
+    def test_a_failed_file_is_discarded_too(self):
+        from unittest.mock import MagicMock
+        discarded = self._run(
+            ["broken.mp3"],
+            transcribe_faster=MagicMock(side_effect=RuntimeError("boom")))
+        self.assertEqual([p.name for p in discarded], ["broken.mp3"])
+
+
+class TestRecorderReleasesTheLockOnAFailedStart(unittest.TestCase):
+    """A dictation session that dies during start-up must say it stopped.
+
+    Only rec_stopped lowers the GUI's recording lock, and that lock disables
+    the batch Start button. Without it, an experimental feature failing
+    disables the main one until the user presses Stop on nothing.
+    """
+
+    def test_a_failed_model_load_reports_stopped(self):
+        events = []
+        rec = _make_recorder(lambda kind, **p: events.append((kind, p)))
+        rec._recording = True
+        with patch.object(rec, "_load_transcription_model",
+                          side_effect=RuntimeError("no model")):
+            rec._transcribe_thread_func()
+        kinds = [k for k, _ in events]
+        self.assertIn("rec_error", kinds)
+        self.assertIn("rec_stopped", kinds)
+        # The error has to arrive first: the GUI keeps an error-coloured
+        # status when rec_stopped lands, and replaces any other.
+        self.assertLess(kinds.index("rec_error"), kinds.index("rec_stopped"))
+        self.assertFalse(rec.is_recording())
+
+    def test_a_successful_session_does_not_report_stopped_early(self):
+        events = []
+        rec = _make_recorder(lambda kind, **p: events.append((kind, p)))
+        rec._recording = True
+        rec._transcribe_queue.put(None)
+        with patch.object(rec, "_load_transcription_model", lambda: None):
+            rec._transcribe_thread_func()
+        # stop() owns rec_stopped on the normal path.
+        self.assertNotIn("rec_stopped", [k for k, _ in events])
+        self.assertTrue(rec.is_recording())
+
+
+class TestRecorderLeavesSpeechModeOnForceFlush(unittest.TestCase):
+    """The 30-second flush resets the VAD, so it must reset speech state too.
+
+    Silero only reports "end" for a run it reported "start" for. Staying in
+    speech mode across the reset means a speaker who stops right there is
+    never noticed, and silence is transcribed every 30 seconds until Stop.
+    """
+
+    class _FakeVadIterator:
+        """Reports one speech start, then nothing — like Silero after a reset.
+
+        The real iterator only ever reports "end" for a run it reported
+        "start" for, which is the property the fix depends on.
+        """
+
+        def __init__(self):
+            self.started = False
+            self.resets = 0
+
+        def __call__(self, chunk, return_seconds=False):
+            if not self.started:
+                self.started = True
+                return {"start": 0}
+            return None
+
+        def reset_states(self):
+            self.resets += 1
+            self.started = True  # a reset does not re-arm a new "start"
+
+    @staticmethod
+    def _vad_torch():
+        """The VAD loop needs only torch.from_numpy(...).float()."""
+        torch = types.ModuleType("torch")
+        torch.from_numpy = lambda arr: types.SimpleNamespace(
+            float=lambda: arr)
+        return torch
+
+    def test_silence_after_a_force_flush_is_not_transcribed_again(self):
+        import numpy as np
+        from hebrewscribe import recorder
+        from hebrewscribe.recorder import (
+            LiveRecorder, CHUNK_SAMPLES, MAX_SPEECH_SECONDS, SAMPLE_RATE)
+
+        rec = LiveRecorder(event_callback=lambda kind, **p: None, language="he",
+                           model_spec="tiny", device="cpu", compute_type="int8")
+        rec._vad_iterator = self._FakeVadIterator()
+
+        # Enough chunks for two force-flushes, so a recorder that never leaves
+        # speech mode queues a second, silent segment.
+        per_flush = int(MAX_SPEECH_SECONDS * SAMPLE_RATE) // CHUNK_SAMPLES + 2
+        chunk = np.zeros(CHUNK_SAMPLES, dtype=np.float32)
+        for _ in range(per_flush * 2):
+            rec._audio_queue.put(chunk)
+        rec._audio_queue.put(None)
+
+        vad = rec._vad_iterator
+        with patch.dict(sys.modules, {"torch": self._vad_torch()}), \
+             patch.object(rec, "_load_vad", lambda: setattr(rec, "_vad_iterator", vad)), \
+             patch.object(rec, "_start_audio_stream", lambda: None), \
+             patch.object(rec, "_close_stream", lambda: None):
+            rec._vad_thread_func()
+
+        queued = []
+        while not rec._transcribe_queue.empty():
+            queued.append(rec._transcribe_queue.get_nowait())
+        segments = [q for q in queued if q is not None]
+        self.assertEqual(len(segments), 1,
+                         "only the first 30 seconds were speech; the rest is "
+                         "silence the VAD never re-triggered on")
+
+
+class _ElapsedHarness:
+    """Carries only the state the elapsed-time helpers read."""
+
+    def __init__(self):
+        self._paused_total = 0.0
+        self._pause_started_at = None
+        self._file_wall_starts = {}
+        self._file_paused_starts = {}
+
+
+class TestPausedTimeIsNotCountedAsWork(unittest.TestCase):
+    """Speed and ETA divide work by elapsed time.
+
+    A pause that counts as processing time makes every figure wrong for the
+    rest of the run — and it never recovers, because the inflated wall clock
+    is the denominator of both.
+    """
+
+    def _harness(self):
+        from hebrewscribe.app import TranscriberApp
+        h = _ElapsedHarness()
+        h._paused_now = TranscriberApp._paused_now.__get__(h)
+        h._elapsed = TranscriberApp._elapsed.__get__(h)
+        h._file_elapsed = TranscriberApp._file_elapsed.__get__(h)
+        return h
+
+    def test_a_finished_pause_is_subtracted(self):
+        h = self._harness()
+        start = time.time() - 100.0
+        h._paused_total = 40.0
+        self.assertAlmostEqual(h._elapsed(start), 60.0, delta=1.0)
+
+    def test_a_pause_in_progress_is_subtracted_too(self):
+        h = self._harness()
+        start = time.time() - 100.0
+        h._pause_started_at = time.time() - 30.0
+        self.assertAlmostEqual(h._elapsed(start), 70.0, delta=1.0)
+
+    def test_elapsed_never_goes_negative(self):
+        h = self._harness()
+        h._paused_total = 500.0
+        self.assertEqual(h._elapsed(time.time() - 10.0), 0.0)
+
+    def test_an_unstarted_clock_reads_zero(self):
+        self.assertEqual(self._harness()._elapsed(0.0), 0.0)
+
+    def test_a_pause_before_a_file_started_is_not_charged_to_it(self):
+        h = self._harness()
+        h._paused_total = 40.0            # all of it before this file began
+        h._file_wall_starts["a.wav"] = time.time() - 20.0
+        h._file_paused_starts["a.wav"] = 40.0
+        self.assertAlmostEqual(h._file_elapsed("a.wav"), 20.0, delta=1.0)
+
+    def test_a_pause_during_a_file_is_charged_to_it(self):
+        h = self._harness()
+        h._file_wall_starts["a.wav"] = time.time() - 50.0
+        h._file_paused_starts["a.wav"] = 0.0
+        h._paused_total = 20.0            # all of it inside this file
+        self.assertAlmostEqual(h._file_elapsed("a.wav"), 30.0, delta=1.0)
+
+    def test_an_unknown_file_reads_zero(self):
+        self.assertEqual(self._harness()._file_elapsed("never-seen.wav"), 0.0)
+
+
+class _RunTotalHarness:
+    def __init__(self, paths, statuses):
+        self.file_paths = list(paths)
+        self.file_status = dict(statuses)
+        self._run_started_paths = set()
+        self._queue_lock = threading.Lock()
+
+
+class TestRunTotalFollowsTheQueue(unittest.TestCase):
+    """Files can leave the queue mid-run, so the denominator has to move.
+
+    Counted per run — Done and Failed rows from earlier runs stay in the tree
+    and are not part of this one.
+    """
+
+    def _total(self, harness):
+        from hebrewscribe.app import TranscriberApp
+        return TranscriberApp.run_total(harness)
+
+    def test_at_the_start_it_is_the_queued_count(self):
+        h = _RunTotalHarness(["a", "b", "c"], {p: "Queued" for p in "abc"})
+        self.assertEqual(self._total(h), 3)
+
+    def test_started_files_still_count_after_they_finish(self):
+        h = _RunTotalHarness(["a", "b", "c"],
+                             {"a": "Done", "b": "Running", "c": "Queued"})
+        h._run_started_paths = {"a", "b"}
+        self.assertEqual(self._total(h), 3)
+
+    def test_removing_a_queued_file_shrinks_the_total(self):
+        h = _RunTotalHarness(["a", "b", "c"],
+                             {"a": "Done", "b": "Running", "c": "Queued"})
+        h._run_started_paths = {"a", "b"}
+        h.file_paths.remove("c")
+        self.assertEqual(self._total(h), 2)
+
+    def test_rows_from_an_earlier_run_are_not_counted(self):
+        h = _RunTotalHarness(["old", "a"], {"old": "Done", "a": "Queued"})
+        self.assertEqual(self._total(h), 1)
+
+    def test_a_file_restarted_after_recovery_counts_once(self):
+        h = _RunTotalHarness(["a"], {"a": "Running"})
+        h._run_started_paths.add("a")
+        h._run_started_paths.add("a")
+        self.assertEqual(self._total(h), 1)
+
+    def test_it_never_reports_zero(self):
+        # The value drives a progress bar maximum.
+        h = _RunTotalHarness([], {})
+        self.assertGreaterEqual(self._total(h), 1)
+
+
+class _TextWidget:
+    def __init__(self, content=""):
+        self._content = content
+
+    def get(self, start, end):
+        return self._content
+
+
+class TestRunBusyMessagesAreOneVoice(unittest.TestCase):
+    """One state, one title, one sentence — across all six controls."""
+
+    def test_every_refusal_uses_the_shared_title(self):
+        from hebrewscribe.app import TranscriberApp
+        shown = []
+
+        class _App:
+            _RUN_BUSY_TITLE = TranscriberApp._RUN_BUSY_TITLE
+            _run_busy_message = TranscriberApp._run_busy_message
+
+        app = _App()
+        with patch("hebrewscribe.app.messagebox.showinfo",
+                   side_effect=lambda t, m, **k: shown.append((t, m))):
+            TranscriberApp._notify_run_busy(app, "the self-test can't start.")
+            TranscriberApp._notify_run_busy(app, "another one can't start.")
+        self.assertEqual({t for t, _ in shown}, {TranscriberApp._RUN_BUSY_TITLE})
+        for _title, message in shown:
+            self.assertIn("A transcription is running", message)
+            self.assertIn("Wait for it to finish", message)
+
+    def test_the_refusal_names_its_parent_window(self):
+        # Without a parent, Tk places the dialog on the screen rather than
+        # over the window, and on macOS it can fall behind it.
+        from hebrewscribe.app import TranscriberApp
+        seen = {}
+
+        class _App:
+            _RUN_BUSY_TITLE = TranscriberApp._RUN_BUSY_TITLE
+            _run_busy_message = TranscriberApp._run_busy_message
+
+        app = _App()
+        with patch("hebrewscribe.app.messagebox.showinfo",
+                   side_effect=lambda t, m, **k: seen.update(k)):
+            TranscriberApp._notify_run_busy(app, "nothing can happen.")
+        self.assertIs(seen.get("parent"), app)
+
+
+class TestEveryDialogNamesItsParent(unittest.TestCase):
+    """A message box without a parent is not anchored to the window."""
+
+    _DIALOGS = {"showinfo", "showerror", "showwarning", "askyesno"}
+
+    def test_no_messagebox_call_omits_parent(self):
+        import ast
+        source = Path(__file__).resolve().parent.parent / "hebrewscribe" / "app.py"
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        offenders = [
+            f"app.py:{node.lineno} {node.func.attr}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in self._DIALOGS
+            and not any(kw.arg == "parent" for kw in node.keywords)
+        ]
+        self.assertEqual(offenders, [])
+
+
+class TestPauseEventsAlwaysPair(unittest.TestCase):
+    """The GUI restarts its elapsed clock on "resumed" and nothing else."""
+
+    class _Host(MockApp):
+        """A paused host that asks to stop the moment the worker notices."""
+
+        def __init__(self):
+            super().__init__()
+            self.pause_event.clear()
+            self.kinds = []
+
+        def post_event(self, kind, **payload):
+            self.kinds.append(kind)
+            # "Stop after current" arrives while the worker sits paused.
+            if kind == "paused" and not self.stop_requested:
+                self.stop_requested = True
+
+    def test_stopping_while_paused_still_reports_resumed(self):
+        from hebrewscribe.worker import wait_if_paused
+        host = self._Host()
+        wait_if_paused(host)
+        self.assertIn("paused", host.kinds)
+        self.assertEqual(host.kinds[-1], "resumed",
+                         "an unpaired 'paused' leaves the GUI clock stopped")
+
+    def test_the_ordinary_path_reports_resumed_too(self):
+        from hebrewscribe.worker import wait_if_paused
+        host = self._Host()
+        host.pause_event.set()
+        wait_if_paused(host)
+        self.assertEqual(host.kinds, ["resumed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

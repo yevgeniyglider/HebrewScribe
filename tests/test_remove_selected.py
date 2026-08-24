@@ -46,6 +46,19 @@ class _FakeFrame:
     def configure(self, **kw): pass
 
 
+class _FakeProgress:
+    """Just enough of a ttk.Progressbar for run-total bookkeeping."""
+
+    def __init__(self):
+        self._opts = {"value": 0, "maximum": 1}
+
+    def __setitem__(self, key, value):
+        self._opts[key] = value
+
+    def __getitem__(self, key):
+        return self._opts[key]
+
+
 class RemoveHarness:
     """Mimics the subset of TranscriberApp needed by remove_selected_files."""
 
@@ -84,6 +97,8 @@ class RemoveHarness:
         self._no_files_notice_pending = False
         self._run_locked = False
         self._current_file_path = None
+        self._run_started_paths = set()
+        self.overall_progress = _FakeProgress()
 
         # Stubs for _append_files
         self.output_dir_var = type("Var", (), {"get": lambda s: "/tmp", "set": lambda s, v: None})()
@@ -93,6 +108,9 @@ class RemoveHarness:
         if statuses is None:
             statuses = {p: "Queued" for p in paths}
         self._statuses = statuses
+        # The app keeps this map beside the tree; run_total() reads it from
+        # the worker thread rather than touching Tk.
+        self.file_status = dict(statuses)
         self._build_tree()
 
     def _probe_durations_bg(self, paths):
@@ -165,6 +183,11 @@ RemoveHarness.remove_selected_files = TranscriberApp.remove_selected_files
 RemoveHarness._count_by_status = TranscriberApp._count_by_status
 RemoveHarness._append_files = TranscriberApp._append_files
 RemoveHarness._notify_no_files = TranscriberApp._notify_no_files
+RemoveHarness._notify_run_busy = TranscriberApp._notify_run_busy
+RemoveHarness._run_busy_message = TranscriberApp._run_busy_message
+RemoveHarness.run_total = TranscriberApp.run_total
+RemoveHarness._refresh_run_total = TranscriberApp._refresh_run_total
+RemoveHarness._RUN_BUSY_TITLE = TranscriberApp._RUN_BUSY_TITLE
 RemoveHarness._run_active = TranscriberApp._run_active
 RemoveHarness._active_file_path = TranscriberApp._active_file_path
 RemoveHarness._removable_selection = TranscriberApp._removable_selection
@@ -510,8 +533,9 @@ def test_repeated_bad_drops_queue_one_dialog(tmp_path):
 def test_retry_failed_midrun_keeps_the_error_text():
     """Retrying during a run must refuse BEFORE touching any row.
 
-    It used to re-queue the rows and drop their stored errors first, so the
-    failure text was destroyed even though the retry was then rejected.
+    The refusal has to come first because both steps it would otherwise run
+    are destructive: re-queueing rewrites the status map the running worker
+    reads, and clearing file_errors discards the failure text for good.
     """
     from hebrewscribe.app import TranscriberApp
 

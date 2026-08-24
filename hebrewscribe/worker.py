@@ -18,9 +18,9 @@ from pathlib import Path
 from typing import List, Optional, Protocol, runtime_checkable
 
 from hebrewscribe.utils import (
-    _bundled_bin, _selftest_audio_path, ffmpeg_available, ffprobe_available,
-    PHASE_IDENTIFYING_SPEAKERS, plural, probe_duration_seconds, safe_stem,
-    unique_stem,
+    _bundled_bin, _selftest_audio_path, bidi_name, ffmpeg_available,
+    ffprobe_available, PHASE_IDENTIFYING_SPEAKERS, plural,
+    probe_duration_seconds, safe_stem, unique_stem,
 )
 from hebrewscribe.outputs import write_txt, write_srt, write_json
 
@@ -54,6 +54,9 @@ class RunOptions:
     diarize: bool = False
     num_speakers: int = 0        # 0 = auto-detect
     diarize_device: str = "auto"  # "auto" | "cpu" (macOS device preference)
+    # Off by default: replacing a transcript cannot be undone, so the safe
+    # behaviour is the one nobody has to ask for.
+    overwrite_outputs: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -89,6 +92,10 @@ class WorkerHost(Protocol):
 
     def post_event(self, kind: str, **payload) -> None: ...
     def next_file(self) -> Optional[str]: ...
+    # The queue can shrink under a running batch, so every "n of N" the run
+    # displays asks for the current figure rather than holding the one from
+    # the start.
+    def run_total(self) -> int: ...
 
 
 def check_for_cancel(host: WorkerHost) -> None:
@@ -108,6 +115,10 @@ def wait_if_paused(host: WorkerHost) -> None:
         # forever, showing "Will stop after the current file." and a blinking
         # [PAUSED] at the same time.
         if host.stop_requested:
+            # Pair the "paused" already posted below: the GUI subtracts
+            # paused time from the elapsed clock and only "resumed" restarts
+            # it, so the two events are always posted as a pair.
+            host.post_event("resumed")
             return
         host.post_event("paused")
         time.sleep(0.15)
@@ -188,6 +199,12 @@ def validate_audio_file(path: Path) -> None:
                          path.name, exc_info=True)
 
 
+def _preconvert_name(source: Path) -> str:
+    """Temp-file name for *source*. One definition, so the writer and the
+    cleanup can never disagree about which file belongs to which source."""
+    return f"{safe_stem(source)}_{hash(str(source)) & 0xFFFFFFFF:08x}.wav"
+
+
 def preconvert_audio(source: Path) -> Path:
     """Convert audio to 16kHz mono WAV for faster Whisper ingestion."""
     if source.suffix.lower() == ".wav":
@@ -195,7 +212,7 @@ def preconvert_audio(source: Path) -> Path:
     if not ffmpeg_available():
         return source
     out_dir = _get_preconvert_dir()
-    out_path = Path(out_dir) / f"{safe_stem(source)}_{hash(str(source)) & 0xFFFFFFFF:08x}.wav"
+    out_path = Path(out_dir) / _preconvert_name(source)
     if out_path.exists():
         return out_path
     # ffmpeg writes to a .part file that is renamed into place only on success.
@@ -232,6 +249,28 @@ def preconvert_audio(source: Path) -> Path:
         logger.debug("Could not remove partial pre-conversion: %s", part_path,
                      exc_info=True)
     return source
+
+
+def discard_preconverted(source: Path) -> None:
+    """Delete the converted copy of *source*, if this run made one.
+
+    A converted file is a 16 kHz mono 16-bit WAV — about 32 KB per second of
+    audio, so a long queue would otherwise hold gigabytes in the temp folder
+    for the length of the run. The atexit sweep covers a clean exit; this
+    keeps the folder small while the batch is still going.
+
+    Called once the file is finished with, never between an attempt and its
+    retry: the retry reuses this exact file.
+    """
+    if _PRECONVERT_DIR is None or source.suffix.lower() == ".wav":
+        return
+    out_path = Path(_PRECONVERT_DIR) / _preconvert_name(source)
+    for candidate in (out_path, out_path.with_name(out_path.name + ".part")):
+        try:
+            candidate.unlink(missing_ok=True)
+        except OSError:
+            logger.debug("Could not remove pre-converted file: %s", candidate,
+                         exc_info=True)
 
 
 def _cleanup_preconvert_dir() -> None:
@@ -283,8 +322,8 @@ def _auto_batch_size(device_str: str) -> int:
     try:
         import torch
         if torch.cuda.is_available():
-            props = torch.cuda.get_device_properties(0)
-            total_gb = props.total_mem / (1024 ** 3)
+            # mem_get_info reports free bytes directly, which is the only
+            # figure the thresholds below use.
             free_mem = torch.cuda.mem_get_info(0)[0]
             free_gb = free_mem / (1024 ** 3)
             if free_gb >= 6:
@@ -617,8 +656,8 @@ def _purge_and_reload(host: WorkerHost, opts: RunOptions):
 
     host.post_event("log",
                      message=f"Model cache appears corrupt. "
-                             f"Deleting {cache_dir} and re-downloading...")
-    host.post_event("job_status", message="Re-downloading model (cache was corrupt)...")
+                             f"Deleting {cache_dir} and re-downloading…")
+    host.post_event("job_status", message="Re-downloading model (cache was corrupt)…")
 
     shutil.rmtree(str(cache_dir), ignore_errors=True)
     logger.warning("Purged corrupt model cache: %s", cache_dir)
@@ -741,7 +780,7 @@ def _download_with_progress(host: WorkerHost, repo_id: str) -> str:
             "log",
             message=(
                 f"Cached model is incomplete ({detail}). "
-                f"Resuming download..."
+                f"Resuming download…"
             ),
         )
     except Exception:
@@ -1283,10 +1322,14 @@ class _SpeakerPreview:
 
 def write_outputs(host: WorkerHost, source_file: Path, opts: RunOptions, result: dict, used_stems: set) -> None:
     out_dir = Path(opts.output_dir)
-    stem = unique_stem(source_file, out_dir, opts.formats, used_stems)
+    stem = unique_stem(source_file, out_dir, opts.formats, used_stems,
+                       overwrite=opts.overwrite_outputs)
 
     if stem != safe_stem(source_file):
         host.post_event("log", message=f"Output renamed to '{stem}.*' to avoid collision")
+    elif opts.overwrite_outputs and any(
+            (out_dir / f"{stem}.{fmt}").exists() for fmt in opts.formats):
+        host.post_event("log", message=f"Replacing the existing '{stem}.*'")
 
     speakers = result.get("speakers")
     if "txt" in opts.formats:
@@ -1360,9 +1403,12 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
     """Run the transcription batch. Called from a background thread.
 
     The worker pulls files one at a time via host.next_file() instead of
-    iterating a frozen snapshot. This allows the GUI to reorder the queue
-    while the worker is running.
+    iterating a frozen snapshot, so the GUI can reorder — and shorten — the
+    queue while the run is going. *total* is only the count at the moment
+    Start was pressed; every "n of N" shown during the run reads
+    host.run_total() instead.
     """
+
     done_count = 0
     failed_count = 0
     running_count = 0
@@ -1371,7 +1417,7 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
 
     try:
         _validate_opts(opts)
-        host.post_event("job_status", message="Loading model...")
+        host.post_event("job_status", message="Loading model…")
         try:
             model, resolved_device = load_model(host, opts)
         except Exception as load_exc:
@@ -1382,7 +1428,7 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
             if _is_ct2_corruption_error(load_exc) and opts.backend == "faster-whisper":
                 host.post_event("log",
                                 message="Model failed to load (cache corrupt or "
-                                        "incompatible format). Attempting recovery...")
+                                        "incompatible format). Attempting recovery…")
                 model, resolved_device = _purge_and_reload(host, opts)
             else:
                 raise
@@ -1395,7 +1441,7 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
         dia_pipeline = None
         if opts.diarize:
             host.post_event("job_status",
-                            message="Loading speaker identification model...")
+                            message="Loading speaker identification model…")
             try:
                 from hebrewscribe import diarize as _dz
             except Exception:
@@ -1443,9 +1489,14 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
             running_count = 1
             p = Path(file_path)
             file_duration = probe_duration_seconds(p)
-            host.post_event("file_started", path=file_path, name=p.name, phase=f"Preparing file {idx}/{total}", idx=idx, total=total, duration=file_duration)
+            run_total = host.run_total()
+            host.post_event("file_started", path=file_path, name=p.name,
+                            phase=f"Preparing file {idx}/{run_total}",
+                            idx=idx, total=run_total, duration=file_duration)
             host.post_event("overall_progress", value=done_count, done=done_count, failed=failed_count, running=running_count)
-            host.post_event("job_status", message=f"{idx}/{total}: {p.name}")
+            # Display text: an RTL name embedded in this LTR line scrambles
+            # without a bidi base, the same as in the title and the queue.
+            host.post_event("job_status", message=f"{idx}/{run_total}: {bidi_name(p.name)}")
             host.post_event("log", message=f"Transcribing: {p.name}")
 
             file_state: dict = {}  # survives a model-recovery retry of this file
@@ -1471,19 +1522,21 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
                 ):
                     host.post_event("log",
                                     message=f"Detected model corruption in {p.name}, "
-                                            f"attempting automatic recovery...")
+                                            f"attempting automatic recovery…")
                     try:
                         model, resolved_device = _purge_and_reload(host, opts)
                         model_recovered = True
 
                         # Retry the same file with the fresh model.
                         host.post_event("log", message=f"Retrying: {p.name}")
+                        retry_total = host.run_total()
                         host.post_event("job_status",
-                                        message=f"{idx}/{total}: {p.name} (retry)")
+                                        message=f"{idx}/{retry_total}: "
+                                                f"{bidi_name(p.name)} (retry)")
                         host.post_event("file_started", path=file_path,
                                         name=p.name,
-                                        phase=f"Retrying {idx}/{total}",
-                                        idx=idx, total=total,
+                                        phase=f"Retrying {idx}/{retry_total}",
+                                        idx=idx, total=retry_total,
                                         duration=file_duration)
 
                         result = _process_one_file(
@@ -1520,6 +1573,9 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
                 host.post_event("overall_progress", value=done_count, done=done_count, failed=failed_count, running=running_count)
                 host.post_event("log", message=f"ERROR in {p.name}: {file_exc}")
                 host.post_event("log", message=traceback.format_exc())
+            finally:
+                # After the recovery retry, so the retry can still reuse it.
+                discard_preconverted(p)
 
         show_warning = failed_count > 0
         if host.cancel_requested:
@@ -1609,7 +1665,7 @@ def run_selftest(host: WorkerHost, backend: str, device: str,
                 return SelfTestResult(False, checks, None, time.time() - start)
 
         # --- 4. Model load ---
-        host.post_event("selftest_progress", step="Loading test model...")
+        host.post_event("selftest_progress", step="Loading test model…")
         test_opts = RunOptions(
             backend=backend,
             model_spec=SELFTEST_MODEL if backend == "faster-whisper" else "tiny",
@@ -1628,7 +1684,7 @@ def run_selftest(host: WorkerHost, backend: str, device: str,
         checks.append(f"[OK] Model loaded on {resolved_device}")
 
         # --- 5. Transcription ---
-        host.post_event("selftest_progress", step="Transcribing test clip...")
+        host.post_event("selftest_progress", step="Transcribing test clip…")
         if backend == "faster-whisper":
             result = transcribe_faster(host, model, audio, test_opts)
         else:
@@ -1645,7 +1701,7 @@ def run_selftest(host: WorkerHost, backend: str, device: str,
             return SelfTestResult(False, checks, None, time.time() - start)
 
         # --- 6. Output writing ---
-        host.post_event("selftest_progress", step="Testing output writing...")
+        host.post_event("selftest_progress", step="Testing output writing…")
         with tempfile.TemporaryDirectory() as tmpdir:
             test_opts_out = RunOptions(
                 backend=test_opts.backend,
@@ -1679,7 +1735,7 @@ def run_selftest(host: WorkerHost, backend: str, device: str,
                               "model will download on first use")
             else:
                 host.post_event("selftest_progress",
-                                step="Loading speaker model...")
+                                step="Loading speaker model…")
                 try:
                     load_diarization_pipeline(host, "cpu")
                     checks.append("[OK] Speaker identification pipeline loads")

@@ -486,6 +486,9 @@ class _AppendHost:
     def _notify_no_files(self, message, title="No files added"):
         self.notices.append((title, message))
 
+    _RUN_BUSY_TITLE = TranscriberApp._RUN_BUSY_TITLE
+    _run_busy_message = TranscriberApp._run_busy_message
+    _notify_run_busy = TranscriberApp._notify_run_busy
     _run_active = None  # bound below
 
 

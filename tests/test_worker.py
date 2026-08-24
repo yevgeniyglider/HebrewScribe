@@ -8,7 +8,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from tests.helpers import MockApp, NEEDS_SYMLINKS, SYMLINKS_AVAILABLE
+from tests.helpers import (
+    MockApp, NEEDS_SYMLINKS, SYMLINKS_AVAILABLE, fake_cuda_torch,
+)
 
 from hebrewscribe.worker import (
     RunOptions, run_transcription_worker,
@@ -69,6 +71,9 @@ def _patch_worker(**overrides):
         "preconvert_audio": MagicMock(side_effect=lambda p: p),
         "probe_duration_seconds": MagicMock(return_value=10.0),
         "validate_audio_file": MagicMock(return_value=None),
+        # Patched by default so a test run never touches the temp folder; a
+        # test that cares passes its own recorder.
+        "discard_preconverted": MagicMock(return_value=None),
     }
     defaults.update(overrides)
     patches = {}
@@ -531,16 +536,11 @@ class TestAutoBatchSize(unittest.TestCase):
             self.assertEqual(result, 1)
 
     def _mock_torch(self, free_gb):
-        """Create a mock torch module with given free GPU memory."""
-        mock = MagicMock()
-        mock.cuda.is_available.return_value = True
-        mock.cuda.get_device_properties.return_value = MagicMock(
-            total_mem=int(free_gb * 2 * (1024 ** 3)))
-        mock.cuda.mem_get_info.return_value = (
-            int(free_gb * (1024 ** 3)),
-            int(free_gb * 2 * (1024 ** 3)),
-        )
-        return mock
+        """A torch stub reporting *free_gb* free on the device.
+
+        The shared one, which raises on a field torch does not expose.
+        """
+        return fake_cuda_torch(free_gb)
 
     def test_cuda_high_memory_returns_16(self):
         with patch.dict("sys.modules", {"torch": self._mock_torch(8.0)}):

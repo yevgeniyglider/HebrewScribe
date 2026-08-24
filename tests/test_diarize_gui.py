@@ -40,6 +40,7 @@ def _run_options_harness(**overrides):
     h.condition_on_previous_text_var = _FakeVar(False)
     h.diarize_var = _FakeVar(False)
     h.diarize_device_var = _FakeVar("auto")
+    h.overwrite_outputs_var = _FakeVar(False)
     h.get_selected_model_spec = lambda: "tiny"
     for name, value in overrides.items():
         setattr(h, name, value)
@@ -195,6 +196,7 @@ class _ConfigHarness:
         self.format_vars = {"txt": _FakeVar(True)}
         self.prevent_sleep_var = _FakeVar(True)
         self._experimental_recording_var = _FakeVar(False)
+        self.overwrite_outputs_var = _FakeVar(False)
         self.diarize_var = _FakeVar(False)
         self.num_speakers_var = _FakeVar("0")
         self.diarize_device_var = _FakeVar("auto")

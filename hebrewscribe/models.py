@@ -248,6 +248,14 @@ def get_cache_dirs() -> List[Path]:
         candidates.append(Path(hf_home) / "hub")
         candidates.append(Path(hf_home))
 
+    # With none of the HF_* names set, huggingface_hub derives HF_HOME from
+    # XDG_CACHE_HOME and only falls back to ~/.cache when it is unset. Without
+    # this entry the app cannot find — or repair — a cache it downloaded
+    # itself on a machine that sets it.
+    xdg_cache = os.environ.get("XDG_CACHE_HOME")
+    if xdg_cache:
+        candidates.append(Path(xdg_cache) / "huggingface" / "hub")
+
     candidates.append(Path.home() / ".cache" / "huggingface" / "hub")
 
     local_app_data = os.environ.get("LOCALAPPDATA")

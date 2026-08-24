@@ -550,6 +550,7 @@ class TestLoadWaveform:
         def fail_run(cmd, **kwargs):
             class R:
                 returncode = 1
+                stderr = "bad.wav: Invalid data found when processing input"
             return R()
 
         monkeypatch.setattr(diarize.subprocess, "run", fail_run)

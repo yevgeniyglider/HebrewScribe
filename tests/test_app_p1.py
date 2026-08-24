@@ -129,12 +129,29 @@ class TestCompletionNotification:
         assert popen.call_count == 0, \
             "a focused window gets the banner, not a desktop notification"
 
-    def test_an_unfocused_window_notifies_and_does_not_ring(self):
+    def test_an_unfocused_window_reaches_the_user_somehow(self):
         app = _NotifyHarness(focused=False)
         with patch.object(app_mod.subprocess, "Popen") as popen:
             app._notify_completion("Done. 3 files")
         assert popen.call_count >= 1 or app.belled, \
             "an unfocused completion must reach the user somehow"
+
+    def test_an_unfocused_window_does_not_ring(self):
+        """The bell is the focused-window path; unfocused gets a notification.
+
+        Asserted separately from "reaches the user somehow", which is
+        satisfied by a bell and so cannot check this. Pinned per platform,
+        because the fallback that would ring is chosen by sys.platform.
+        """
+        for platform in ("darwin", "win32", "linux"):
+            app = _NotifyHarness(focused=False)
+            with patch.object(app_mod.sys, "platform", platform), \
+                 patch.object(app_mod.subprocess, "Popen") as popen:
+                app._notify_completion("Done. 3 files")
+            assert popen.call_count >= 1, \
+                f"{platform}: an unfocused completion must raise a notification"
+            assert app.belled is False, \
+                f"{platform}: the bell belongs to the focused path"
 
     def test_a_focus_check_that_raises_still_notifies(self):
         app = _NotifyHarness(focused=False)

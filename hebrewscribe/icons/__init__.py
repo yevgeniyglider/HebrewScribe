@@ -18,12 +18,45 @@ logger = logging.getLogger("HebrewScribe")
 # garbage-collects them and shows blank widgets.
 _icon_cache: Dict[str, "tk.PhotoImage"] = {}
 
+# Which rendered scale each icon resolves to, so the filesystem is probed once
+# per icon rather than on every load.
+_suffix_cache: Dict[tuple, str] = {}
+
 # Directory containing the rendered PNG icons (same directory as this __init__.py)
 _ICON_DIR = Path(__file__).parent
 
-# Available scale factors and their filename suffixes
+
+def _best_suffix(name: str, dpi_scale: float) -> str:
+    """The nearest scale for *name* that has a rendered PNG.
+
+    A scale whose files are absent must not win: it would displace one that
+    exists and then fall back to 1x, below the scale it displaced — a 1.33
+    display would drop from 1_5x to 1x. Memoised so the probing costs a few
+    stat calls per icon rather than per call.
+    """
+    cached = _suffix_cache.get((name, dpi_scale))
+    if cached is not None:
+        return cached
+    best, best_dist = "1x", float("inf")
+    for scale_val, suffix in _SCALES:
+        if not (_ICON_DIR / f"{name}_{suffix}.png").exists():
+            continue
+        dist = abs(dpi_scale - scale_val)
+        if dist < best_dist:
+            best, best_dist = suffix, dist
+    _suffix_cache[(name, dpi_scale)] = best
+    return best
+
+
+# Available scale factors and their filename suffixes.
+# 1.25 covers Windows' 125% setting, the most common non-integer scale. It
+# needs its own entry because 1.25 sits exactly between 1x and 1.5x: with no
+# match of its own, which one wins is decided by rounding noise in the
+# reported DPI, and either answer is 20% off the surrounding UI. A scale with
+# no rendered PNG falls back to 1x in load_icon below.
 _SCALES = [
     (1.0, "1x"),
+    (1.25, "1_25x"),
     (1.5, "1_5x"),
     (2.0, "2x"),
     (3.0, "3x"),
@@ -44,18 +77,11 @@ def load_icon(name: str, dpi_scale: float = 1.0) -> Optional["tk.PhotoImage"]:
     Returns:
         tk.PhotoImage instance (cached) or None if not found
     """
-    # Pick the nearest scale
-    best_suffix = "1x"
-    best_dist = float("inf")
-    for scale_val, suffix in _SCALES:
-        dist = abs(dpi_scale - scale_val)
-        if dist < best_dist:
-            best_dist = dist
-            best_suffix = suffix
-
-    cache_key = f"{name}_{best_suffix}"
+    cache_key = f"{name}@{dpi_scale}"
     if cache_key in _icon_cache:
         return _icon_cache[cache_key]
+
+    best_suffix = _best_suffix(name, dpi_scale)
 
     # Try the best scale, then fall back to 1x
     for suffix in (best_suffix, "1x"):

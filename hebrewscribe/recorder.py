@@ -69,6 +69,10 @@ class LiveRecorder:
 
         self._stop_flag = threading.Event()
         self._recording = False
+        # rec_stopped releases the GUI's lock and drops its reference to
+        # this recorder, so exactly one is posted per session: both worker
+        # threads can fail, and each would otherwise announce the end.
+        self._ended = threading.Event()
 
         # "Recording — speak now" is only truthful once BOTH the mic is
         # capturing and the transcription model is loaded; whichever thread
@@ -82,6 +86,27 @@ class LiveRecorder:
     def is_recording(self) -> bool:
         return self._recording
 
+    def _fail(self, message: str) -> None:
+        """Report a start-up failure and end the session.
+
+        Both setup paths run on their own thread, so the GUI never learns
+        from a raised exception that the session died. Only ``rec_stopped``
+        releases the recording lock, and without it the batch Start button and
+        the "Identify speakers" box stay frozen by a recording that never
+        began. The error is posted first so the status label is already
+        showing the error colour when ``rec_stopped`` arrives; that handler
+        keeps an error on screen rather than replacing it.
+
+        Only the first caller announces the end. The error itself is always
+        reported, because the two threads fail for different reasons and both
+        are worth saying.
+        """
+        self._recording = False
+        self._event(kind="rec_error", message=message)
+        if not self._ended.is_set():
+            self._ended.set()
+            self._event(kind="rec_stopped")
+
     def start(self) -> None:
         """Start recording, VAD, and transcription threads."""
         if self._recording:
@@ -90,6 +115,7 @@ class LiveRecorder:
         self._stop_flag.clear()
         self._mic_ready.clear()
         self._model_ready.clear()
+        self._ended.clear()
         self._recording = True
 
         # Clear queues
@@ -145,7 +171,9 @@ class LiveRecorder:
                     t.join(timeout=5.0)
 
         self._recording = False
-        self._event(kind="rec_stopped")
+        if not self._ended.is_set():
+            self._ended.set()
+            self._event(kind="rec_stopped")
 
     # ------------------------------------------------------------------
     # Audio capture (runs in sounddevice's own callback thread)
@@ -164,14 +192,14 @@ class LiveRecorder:
 
     def _vad_thread_func(self) -> None:
         try:
-            self._event(kind="rec_status", message="Loading VAD model...")
+            self._event(kind="rec_status", message="Loading VAD model…")
             self._load_vad()
             if self._stop_flag.is_set():
                 # Model load already failed (or Stop arrived) — never open
                 # the microphone at all.
                 self._transcribe_queue.put(None)
                 return
-            self._event(kind="rec_status", message="Starting microphone...")
+            self._event(kind="rec_status", message="Starting microphone…")
             self._start_audio_stream()
             self._mic_ready.set()
             if self._model_ready.is_set():
@@ -184,10 +212,10 @@ class LiveRecorder:
                             message="Preparing model — audio is being captured…")
         except Exception as e:
             logger.error("Recording setup failed: %s", e, exc_info=True)
-            self._event(kind="rec_error", message=str(e))
             self._stop_flag.set()
             self._close_stream()
             self._transcribe_queue.put(None)
+            self._fail(str(e))
             return
 
         speech_buffer = []
@@ -249,6 +277,14 @@ class LiveRecorder:
                         self._transcribe_queue.put(full_audio)
                         speech_buffer.clear()
                         speech_samples = 0
+                        # Leave speech mode along with the VAD's own reset.
+                        # Silero only reports "end" for a run it reported
+                        # "start" for, so staying active across the reset
+                        # means a speaker who stops here is never noticed:
+                        # silence accumulates to the next force-flush and is
+                        # transcribed, indefinitely. The pre-roll covers the
+                        # re-trigger delay if they keep talking.
+                        speech_active = False
                         self._vad_iterator.reset_states()
 
         except Exception as e:
@@ -313,12 +349,12 @@ class LiveRecorder:
 
     def _transcribe_thread_func(self) -> None:
         try:
-            self._event(kind="rec_status", message="Loading transcription model...")
+            self._event(kind="rec_status", message="Loading transcription model…")
             self._load_transcription_model()
         except Exception as e:
             logger.error("Model loading failed: %s", e, exc_info=True)
-            self._event(kind="rec_error", message=f"Model loading failed: {e}")
             self._stop_flag.set()
+            self._fail(f"Model loading failed: {e}")
             return
 
         self._model_ready.set()
@@ -339,7 +375,7 @@ class LiveRecorder:
                     break
 
                 # Transcribe the speech segment
-                self._event(kind="rec_status", message="Transcribing...")
+                self._event(kind="rec_status", message="Transcribing…")
                 try:
                     language = None if self._language == "auto" else self._language
                     segments_iter, info = self._model.transcribe(
@@ -396,7 +432,7 @@ class LiveRecorder:
         )
         if _is_hub_id:
             from huggingface_hub import snapshot_download
-            self._event(kind="rec_status", message=f"Downloading model: {_spec}...")
+            self._event(kind="rec_status", message=f"Downloading model: {_spec}…")
             model_path = snapshot_download(repo_id=_spec)
 
         logger.info("Recording: loading model %s (device=%s, compute=%s)",

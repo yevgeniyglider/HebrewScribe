@@ -144,8 +144,10 @@ class TestEndToEnd(unittest.TestCase):
 
             log_messages = [e[1].get("message", "") for e in app.events
                            if e[0] == "log"]
-            model_loaded = any("Model loaded" in m or "model" in m.lower()
-                               for m in log_messages)
+            # "Model loaded" exactly: a looser match on "model" would also
+            # accept "Loading … model" and the cache-corruption messages,
+            # which say nothing about a successful load.
+            model_loaded = any("Model loaded" in m for m in log_messages)
             self.assertTrue(model_loaded,
                             f"No model-loaded log event. Logs: {log_messages}")
 
