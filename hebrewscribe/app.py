@@ -233,27 +233,11 @@ class TranscriberApp(tk.Tk):
         # Set base window background to match theme
         self.configure(background=C.BG_PRIMARY)
 
+        # Copy the defaults table so a fresh install's config never aliases
+        # the class attribute (its lists would be shared and mutable).
         self.config_data = load_json(CONFIG_PATH, {
-            "extra_model_roots": [],
-            "last_output_dir": "",
-            "last_backend": "",
-            "last_language": "he",
-            "last_task": "transcribe",
-            "last_device": "auto",
-            "last_compute_type": "auto",
-            "last_beam_size": 5,
-            "last_vad_filter": True,
-            # Matches SPEED_PRESETS["quality"], the default preset applied on
-            # every launch — the other three advanced values agree with it too.
-            "last_condition_on_previous_text": True,
-            "last_batch_size": 0,
-            "last_speed_preset": "quality",
-            "last_formats": ["txt", "srt"],
-            "experimental_recording": False,
-            "overwrite_outputs": False,
-            "last_diarize": False,
-            "last_num_speakers": 0,
-            "diarize_device": "auto",
+            k: (list(v) if isinstance(v, list) else v)
+            for k, v in self._CONFIG_DEFAULTS.items()
         })
         # Persist immediately: the re-resolved model must survive a launch that
         # never reaches save_config_from_ui.
@@ -365,7 +349,6 @@ class TranscriberApp(tk.Tk):
             value=self.config_data.get("experimental_recording", False))
         self._sleep_inhibitor = SleepInhibitor()
         self.readiness_var = tk.StringVar(value="")
-        self.advanced_visible = tk.BooleanVar(value=self.config_data.get("advanced_visible", False))
 
         # Batch-level ETA tracking
         self._batch_audio_done: float = 0.0    # cumulative audio seconds completed
@@ -458,6 +441,7 @@ class TranscriberApp(tk.Tk):
     # --- Font constants for typographic hierarchy ---
     FONT_SECTION = (SYSTEM_FONT, _fs(13), "bold")
     FONT_LABEL = (SYSTEM_FONT, _fs(10))
+    FONT_LABEL_BOLD = (SYSTEM_FONT, _fs(10), "bold")
     FONT_VALUE = (SYSTEM_FONT, _fs(10))
     FONT_SMALL = (SYSTEM_FONT, _fs(9))
     FONT_BUTTON = (SYSTEM_FONT, _fs(10))
@@ -699,7 +683,7 @@ class TranscriberApp(tk.Tk):
         )
         self.start_button.pack(side="left", padx=(0, 8))
 
-        # Record button — live mic transcription (experimental, opt-in via Advanced Settings)
+        # Record button — live mic transcription (experimental, opt-in via Settings)
         if _HAS_SOUNDDEVICE:
             self.record_button = self._make_button(
                 action_bar, text="  Record  ",
@@ -832,7 +816,7 @@ class TranscriberApp(tk.Tk):
         self._keep_awake_check.grid(row=0, column=7, padx=(12, 0))
 
         # -- Advanced gear --
-        self._adv_btn = self._make_button(settings_row, text="Advanced\u2026", command=self._open_advanced_dialog, icon_name="gear")
+        self._adv_btn = self._make_button(settings_row, text="Settings\u2026", command=self._open_advanced_dialog, icon_name="gear")
         self._adv_btn.grid(row=0, column=8, padx=(12, 0))
 
         # Output entry stretches to fill available space
@@ -843,7 +827,7 @@ class TranscriberApp(tk.Tk):
         # cfg_frame alias kept for compatibility with any code referencing it
         self.cfg_frame = settings_inner
 
-        # --- Advanced Settings Dialog (hidden at startup) ---
+        # --- Settings dialog (hidden at startup) ---
         self._build_advanced_dialog()
 
         # --- State banner: colored strip below settings, changes with app state ---
@@ -1507,7 +1491,7 @@ class TranscriberApp(tk.Tk):
         for name in failed:
             # Ordinary on Windows, where another program may hold model.bin.
             self.log(f"{name} could not be removed right now. It can be "
-                     f"deleted from the model folder in Advanced Settings.",
+                     f"deleted from the model folder in Settings.",
                      level="warning")
 
     def _ask_first_download(self, friendly: str, size_str: str,
@@ -1553,7 +1537,7 @@ class TranscriberApp(tk.Tk):
                 text=(f"HebrewScribe no longer uses {names}{reclaim}, which is "
                       f"still on this computer. You can remove it now, or keep "
                       f"it and delete it later from the model folder in "
-                      f"Advanced Settings.")
+                      f"Settings.")
             ).pack(anchor="w", pady=(_s(12), 0))
 
         # "cancel" unless a button says otherwise: every dismissal path — the
@@ -1739,51 +1723,21 @@ class TranscriberApp(tk.Tk):
         self._preview_has_content = True
 
     def _apply_tooltips(self) -> None:
-        """Attach hover tooltips to controls that benefit from explanation."""
-        ToolTip(self.preset_combo,
-                "Speed preset. Overrides beam, batch, VAD, condition settings.\n"
-                "fast: beam=1, VAD on, no context carry.\n"
-                "balanced: beam=3, VAD on.\n"
-                "quality: beam=5, context carry on.\n"
-                "custom: set each parameter yourself.")
-        ToolTip(self.backend_combo,
-                "Transcription engine.\n"
-                "faster-whisper: recommended, faster, lower memory.\n"
-                "openai-whisper: original implementation, requires FFmpeg.")
+        """Attach hover tooltips to controls that benefit from explanation.
+
+        The Settings dialog explains its controls inline, so only the
+        main-window controls and the dialog widgets whose labels stay short
+        carry tooltips.
+        """
         ToolTip(self.language_combo, self._language_tooltip_text)
-        ToolTip(self.task_combo,
-                "transcribe: output in the source language.\n"
-                "translate: output translated to English.")
-        ToolTip(self.device_combo,
-                "auto: use GPU if available, else CPU.\n"
-                "cuda: force GPU (requires NVIDIA + CUDA).\n"
-                "cpu: force CPU (slower but always works).")
-        ToolTip(self.compute_combo,
-                "Numeric precision for inference.\n"
-                "auto: float16 on GPU, int8 on CPU.\n"
-                "Lower precision = faster + less memory, slightly less accurate.")
-        ToolTip(self.beam_entry,
-                "Beam search width. Higher = more accurate, slower.\n"
-                "Default: 5. Minimum: 1; above 10 gives little benefit.")
-        ToolTip(self.vad_check,
-                "Voice Activity Detection. Skips silent sections\n"
-                "for faster processing. Only works with faster-whisper.")
-        ToolTip(self.batch_size_entry,
-                "Parallel chunk processing. 0 = auto (picks based on\n"
-                "device/memory). Higher = faster on GPU, more memory.\n"
-                "Set to 1 to disable batching.")
-        ToolTip(self.cond_prev_check,
-                "Feed previous segment text as context for the next.\n"
-                "Off = faster, fewer hallucination loops.\n"
-                "On = better coherence across segments.")
         if self.diarize_check is not None:
             ToolTip(self.diarize_check,
                     "Label each line with the speaker. Labels follow the\n"
                     "transcript language (\u05d3\u05d5\u05d1\u05e8 1 for Hebrew, Speaker 1 otherwise).\n"
                     "Runs before transcription, so each file takes longer.")
-        ToolTip(self.num_speakers_entry,
-                "0 = auto-detect. Set the exact count if you know it\n"
-                "(e.g. 2 for an interview) — improves accuracy.")
+        ToolTip(self.num_speakers_combo,
+                "Automatic detects the number of speakers. Set the exact\n"
+                "count if you know it (e.g. 2 for an interview) — improves accuracy.")
         if getattr(self, "diarize_device_combo", None) is not None:
             ToolTip(self.diarize_device_combo,
                     "Auto uses Apple Silicon GPU acceleration (MPS) when\n"
@@ -1791,7 +1745,7 @@ class TranscriberApp(tk.Tk):
         ToolTip(self._keep_awake_check,
                 "Prevent the computer from sleeping during transcription.\n"
                 "Recommended for long batches that run unattended.")
-        ToolTip(self._adv_btn, "Open advanced settings: backend, task, device,\ncompute type, beam/batch size, VAD, formats, models")
+        ToolTip(self._adv_btn, "Open settings: speed, output files,\ntranslation, speakers, troubleshooting")
         # Card tooltips (live-updated via _refresh_breathing_lines)
         self._file_card_tooltip = ToolTip(self._file_card_outer, "")
         self._batch_card_tooltip = ToolTip(self._batch_card, "")
@@ -1804,13 +1758,19 @@ class TranscriberApp(tk.Tk):
         ToolTip(self.cancel_button, "Cancel immediately  (Escape)")
 
     def _build_advanced_dialog(self) -> None:
-        """Create the advanced settings dialog with tabbed sections."""
+        """Create the Settings dialog.
+
+        One column, ordered by the questions that bring a user here: speed,
+        output files, translation, speakers. The technical controls live in
+        two sections that open on demand, and every control carries a plain
+        one-line consequence, so the column reads without a manual.
+        """
         _s = self._s
         self._adv_dialog = tk.Toplevel(self)
-        self._adv_dialog.title("Advanced Settings")
-        self._adv_dialog.geometry(f"{_s(600)}x{_s(400)}")
+        self._adv_dialog.title("Settings")
+        self._adv_dialog.geometry(f"{_s(620)}x{_s(560)}")
         self._adv_dialog.resizable(True, True)
-        self._adv_dialog.minsize(_s(500), _s(380))
+        self._adv_dialog.minsize(_s(560), _s(420))
         if self._icon_path:
             self._adv_dialog.iconbitmap(self._icon_path)
         self._bind_dialog_dismiss(self._adv_dialog, self._adv_dialog.withdraw)
@@ -1821,140 +1781,265 @@ class TranscriberApp(tk.Tk):
 
         # --- Header ---
         header = tk.Frame(self._adv_dialog, background=C.BG_PRIMARY)
-        header.pack(fill="x", padx=_s(16), pady=(_s(14), 0))
-        ttk.Label(header, text="Advanced Settings", font=self.FONT_SECTION).pack(anchor="w")
-        ttk.Label(header, text="Engine and performance",
-                  font=self.FONT_SMALL, foreground=C.TEXT_TERTIARY).pack(anchor="w", pady=(0, _s(12)))
+        header.pack(fill="x", padx=_s(20), pady=(_s(14), 0))
+        ttk.Label(header, text="Settings", font=self.FONT_SECTION).pack(anchor="w")
+        ttk.Label(header,
+                  text="The recommended choices work well for most recordings.",
+                  font=self.FONT_SMALL, foreground=C.TEXT_TERTIARY).pack(
+            anchor="w", pady=(0, _s(4)))
 
-        # --- Notebook with 3 tabs ---
-        notebook = ttk.Notebook(self._adv_dialog)
-        notebook.pack(fill="both", expand=True, padx=_s(16))
+        # --- Footer, packed before the body so OK and Reset keep their row
+        # however tall the column grows ---
+        footer = tk.Frame(self._adv_dialog, background=C.BG_PRIMARY)
+        footer.pack(side="bottom", fill="x", padx=_s(16), pady=(_s(10), _s(12)))
+        tk.Frame(self._adv_dialog, background=C.BORDER_LIGHT, height=1).pack(
+            side="bottom", fill="x", padx=_s(16))
 
-        # ── Tab 1: Engine ──
-        engine_tab = ttk.Frame(notebook, padding=(_s(24), _s(20)))
-        notebook.add(engine_tab, text="Engine")
+        self._reset_btn = self._make_button(
+            footer, text="Reset to recommended",
+            command=self._reset_to_recommended,
+            font=self.FONT_SMALL, padx=8, pady=2)
+        self._reset_btn.pack(side="left")
+        ToolTip(self._reset_btn,
+                "Return every setting in this window to the values\n"
+                "HebrewScribe ships with.")
+        # OK closes; changes apply as they are made.
+        self._make_button(
+            footer, text="    OK    ", variant="primary",
+            command=self._adv_dialog.withdraw).pack(side="right")
 
-        engine_grid = tk.Frame(engine_tab, background=C.BG_PRIMARY)
-        engine_grid.pack(anchor="w")
+        # --- Scrollable body ---
+        body_wrap = tk.Frame(self._adv_dialog, background=C.BG_PRIMARY)
+        body_wrap.pack(fill="both", expand=True, padx=(_s(20), _s(6)),
+                       pady=(_s(8), _s(4)))
+        self._adv_canvas = tk.Canvas(body_wrap, background=C.BG_PRIMARY,
+                                     highlightthickness=0, borderwidth=0)
+        adv_scroll = ttk.Scrollbar(body_wrap, orient="vertical",
+                                   command=self._adv_canvas.yview)
+        self._adv_canvas.configure(yscrollcommand=adv_scroll.set)
+        adv_scroll.pack(side="right", fill="y")
+        self._adv_canvas.pack(side="left", fill="both", expand=True)
+        body = tk.Frame(self._adv_canvas, background=C.BG_PRIMARY)
+        self._adv_body = body
+        self._adv_body_window = self._adv_canvas.create_window(
+            (0, 0), window=body, anchor="nw")
+        body.bind("<Configure>", lambda e: self._adv_canvas.configure(
+            scrollregion=self._adv_canvas.bbox("all")))
+        # The body must track the canvas width, or fill="x" children stop at
+        # their requested size and the column looks ragged.
+        self._adv_canvas.bind(
+            "<Configure>",
+            lambda e: self._adv_canvas.itemconfigure(self._adv_body_window,
+                                                     width=e.width))
+        # Wheel events go to the widget under the pointer; the toplevel is in
+        # every child's bindtags, so one binding covers the whole dialog.
+        self._adv_dialog.bind("<MouseWheel>", self._on_adv_mousewheel)
+        self._adv_dialog.bind(
+            "<Button-4>", lambda e: self._adv_canvas.yview_scroll(-1, "units"))
+        self._adv_dialog.bind(
+            "<Button-5>", lambda e: self._adv_canvas.yview_scroll(1, "units"))
 
-        # Row 1: Backend + Task
-        tk.Label(engine_grid, text="Backend", font=self.FONT_SMALL,
-                 background=C.BG_PRIMARY, foreground=C.TEXT_SECONDARY).grid(
-            row=0, column=0, sticky="w")
-        self.backend_combo = ttk.Combobox(
-            engine_grid, textvariable=self.backend_var, state="readonly", width=18)
-        self.backend_combo.grid(row=1, column=0, sticky="w", pady=(_s(4), 0))
-        self.backend_combo.bind("<<ComboboxSelected>>", lambda e: self.refresh_models())
+        wrap = _s(520)
 
-        tk.Label(engine_grid, text="Task", font=self.FONT_SMALL,
-                 background=C.BG_PRIMARY, foreground=C.TEXT_SECONDARY).grid(
-            row=0, column=1, sticky="w", padx=(_s(28), 0))
-        self.task_combo = ttk.Combobox(
-            engine_grid, textvariable=self.task_var, state="readonly",
-            values=["transcribe", "translate"], width=18)
-        self.task_combo.grid(row=1, column=1, sticky="w", padx=(_s(28), 0), pady=(_s(4), 0))
+        def section_title(text: str, top: int = _s(14)) -> None:
+            tk.Label(body, text=text, font=self.FONT_LABEL_BOLD,
+                     background=C.BG_PRIMARY, foreground=C.TEXT_SECONDARY
+                     ).pack(anchor="w", pady=(top, _s(2)))
 
-        # Row 2: Device + Compute type
-        tk.Label(engine_grid, text="Device", font=self.FONT_SMALL,
-                 background=C.BG_PRIMARY, foreground=C.TEXT_SECONDARY).grid(
-            row=2, column=0, sticky="w", pady=(_s(16), 0))
-        self.device_combo = ttk.Combobox(
-            engine_grid, textvariable=self.device_var, state="readonly",
-            values=["auto", "cpu", "cuda"], width=18)
-        self.device_combo.grid(row=3, column=0, sticky="w", pady=(_s(4), 0))
+        def hint(parent, text: str, indent: int = 0, pady=(0, 0)):
+            lbl = tk.Label(parent, text=text, font=self.FONT_SMALL,
+                           background=C.BG_PRIMARY, foreground=C.TEXT_TERTIARY,
+                           justify="left", anchor="w", wraplength=wrap - indent)
+            lbl.pack(anchor="w", padx=(indent, 0), pady=pady)
+            return lbl
 
-        tk.Label(engine_grid, text="Compute type", font=self.FONT_SMALL,
-                 background=C.BG_PRIMARY, foreground=C.TEXT_SECONDARY).grid(
-            row=2, column=1, sticky="w", padx=(_s(28), 0), pady=(_s(16), 0))
-        self.compute_combo = ttk.Combobox(
-            engine_grid, textvariable=self.compute_type_var, state="readonly",
-            values=["auto", "default", "int8", "int8_float16", "float16", "float32"],
-            width=18)
-        self.compute_combo.grid(row=3, column=1, sticky="w", padx=(_s(28), 0), pady=(_s(4), 0))
-
-        # ── Tab 2: Quality ──
-        quality_tab = ttk.Frame(notebook, padding=(_s(24), _s(20)))
-        notebook.add(quality_tab, text="Quality")
-
-        # Speed preset (hero control)
-        tk.Label(quality_tab, text="Speed preset", font=self.FONT_SMALL,
-                 background=C.BG_PRIMARY, foreground=C.TEXT_SECONDARY).pack(anchor="w")
-        self.preset_combo = ttk.Combobox(
-            quality_tab, textvariable=self.speed_preset_var, state="readonly",
-            values=["fast", "balanced", "quality", "custom"], width=12)
-        self.preset_combo.pack(anchor="w", pady=(_s(4), 0))
-        self.preset_combo.bind("<<ComboboxSelected>>", lambda e: self._apply_speed_preset())
+        # ── Speed vs. accuracy ──
+        section_title("Speed vs. accuracy", top=0)
+        cards_row = tk.Frame(body, background=C.BG_PRIMARY)
+        cards_row.pack(fill="x", pady=(_s(2), 0))
+        self._preset_cards = {}
+        card_specs = (
+            ("fast", "Fast", "Quickest results, rougher text. Good for "
+                             "drafts and very long recordings.", False),
+            ("balanced", "Balanced", "Good accuracy at a sensible speed.",
+             False),
+            ("quality", "Most accurate", "The best transcript it can "
+                                         "produce. Slower.", True),
+        )
+        for col, (key, name, desc, recommended) in enumerate(card_specs):
+            cards_row.columnconfigure(col, weight=1, uniform="preset")
+            card = tk.Frame(cards_row, background=C.BG_CARD,
+                            highlightbackground=C.BORDER_CARD,
+                            highlightthickness=1)
+            card.grid(row=0, column=col, sticky="nsew",
+                      padx=(0 if col == 0 else _s(6), 0))
+            radio = tk.Radiobutton(
+                card, text=name, variable=self.speed_preset_var, value=key,
+                command=self._apply_speed_preset, font=self.FONT_LABEL_BOLD,
+                background=C.BG_CARD, activebackground=C.BG_CARD,
+                highlightthickness=0, borderwidth=0, anchor="w",
+                cursor="hand2")
+            radio.pack(anchor="w", padx=_s(6), pady=(_s(6), 0))
+            if recommended:
+                tk.Label(card, text="Recommended", font=self.FONT_SMALL,
+                         background=C.BG_CARD, foreground=C.ACCENT
+                         ).pack(anchor="w", padx=_s(10))
+            tk.Label(card, text=desc, font=self.FONT_SMALL,
+                     background=C.BG_CARD, foreground=C.TEXT_TERTIARY,
+                     justify="left", anchor="w", wraplength=_s(150)
+                     ).pack(fill="x", padx=_s(10), pady=(_s(2), _s(8)))
+            # A click anywhere on the card selects — the radio is small.
+            for widget in (card,) + tuple(card.winfo_children()):
+                if widget is not radio:
+                    widget.bind("<Button-1>",
+                                lambda e, k=key: self._select_speed_preset(k))
+            self._preset_cards[key] = card
         self._inline_preset_desc = tk.Label(
-            quality_tab, text="", font=self.FONT_SMALL,
+            body, text="", font=self.FONT_SMALL,
             background=C.BG_PRIMARY, foreground=C.TEXT_TERTIARY, anchor="w")
-        self._inline_preset_desc.pack(anchor="w", pady=(_s(4), 0))
+        self._inline_preset_desc.pack(anchor="w", pady=(_s(3), 0))
 
-        # Separator: quick choice above, detail controls below
-        ttk.Separator(quality_tab, orient="horizontal").pack(
-            fill="x", pady=(_s(16), _s(16)))
-
-        # Detail controls
-        detail_grid = tk.Frame(quality_tab, background=C.BG_PRIMARY)
-        detail_grid.pack(anchor="w")
-
-        tk.Label(detail_grid, text="Beam size", font=self.FONT_SMALL,
+        # ── Fine-tune (collapsed) ──
+        self._adv_sections = {}
+        ft_header = tk.Label(body, text="▸ Fine-tune (advanced)",
+                             font=self.FONT_SMALL, background=C.BG_PRIMARY,
+                             foreground=C.ACCENT, cursor="hand2")
+        ft_header.pack(anchor="w", pady=(_s(2), 0))
+        ft_header.bind("<Button-1>",
+                       lambda e: self._toggle_adv_section("finetune"))
+        ft_panel = tk.Frame(body, background=C.BG_PRIMARY)
+        # Not packed: _toggle_adv_section opens it on demand.
+        self._adv_sections["finetune"] = (ft_header, ft_panel,
+                                          "Fine-tune (advanced)")
+        ft_inner = tk.Frame(ft_panel, background=C.BG_PRIMARY)
+        ft_inner.pack(fill="x", padx=(_s(16), 0), pady=(_s(4), _s(2)))
+        hint(ft_inner, "Changing these switches the preset above to Custom. "
+                       "Reset to recommended undoes it.", pady=(0, _s(6)))
+        ft_grid = tk.Frame(ft_inner, background=C.BG_PRIMARY)
+        ft_grid.pack(anchor="w", fill="x")
+        tk.Label(ft_grid, text="Beam size", font=self.FONT_SMALL,
                  background=C.BG_PRIMARY, foreground=C.TEXT_SECONDARY).grid(
             row=0, column=0, sticky="w")
-        self.beam_entry = ttk.Entry(detail_grid, textvariable=self.beam_size_var, width=6)
-        self.beam_entry.grid(row=1, column=0, sticky="w", pady=(_s(4), 0))
-
-        tk.Label(detail_grid, text="Batch size", font=self.FONT_SMALL,
+        self.beam_entry = ttk.Entry(ft_grid, textvariable=self.beam_size_var,
+                                    width=6)
+        self.beam_entry.grid(row=1, column=0, sticky="w", pady=(_s(2), 0))
+        tk.Label(ft_grid, text="How many readings are compared.\nHigher is "
+                               "slower, sometimes better.",
+                 font=self.FONT_SMALL, background=C.BG_PRIMARY,
+                 foreground=C.TEXT_TERTIARY, justify="left").grid(
+            row=2, column=0, sticky="w", pady=(_s(2), 0))
+        tk.Label(ft_grid, text="Batch size", font=self.FONT_SMALL,
                  background=C.BG_PRIMARY, foreground=C.TEXT_SECONDARY).grid(
-            row=0, column=1, sticky="w", padx=(_s(28), 0))
+            row=0, column=1, sticky="w", padx=(_s(24), 0))
         self.batch_size_entry = ttk.Entry(
-            detail_grid, textvariable=self.batch_size_var, width=6)
-        self.batch_size_entry.grid(
-            row=1, column=1, sticky="w", padx=(_s(28), 0), pady=(_s(4), 0))
-
-        # Checkboxes below the entries
+            ft_grid, textvariable=self.batch_size_var, width=6)
+        self.batch_size_entry.grid(row=1, column=1, sticky="w",
+                                   padx=(_s(24), 0), pady=(_s(2), 0))
+        tk.Label(ft_grid, text="0 lets HebrewScribe decide.",
+                 font=self.FONT_SMALL, background=C.BG_PRIMARY,
+                 foreground=C.TEXT_TERTIARY, justify="left").grid(
+            row=2, column=1, sticky="nw", padx=(_s(24), 0), pady=(_s(2), 0))
         self.vad_check = ttk.Checkbutton(
-            quality_tab, text="VAD filter", variable=self.vad_var)
-        self.vad_check.pack(anchor="w", pady=(_s(12), 0))
+            ft_inner, text="Skip silent stretches (VAD)",
+            variable=self.vad_var)
+        self.vad_check.pack(anchor="w", pady=(_s(8), 0))
+        hint(ft_inner, "Faster, and usually harmless to keep on.",
+             indent=_s(24))
         self.cond_prev_check = ttk.Checkbutton(
-            quality_tab, text="Condition on previous text",
+            ft_inner, text="Carry context between sentences",
             variable=self.condition_on_previous_text_var)
-        self.cond_prev_check.pack(anchor="w", pady=(_s(6), 0))
+        self.cond_prev_check.pack(anchor="w", pady=(_s(4), 0))
+        hint(ft_inner, "Can improve flow, but may repeat a mistake down "
+                       "the page.", indent=_s(24))
 
-        # ── Speakers group (diarization) ──
+        # ── Files you receive ──
+        section_title("Files you receive")
+        fmt_meta = {
+            "txt": ("Text document (.txt)",
+                    "the transcript as plain text — opens in Word and any editor"),
+            "srt": ("Subtitles (.srt)",
+                    "captions for video players and YouTube"),
+            "json": ("Data file (.json)",
+                     "text with exact timestamps, for technical use"),
+        }
+        for fmt in OUTPUT_FORMATS:
+            fmt_label, fmt_desc = fmt_meta.get(fmt, (fmt.upper(), ""))
+            fmt_row = tk.Frame(body, background=C.BG_PRIMARY)
+            fmt_row.pack(fill="x", pady=(_s(2), 0))
+            ttk.Checkbutton(fmt_row, text=fmt_label,
+                            variable=self.format_vars[fmt]).pack(side="left")
+            if fmt_desc:
+                tk.Label(fmt_row, text="— " + fmt_desc, font=self.FONT_SMALL,
+                         background=C.BG_PRIMARY, foreground=C.TEXT_TERTIARY
+                         ).pack(side="left", padx=(_s(6), 0))
+        overwrite_check = ttk.Checkbutton(
+            body,
+            text="Replace transcripts already in the output folder",
+            variable=self.overwrite_outputs_var,
+            command=self.save_config_from_ui)
+        overwrite_check.pack(anchor="w", pady=(_s(8), 0))
+        ToolTip(overwrite_check,
+                "Off: a transcript that would overwrite an existing file is "
+                "saved under a new name instead, so nothing is ever lost. "
+                "Re-running the same files fills the folder with copies.\n\n"
+                "On: re-running a file replaces its earlier transcript. "
+                "The old one is deleted, not moved to the recycle bin.")
+        hint(body, "Leave this off unless re-running the same files often.",
+             indent=_s(24))
+
+        # ── Translation ──
+        section_title("Translation")
+        tr_row = tk.Frame(body, background=C.BG_PRIMARY)
+        tr_row.pack(fill="x", pady=(_s(2), 0))
+        ttk.Radiobutton(tr_row, text="Keep the spoken language",
+                        variable=self.task_var, value="transcribe"
+                        ).pack(side="left")
+        tk.Label(tr_row, text="· Recommended", font=self.FONT_SMALL,
+                 background=C.BG_PRIMARY, foreground=C.ACCENT
+                 ).pack(side="left", padx=(_s(6), 0))
+        tr_row2 = tk.Frame(body, background=C.BG_PRIMARY)
+        tr_row2.pack(fill="x", pady=(_s(4), 0))
+        ttk.Radiobutton(tr_row2, text="Translate the transcript to English",
+                        variable=self.task_var, value="translate"
+                        ).pack(side="left")
+        tk.Label(tr_row2, text="— whatever the spoken language",
+                 font=self.FONT_SMALL, background=C.BG_PRIMARY,
+                 foreground=C.TEXT_TERTIARY).pack(side="left", padx=(_s(6), 0))
+
+        # ── Speakers ──
         # Always built; when the engine is absent the controls are disabled
-        # and the hint carries the install line (visible-with-hint precedent
-        # of the experimental-recording toggle below).
-        ttk.Separator(quality_tab, orient="horizontal").pack(
-            fill="x", pady=(_s(16), _s(12)))
-        tk.Label(quality_tab, text="Speakers", font=self.FONT_SMALL,
-                 background=C.BG_PRIMARY, foreground=C.TEXT_SECONDARY).pack(
-            anchor="w")
-
-        speakers_grid = tk.Frame(quality_tab, background=C.BG_PRIMARY)
-        speakers_grid.pack(anchor="w", pady=(_s(4), 0))
-
-        tk.Label(speakers_grid, text="Number of speakers", font=self.FONT_SMALL,
-                 background=C.BG_PRIMARY, foreground=C.TEXT_SECONDARY).grid(
-            row=0, column=0, sticky="w")
-        self.num_speakers_entry = ttk.Entry(
-            speakers_grid, textvariable=self.num_speakers_var, width=6)
-        self.num_speakers_entry.grid(row=1, column=0, sticky="w",
-                                     pady=(_s(4), 0))
+        # and the hint carries the availability line (visible-with-hint
+        # precedent of the experimental-recording toggle below).
+        section_title("Speakers")
+        sp_row = tk.Frame(body, background=C.BG_PRIMARY)
+        sp_row.pack(fill="x", pady=(_s(2), 0))
+        tk.Label(sp_row, text="Number of speakers", font=self.FONT_LABEL,
+                 background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY
+                 ).pack(side="left")
+        self._speakers_display_var = tk.StringVar(
+            value=self._speakers_display_from_value(
+                self.num_speakers_var.get()))
+        self.num_speakers_combo = ttk.Combobox(
+            sp_row, textvariable=self._speakers_display_var, state="readonly",
+            values=[self._SPEAKERS_AUTO_LABEL]
+            + [str(n) for n in range(1, 11)], width=10)
+        self.num_speakers_combo.pack(side="left", padx=(_s(8), 0))
+        self.num_speakers_combo.bind(
+            "<<ComboboxSelected>>",
+            lambda e: self._on_num_speakers_selected())
 
         if sys.platform == "darwin":
-            tk.Label(speakers_grid, text="Processing device",
-                     font=self.FONT_SMALL, background=C.BG_PRIMARY,
-                     foreground=C.TEXT_SECONDARY).grid(
-                row=0, column=1, sticky="w", padx=(_s(28), 0))
+            tk.Label(sp_row, text="Processing device", font=self.FONT_LABEL,
+                     background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY
+                     ).pack(side="left", padx=(_s(20), 0))
             self._diarize_device_display_var = tk.StringVar(
                 value=self._DIARIZE_DEVICE_DISPLAY.get(
                     self.diarize_device_var.get(), "Auto (MPS)"))
             self.diarize_device_combo = ttk.Combobox(
-                speakers_grid, textvariable=self._diarize_device_display_var,
+                sp_row, textvariable=self._diarize_device_display_var,
                 state="readonly",
                 values=list(self._DIARIZE_DEVICE_DISPLAY.values()), width=12)
-            self.diarize_device_combo.grid(
-                row=1, column=1, sticky="w", padx=(_s(28), 0), pady=(_s(4), 0))
+            self.diarize_device_combo.pack(side="left", padx=(_s(8), 0))
             self.diarize_device_combo.bind(
                 "<<ComboboxSelected>>",
                 lambda e: self._on_diarize_device_display_changed())
@@ -1963,59 +2048,112 @@ class TranscriberApp(tk.Tk):
             # resolves to CUDA-if-available, else CPU.
             self.diarize_device_combo = None
 
-        speakers_hint = "0 = detect the number of speakers automatically."
+        speakers_hint = ("Used when “Identify speakers” is ticked "
+                         "in the main window. Automatic suits most "
+                         "recordings.")
         if not _HAS_PYANNOTE:
-            # The project is not on PyPI — quote the README's real command.
-            speakers_hint += ('\nRequires: pip install -e ".[diarization]" '
-                              "from the project root")
-            self.num_speakers_entry.configure(state="disabled")
+            speakers_hint += "\n" + self._install_hint(
+                'pip install -e ".[diarization]" from the project root')
+            self.num_speakers_combo.configure(state="disabled")
             if self.diarize_device_combo is not None:
                 self.diarize_device_combo.configure(state="disabled")
-        tk.Label(quality_tab, text=speakers_hint, font=self.FONT_SMALL,
-                 background=C.BG_PRIMARY, foreground=C.TEXT_TERTIARY,
-                 justify="left", anchor="w").pack(anchor="w", pady=(_s(4), 0))
+        hint(body, speakers_hint, pady=(_s(3), 0))
 
-        # ── Tab 3: Output ──
-        output_tab = ttk.Frame(notebook, padding=(_s(24), _s(20)))
-        notebook.add(output_tab, text="Output")
+        # ── Troubleshooting & storage (collapsed) ──
+        ts_header = tk.Label(body, text="▸ Troubleshooting & storage",
+                             font=self.FONT_LABEL_BOLD,
+                             background=C.BG_PRIMARY,
+                             foreground=C.TEXT_SECONDARY, cursor="hand2")
+        ts_header.pack(anchor="w", pady=(_s(14), 0))
+        ts_header.bind("<Button-1>",
+                       lambda e: self._toggle_adv_section("trouble"))
+        ts_panel = tk.Frame(body, background=C.BG_PRIMARY)
+        # Not packed: _toggle_adv_section opens it on demand.
+        self._adv_sections["trouble"] = (ts_header, ts_panel,
+                                         "Troubleshooting & storage")
+        ts_inner = tk.Frame(ts_panel, background=C.BG_PRIMARY)
+        ts_inner.pack(fill="x", padx=(_s(16), 0), pady=(_s(4), 0))
+        hint(ts_inner, "Only needed when something isn't working. Every "
+                       "setting here has a safe automatic choice.",
+             pady=(0, _s(6)))
 
-        tk.Label(output_tab,
-                 text="Select the output formats for your transcriptions:",
-                 font=self.FONT_SMALL, background=C.BG_PRIMARY,
-                 foreground=C.TEXT_SECONDARY).pack(anchor="w", pady=(0, _s(14)))
-        fmt_row = tk.Frame(output_tab, background=C.BG_PRIMARY)
-        fmt_row.pack(anchor="w")
-        for fmt in OUTPUT_FORMATS:
-            ttk.Checkbutton(
-                fmt_row, text=fmt.upper(),
-                variable=self.format_vars[fmt]).pack(side="left", padx=(0, _s(20)))
+        st_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
+        st_row.pack(fill="x")
+        tk.Label(st_row, text="Check this computer", font=self.FONT_LABEL,
+                 background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
+                 width=18, anchor="w").pack(side="left")
+        self._selftest_btn = self._make_button(
+            st_row, text="▶ Run check", command=self._run_selftest,
+            font=self.FONT_SMALL, padx=8, pady=2)
+        self._selftest_btn.pack(side="left")
+        self._selftest_status = tk.Label(
+            st_row, text="", font=self.FONT_SMALL,
+            background=C.BG_PRIMARY, foreground=C.TEXT_TERTIARY)
+        self._selftest_status.pack(side="left", padx=(_s(8), 0))
+        hint(ts_inner, "Verifies that transcription works on this machine.",
+             pady=(0, _s(6)))
 
-        ttk.Separator(output_tab, orient="horizontal").pack(
-            fill="x", pady=(_s(18), _s(12)))
-        overwrite_check = ttk.Checkbutton(
-            output_tab,
-            text="Replace transcripts already in the output folder",
-            variable=self.overwrite_outputs_var,
-            command=self.save_config_from_ui)
-        overwrite_check.pack(anchor="w")
-        ToolTip(overwrite_check,
-                "Off: a transcript that would overwrite an existing file is "
-                "saved under a new name instead, so nothing is ever lost. "
-                "Re-running the same files fills the folder with copies.\n\n"
-                "On: re-running a file replaces its earlier transcript. "
-                "The old one is deleted, not moved to the recycle bin.")
-        tk.Label(output_tab,
-                 text="Leave this off unless re-running the same files often.",
-                 font=self.FONT_SMALL, background=C.BG_PRIMARY,
-                 foreground=C.TEXT_TERTIARY).pack(anchor="w", pady=(_s(4), 0))
+        be_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
+        be_row.pack(fill="x")
+        tk.Label(be_row, text="Transcription engine", font=self.FONT_LABEL,
+                 background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
+                 width=18, anchor="w").pack(side="left")
+        self.backend_combo = ttk.Combobox(
+            be_row, textvariable=self.backend_var, state="readonly", width=16)
+        self.backend_combo.pack(side="left")
+        self.backend_combo.bind("<<ComboboxSelected>>",
+                                lambda e: self.refresh_models())
+        hint(ts_inner, "The engine that reads your audio. Change only if "
+                       "you installed an alternative.", pady=(0, _s(6)))
 
-        # --- Experimental features (below tabs, above footer) ---
-        ttk.Separator(self._adv_dialog, orient="horizontal").pack(
-            fill="x", padx=_s(16), pady=(_s(10), 0))
-        exp_frame = tk.Frame(self._adv_dialog, background=C.BG_PRIMARY)
-        exp_frame.pack(fill="x", padx=_s(24), pady=(_s(8), _s(4)))
+        dv_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
+        dv_row.pack(fill="x")
+        tk.Label(dv_row, text="Processing device", font=self.FONT_LABEL,
+                 background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
+                 width=18, anchor="w").pack(side="left")
+        self.device_combo = ttk.Combobox(
+            dv_row, textvariable=self.device_var, state="readonly",
+            values=["auto", "cpu", "cuda"], width=16)
+        self.device_combo.pack(side="left")
+        hint(ts_inner, "auto picks for this computer. Switch to cpu only "
+                       "if transcription fails.", pady=(0, _s(6)))
+
+        ct_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
+        ct_row.pack(fill="x")
+        tk.Label(ct_row, text="Precision", font=self.FONT_LABEL,
+                 background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
+                 width=18, anchor="w").pack(side="left")
+        self.compute_combo = ttk.Combobox(
+            ct_row, textvariable=self.compute_type_var, state="readonly",
+            values=["auto", "default", "int8", "int8_float16", "float16",
+                    "float32"], width=16)
+        self.compute_combo.pack(side="left")
+        hint(ts_inner, "How the model runs its arithmetic. auto picks what "
+                       "this computer supports.", pady=(0, _s(6)))
+
+        md_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
+        md_row.pack(fill="x")
+        tk.Label(md_row, text="Downloaded models", font=self.FONT_LABEL,
+                 background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
+                 width=18, anchor="w").pack(side="left")
+        self._open_model_dir_btn = self._make_button(
+            md_row, text="Open model folder",
+            command=self._open_model_cache_dir,
+            font=self.FONT_SMALL, padx=8, pady=2)
+        self._open_model_dir_btn.pack(side="left")
+        self._update_model_dir_button_state()
+        ToolTip(self._open_model_dir_btn,
+                "Open the folder where downloaded transcription models are stored.\n"
+                "You can delete models here to free disk space.")
+        hint(ts_inner, "Language models are stored on this computer. Delete "
+                       "old ones there to free disk space.",
+             pady=(0, _s(4)))
+
+        # ── Experimental ──
+        ttk.Separator(body, orient="horizontal").pack(
+            fill="x", pady=(_s(14), _s(8)))
         self._exp_rec_check = ttk.Checkbutton(
-            exp_frame, text="Enable live recording (experimental)",
+            body, text="Enable live recording (experimental)",
             variable=self._experimental_recording_var,
             command=self._update_recording_visibility,
         )
@@ -2029,46 +2167,18 @@ class TranscriberApp(tk.Tk):
         self._exp_rec_check.pack(anchor="w")
         exp_desc = "Real-time speech-to-text from your microphone."
         if not _HAS_SOUNDDEVICE:
-            exp_desc += "\nRequires: pip install sounddevice silero-vad faster-whisper"
-        tk.Label(
-            exp_frame, text=exp_desc, font=self.FONT_SMALL,
-            background=C.BG_PRIMARY, foreground=C.TEXT_TERTIARY,
-            justify="left", anchor="w",
-        ).pack(anchor="w", padx=(_s(24), 0))
+            exp_desc += "\n" + self._install_hint(
+                "pip install sounddevice silero-vad faster-whisper")
+        hint(body, exp_desc, indent=_s(24), pady=(0, _s(6)))
 
-        # --- Footer (below tabs, always visible) ---
-        footer_border = tk.Frame(
-            self._adv_dialog, background=C.BORDER_LIGHT, height=1)
-        footer_border.pack(fill="x", padx=_s(16))
+        # Card highlight follows the var, so a manual fine-tune edit — which
+        # flips the preset to "custom" through its traces — deselects all
+        # three cards. Seed right after registering: the var already holds
+        # the saved preset, and the trace alone would never fire for it.
+        self.speed_preset_var.trace_add(
+            "write", lambda *_: self._update_preset_cards())
+        self._update_preset_cards()
 
-        footer = tk.Frame(self._adv_dialog, background=C.BG_PRIMARY)
-        footer.pack(fill="x", padx=_s(16), pady=(_s(10), _s(12)))
-
-        # Left: self-test
-        self._selftest_btn = self._make_button(
-            footer, text="\u25b6 Run self-test", command=self._run_selftest,
-            font=self.FONT_SMALL, padx=8, pady=2)
-        self._selftest_btn.pack(side="left")
-        self._selftest_status = tk.Label(
-            footer, text="", font=self.FONT_SMALL,
-            background=C.BG_PRIMARY, foreground=C.TEXT_TERTIARY)
-        self._selftest_status.pack(side="left", padx=(_s(8), 0))
-
-        # Right: OK button — primary variant marks the dialog's main action
-        self._make_button(
-            footer, text="    OK    ", variant="primary",
-            command=self._adv_dialog.withdraw).pack(side="right")
-
-        # Right (before OK): model cache
-        self._open_model_dir_btn = self._make_button(
-            footer, text="Open model folder",
-            command=self._open_model_cache_dir,
-            font=self.FONT_SMALL, padx=8, pady=2)
-        self._open_model_dir_btn.pack(side="right", padx=(0, _s(8)))
-        self._update_model_dir_button_state()
-        ToolTip(self._open_model_dir_btn,
-                "Open the folder where downloaded transcription models are stored.\n"
-                "You can delete models here to free disk space.")
 
     def _update_model_dir_button_state(self) -> None:
         """Own the "Open model folder" button's enabled state.
@@ -2079,6 +2189,111 @@ class TranscriberApp(tk.Tk):
         """
         self._set_button_enabled(self._open_model_dir_btn,
                                  get_primary_model_cache_dir() is not None)
+
+    def _select_speed_preset(self, name: str) -> None:
+        """Select a preset card — clicks on the card body land here."""
+        self.speed_preset_var.set(name)
+        self._apply_speed_preset()
+
+    def _update_preset_cards(self) -> None:
+        """Color the preset cards to match the preset var ("custom" = none)."""
+        selected = self.speed_preset_var.get()
+        for name, card in self._preset_cards.items():
+            if name == selected:
+                bg, border = C.CARD_SELECTED_BG, C.CARD_SELECTED_BORDER
+            else:
+                bg, border = C.BG_CARD, C.BORDER_CARD
+            card.configure(background=bg, highlightbackground=border)
+            for child in card.winfo_children():
+                child.configure(background=bg)
+                if isinstance(child, tk.Radiobutton):
+                    child.configure(activebackground=bg)
+
+    def _on_num_speakers_selected(self) -> None:
+        """Translate the speaker-count display back to its numeric value."""
+        self.num_speakers_var.set(
+            self._speakers_value_from_display(
+                self._speakers_display_var.get()))
+
+    def _toggle_adv_section(self, key: str) -> None:
+        """Open or close one on-demand section of the Settings dialog."""
+        section_header, panel, base = self._adv_sections[key]
+        if panel.winfo_manager():
+            panel.pack_forget()
+            section_header.configure(text="▸ " + base)
+        else:
+            panel.pack(fill="x", after=section_header)
+            section_header.configure(text="▾ " + base)
+        if self._adv_dialog.winfo_viewable():
+            self._size_advanced_dialog(recenter=False)
+
+    def _on_adv_mousewheel(self, event) -> None:
+        """Scroll the Settings body. Windows reports the wheel delta in
+        multiples of 120; macOS reports small line counts directly."""
+        if sys.platform == "darwin":
+            step = -event.delta
+        else:
+            step = -event.delta // 120
+        if step:
+            self._adv_canvas.yview_scroll(int(step), "units")
+
+    def _reset_to_recommended(self) -> None:
+        """Return every setting in this window to a fresh install's values.
+
+        Live recording is a feature opt-in rather than a quality setting,
+        and the main window owns language and output folder, so those stay.
+        """
+        d = self._CONFIG_DEFAULTS
+        self.speed_preset_var.set(d["last_speed_preset"])
+        self._apply_speed_preset()
+        self.task_var.set(d["last_task"])
+        self.device_var.set(d["last_device"])
+        self.compute_type_var.set(d["last_compute_type"])
+        for fmt, var in self.format_vars.items():
+            var.set(fmt in d["last_formats"])
+        self.num_speakers_var.set(str(d["last_num_speakers"]))
+        if getattr(self, "_speakers_display_var", None) is not None:
+            self._speakers_display_var.set(
+                self._speakers_display_from_value(d["last_num_speakers"]))
+        self.diarize_device_var.set(d["diarize_device"])
+        if getattr(self, "_diarize_device_display_var", None) is not None:
+            self._diarize_device_display_var.set(
+                self._DIARIZE_DEVICE_DISPLAY[d["diarize_device"]])
+        self.overwrite_outputs_var.set(d["overwrite_outputs"])
+        self.save_config_from_ui()
+
+    def _size_advanced_dialog(self, recenter: bool) -> None:
+        """Fit the Settings dialog to its content, clamped to the screen.
+
+        The body scrolls, so the canvas asks for the body's full height and
+        the geometry clamp decides how much of it shows. The position is
+        touched only when *recenter* is set; a section toggled on an open
+        dialog resizes it in place.
+        """
+        _s = self._s
+        dlg = self._adv_dialog
+        dlg.update_idletasks()
+        self._adv_canvas.configure(
+            width=self._adv_body.winfo_reqwidth(),
+            height=self._adv_body.winfo_reqheight())
+        dlg.update_idletasks()
+        scr_w, scr_h = self.winfo_screenwidth(), self.winfo_screenheight()
+        req_w = min(max(_s(620), dlg.winfo_reqwidth()), scr_w - _s(40))
+        req_h = min(max(_s(420), dlg.winfo_reqheight()), scr_h - _s(120))
+        if not recenter:
+            dlg.geometry(f"{req_w}x{req_h}")
+            return
+        px, py = self.winfo_x(), self.winfo_y()
+        x = px + (self.winfo_width() - req_w) // 2
+        y = py + (self.winfo_height() - req_h) // 2
+        # Clamp to the screen rect (max last, so the title bar always stays
+        # reachable) — but only when the parent is on the primary display:
+        # Tk reports only the primary monitor's size on Windows, and yanking
+        # a dialog from a secondary monitor to x=0 is worse than no clamp.
+        if 0 <= px < scr_w and 0 <= py < scr_h:
+            x = max(0, min(x, scr_w - req_w))
+            y = max(0, min(y, scr_h - req_h))
+        dlg.geometry(f"{req_w}x{req_h}+{x}+{y}")
 
     # A run in progress refuses six different actions. All six report it
     # through here, so the title and the sentence have one definition; the
@@ -2105,39 +2320,19 @@ class TranscriberApp(tk.Tk):
             messagebox.showinfo(self._RUN_BUSY_TITLE, message, parent=self)
 
     def _open_advanced_dialog(self) -> None:
-        """Show the advanced settings dialog sized to its content, centered on parent."""
+        """Show the Settings dialog sized to its content, centered on parent."""
         # Settings are snapshotted into RunOptions when a run starts, so edits
         # made during one are silently discarded. Say so instead of accepting
         # them; the same rule the queue controls follow.
         if self._run_active():
             self._notify_run_busy(
-                "the advanced settings can't be changed — this run already "
+                "the settings can't be changed — this run already "
                 "has its settings.")
             return
-        _s = self._s
         # A model may have been downloaded since the dialog was built.
         self._update_model_dir_button_state()
         self._adv_dialog.deiconify()
-        self._adv_dialog.update_idletasks()
-        # Size to content rather than to a fixed geometry, so the bottom button
-        # row stays reachable however tall the tabs grow. reqheight covers the
-        # tallest notebook tab.
-        scr_w, scr_h = self.winfo_screenwidth(), self.winfo_screenheight()
-        req_w = max(_s(600), self._adv_dialog.winfo_reqwidth())
-        req_w = min(req_w, scr_w - _s(40))
-        req_h = max(_s(400), self._adv_dialog.winfo_reqheight())
-        req_h = min(req_h, scr_h - _s(120))
-        px, py = self.winfo_x(), self.winfo_y()
-        x = px + (self.winfo_width() - req_w) // 2
-        y = py + (self.winfo_height() - req_h) // 2
-        # Clamp to the screen rect (max last, so the title bar always stays
-        # reachable) — but only when the parent is on the primary display:
-        # Tk reports only the primary monitor's size on Windows, and yanking
-        # a dialog from a secondary monitor to x=0 is worse than no clamp.
-        if 0 <= px < scr_w and 0 <= py < scr_h:
-            x = max(0, min(x, scr_w - req_w))
-            y = max(0, min(y, scr_h - req_h))
-        self._adv_dialog.geometry(f"{req_w}x{req_h}+{x}+{y}")
+        self._size_advanced_dialog(recenter=True)
         self._adv_dialog.lift()
         self._adv_dialog.focus_set()
 
@@ -2191,7 +2386,7 @@ class TranscriberApp(tk.Tk):
             self._notify_run_busy("the self-test can't start.")
             return
 
-        self._selftest_btn.configure(state="disabled", text="\u231b Testing\u2026")
+        self._selftest_btn.configure(state="disabled", text="\u231b Checking\u2026")
         self._selftest_status.configure(
             text=f"Running {SELFTEST_CHECK_COUNT} checks\u2026",
             foreground=C.TEXT_TERTIARY)
@@ -2223,7 +2418,7 @@ class TranscriberApp(tk.Tk):
             self.after(200, self._poll_selftest)
             return
         # Done — restore button
-        self._selftest_btn.configure(state="normal", text="\u25b6 Run self-test")
+        self._selftest_btn.configure(state="normal", text="\u25b6 Run check")
         result = getattr(self, "_selftest_result", None)
         if result is None:
             self._selftest_status.configure(text="Error", foreground=C.LOG_FAIL_FG)
@@ -2525,14 +2720,74 @@ class TranscriberApp(tk.Tk):
         "quality":  {"beam_size": 5, "vad_filter": True,  "condition_on_previous_text": True,  "batch_size": 0},
     }
 
+    # Shown under the preset cards. Each card carries its own trade-off text,
+    # so only "custom" — which has no card — needs a line here.
     PRESET_DESCRIPTIONS = {
-        "fast":     "Beam=1, VAD on, no context carry — fastest",
-        "balanced": "Beam=3, VAD on — good accuracy/speed trade-off",
-        "quality":  "Beam=5, VAD on, context carry — best accuracy",
-        "custom":   "Manual control over all parameters",
+        "fast":     "",
+        "balanced": "",
+        "quality":  "",
+        "custom":   "Custom — set by hand in Fine-tune. Pick a card to "
+                    "return to a preset.",
+    }
+
+    # First-run configuration. load_json returns this table only when no
+    # config file exists yet; _reset_to_recommended reads the same table, so
+    # "what a fresh install does" has one definition.
+    _CONFIG_DEFAULTS = {
+        "extra_model_roots": [],
+        "last_output_dir": "",
+        "last_backend": "",
+        "last_language": "he",
+        "last_task": "transcribe",
+        "last_device": "auto",
+        "last_compute_type": "auto",
+        "last_beam_size": 5,
+        "last_vad_filter": True,
+        # Matches SPEED_PRESETS["quality"], the default preset applied on
+        # every launch — the other three advanced values agree with it too.
+        "last_condition_on_previous_text": True,
+        "last_batch_size": 0,
+        "last_speed_preset": "quality",
+        "last_formats": ["txt", "srt"],
+        "experimental_recording": False,
+        "overwrite_outputs": False,
+        "last_diarize": False,
+        "last_num_speakers": 0,
+        "diarize_device": "auto",
     }
 
     _DIARIZE_DEVICE_DISPLAY = {"auto": "Auto (MPS)", "cpu": "CPU"}
+
+    _SPEAKERS_AUTO_LABEL = "Automatic"
+
+    @staticmethod
+    def _speakers_display_from_value(value: object) -> str:
+        """Combobox text for a stored speaker count (0 or junk = Automatic)."""
+        try:
+            n = int(str(value).strip())
+        except (ValueError, TypeError):
+            return TranscriberApp._SPEAKERS_AUTO_LABEL
+        return str(n) if n > 0 else TranscriberApp._SPEAKERS_AUTO_LABEL
+
+    @staticmethod
+    def _speakers_value_from_display(display: str) -> str:
+        """Numeric string for a combobox selection ("Automatic" = 0)."""
+        if display == TranscriberApp._SPEAKERS_AUTO_LABEL:
+            return "0"
+        return display
+
+    @staticmethod
+    def _install_hint(pip_line: str, frozen: Optional[bool] = None) -> str:
+        """The availability line under a control whose engine is absent.
+
+        An installer build has no project to run pip from, so it gets a plain
+        sentence; a source install gets the real command.
+        """
+        if frozen is None:
+            frozen = bool(getattr(sys, "frozen", False))
+        if frozen:
+            return "Not included in this installation."
+        return "Requires: " + pip_line
 
     @staticmethod
     def _diarize_enabled_initial(config_value: object,
@@ -3518,7 +3773,7 @@ class TranscriberApp(tk.Tk):
         """Freeze/unfreeze every control that must not be used mid-run.
 
         One owner for the whole set. Add, Clear, Remove, the empty-state Add
-        button, "Retry failed" and Advanced Settings all answer to this method
+        button, "Retry failed" and the Settings dialog all answer to this method
         rather than deciding for themselves, so they cannot disagree — and
         "Retry failed" in particular can never re-queue rows into a running
         batch.
