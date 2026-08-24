@@ -7,9 +7,9 @@ Usage:
 Produces:  dist/HebrewScribe.app  (macOS application bundle)
 
 Prerequisites:
-    - ffmpeg and ffprobe must be in installer/ffmpeg-mac/
-      Source binaries live in build-assets/ffmpeg-mac/ (inside the repo root,
-      gitignored). Copy them before building:
+    - ffmpeg and ffprobe must be in installer/ffmpeg-mac/, alongside the
+      LICENSE.txt covering them. The binaries are not distributed with this
+      repository; supply an arm64 LGPL build and stage it before compiling:
           cp build-assets/ffmpeg-mac/* installer/ffmpeg-mac/
     - All Python dependencies installed in the active environment
 
@@ -19,9 +19,9 @@ Diarization (optional but included in release builds):
       arm64-only): pip install "pyannote.audio>=4,<5" torch>=2.8 torchaudio>=2.8
       then: pip uninstall torchcodec -y  (the app feeds in-memory waveform
       dicts; pyannote degrades gracefully without torchcodec)
-    - Model weights staged at installer/models/diarization/community-1/
-      (source: build-assets/models/diarization/community-1/ — build-assets
-      lives INSIDE the repo root, gitignored):
+    - Model weights staged at installer/models/diarization/community-1/.
+      The weights are not distributed with this repository; stage them from
+      build-assets/models/diarization/community-1/ before compiling:
           mkdir -p installer/models/diarization
           cp -R build-assets/models/diarization/community-1 installer/models/diarization/
       They land in the .app under Contents/Frameworks/models/... (sys._MEIPASS).
@@ -117,13 +117,30 @@ except Exception:
 # so PyInstaller ad-hoc-signs them on arm64; dest "ffmpeg" lands at
 # Contents/Frameworks/ffmpeg with the Resources cross-symlink _bundled_bin
 # already searches.
+# Staging is required, not optional: speaker identification reads audio
+# through ffmpeg, so an .app built without it offers the feature and returns
+# unlabelled transcripts. Set HEBREWSCRIBE_ALLOW_NO_FFMPEG=1 for a
+# deliberate build without.
 _ffm = _os.path.join(SPECPATH, "installer", "ffmpeg-mac")
+_ffm_license = _os.path.join(_ffm, "LICENSE.txt")
+_ffm_required = ["ffmpeg", "ffprobe", "LICENSE.txt"]
+_ffm_missing = [_n for _n in _ffm_required
+                if not _os.path.isfile(_os.path.join(_ffm, _n))]
+if _ffm_missing and not _os.environ.get("HEBREWSCRIBE_ALLOW_NO_FFMPEG"):
+    raise SystemExit(
+        "HebrewScribe-mac.spec: missing from installer/ffmpeg-mac/: "
+        + ", ".join(_ffm_missing)
+        + "\nStage an arm64 LGPL ffmpeg/ffprobe pair and the LICENSE.txt "
+          "covering them before building; see the docstring at the top of "
+          "this file. Set HEBREWSCRIBE_ALLOW_NO_FFMPEG=1 to build without "
+          "them, which disables speaker identification for any input that is "
+          "not already a 16 kHz 16-bit WAV."
+    )
 for _tool in ("ffmpeg", "ffprobe"):
     _p = _os.path.join(_ffm, _tool)
     if _os.path.isfile(_p):
         _diar_binaries += [(_p, "ffmpeg")]
 # License text accompanying the ffmpeg binaries (data, not binary).
-_ffm_license = _os.path.join(_ffm, "LICENSE.txt")
 if _os.path.isfile(_ffm_license):
     _diar_datas += [(_ffm_license, "ffmpeg")]
 

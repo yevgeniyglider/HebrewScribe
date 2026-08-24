@@ -1,8 +1,8 @@
 # Line-ending policy: LF in the repository and the working tree.
 #
-# The repo shipped without a .gitattributes, so editing on Windows once let the
-# entire tree drift to CRLF while the committed history stayed LF. This file
-# pins LF so that never happens again (and matches .editorconfig end_of_line=lf).
+# Pinned here so the checkout is identical on Windows and macOS, and so a
+# platform's native line ending can never enter the history. Matches
+# .editorconfig end_of_line=lf.
 
 * text=auto eol=lf
 

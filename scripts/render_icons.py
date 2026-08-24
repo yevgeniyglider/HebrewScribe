@@ -3,7 +3,7 @@
 Render SVG icons to multi-DPI PNG files for tkinter consumption.
 
 This build-time script converts SVG icons from assets/icons/ to PNG files
-at multiple scales (1x, 1.5x, 2x, 3x) in hebrewscribe/icons/.
+at multiple scales (1x, 1.25x, 1.5x, 2x, 3x) in hebrewscribe/icons/.
 """
 
 import sys
@@ -32,6 +32,7 @@ def main():
     # Define scales: (suffix, size_px)
     scales = [
         ("_1x", 24),
+        ("_1_25x", 30),
         ("_1_5x", 36),
         ("_2x", 48),
         ("_3x", 72),
@@ -67,11 +68,12 @@ def main():
         rendered_icons.append(icon_name)
 
     # Print summary
-    print(f"Successfully rendered {len(rendered_icons)} icons at 4 scales:")
+    print(f"Successfully rendered {len(rendered_icons)} icons at "
+          f"{len(scales)} scales:")
     for icon in rendered_icons:
         print(f"  - {icon}")
     print(f"\nOutput directory: {output_dir}")
-    print(f"Scale files: _1x (24px), _1_5x (36px), _2x (48px), _3x (72px)")
+    print("Scale files: " + ", ".join(f"{suffix} ({px}px)" for suffix, px in scales))
 
 
 if __name__ == "__main__":
