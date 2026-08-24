@@ -51,7 +51,7 @@ class Colors:
     BORDER_CARD = "#e0e4ea"        # card outlines
     BORDER_SEPARATOR = "#d0d4da"   # explicit dividers
     BORDER_FIELD = "#767676"       # entry/combobox/checkbox boundaries (3:1 minimum)
-    MENU_BORDER = "#c0c0c0"        # chip-menu edge on the dialog ground
+    MENU_BORDER = "#a0a0a0"        # chip-menu edge on the dialog ground
     MENU_SEPARATOR = "#e1e4e8"     # chip-menu row dividers
     BORDER_LIGHT = "#e0e0e0"       # separator, progress track background
     CARD_ACCENT_STRIPE = "#c0c8d4" # left-edge accent stripe (neutral grey)
@@ -351,8 +351,10 @@ def install_modern_theme(dpi_scale: float = 1.0) -> None:
                     "background": Colors.SCROLLBAR_THUMB,
                     "troughcolor": Colors.SCROLLBAR_TROUGH,
                     "borderwidth": 0,
-                    "arrowsize": 0,
-                    "width": _s(10),
+                    # In clam the arrow size is what sets the bar's cross
+                    # dimension; the "width" option is inert.
+                    "arrowsize": _s(12),
+                    "arrowcolor": "#ffffff",
                     "bordercolor": Colors.SCROLLBAR_THUMB,
                     "lightcolor": Colors.SCROLLBAR_THUMB,
                     "darkcolor": Colors.SCROLLBAR_THUMB,
@@ -369,8 +371,10 @@ def install_modern_theme(dpi_scale: float = 1.0) -> None:
                     "background": Colors.SCROLLBAR_THUMB,
                     "troughcolor": Colors.SCROLLBAR_TROUGH,
                     "borderwidth": 0,
-                    "arrowsize": 0,
-                    "width": _s(10),
+                    # In clam the arrow size is what sets the bar's cross
+                    # dimension; the "width" option is inert.
+                    "arrowsize": _s(12),
+                    "arrowcolor": "#ffffff",
                     "bordercolor": Colors.SCROLLBAR_THUMB,
                     "lightcolor": Colors.SCROLLBAR_THUMB,
                     "darkcolor": Colors.SCROLLBAR_THUMB,

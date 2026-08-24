@@ -1791,7 +1791,7 @@ class TranscriberApp(tk.Tk):
         # --- Footer, packed before the body so OK and Reset keep their row
         # however tall the column grows ---
         footer = tk.Frame(self._adv_dialog, background=C.BG_PRIMARY)
-        footer.pack(side="bottom", fill="x", padx=_s(20), pady=(_s(10), _s(12)))
+        footer.pack(side="bottom", fill="x", padx=_s(20), pady=(_s(10), _s(16)))
         tk.Frame(self._adv_dialog, background=C.BORDER_LIGHT, height=1).pack(
             side="bottom", fill="x", padx=_s(20))
 
@@ -1910,7 +1910,7 @@ class TranscriberApp(tk.Tk):
         ft_inner.pack(fill="x", padx=(_s(16), 0), pady=(_s(4), _s(2)))
         hint(ft_inner, "Changing these makes the sentence above read "
                        "“with custom fine-tune settings”. "
-                       "Reset to recommended undoes it.",
+                       "“Reset to recommended” undoes it.",
              pady=(0, _s(6)))
         ft_grid = tk.Frame(ft_inner, background=C.BG_PRIMARY)
         ft_grid.pack(anchor="w", fill="x")
@@ -1935,7 +1935,7 @@ class TranscriberApp(tk.Tk):
             ft_grid, textvariable=self.batch_size_var, width=6)
         self.batch_size_entry.grid(row=1, column=1, sticky="w",
                                    padx=(_s(24), 0), pady=(_s(2), 0))
-        tk.Label(ft_grid, text="0 lets HebrewScribe decide.",
+        tk.Label(ft_grid, text="Enter 0 to let HebrewScribe decide.",
                  font=self.FONT_SMALL, background=C.BG_PRIMARY,
                  foreground=C.TEXT_TERTIARY, justify="left",
                  borderwidth=0, padx=0).grid(
@@ -1963,7 +1963,7 @@ class TranscriberApp(tk.Tk):
             "trouble", "Troubleshooting & storage", ts_preview, top=_s(8))
         ts_inner = tk.Frame(ts_panel, background=C.BG_PRIMARY)
         ts_inner.pack(fill="x", padx=(_s(16), 0), pady=(_s(4), 0))
-        hint(ts_inner, "Only needed when something isn't working. Every "
+        hint(ts_inner, "Only needed when something isn’t working. Every "
                        "setting here has a safe automatic choice.",
              pady=(0, _s(6)))
 
@@ -1974,14 +1974,14 @@ class TranscriberApp(tk.Tk):
                  width=18, anchor="w", borderwidth=0, padx=0).pack(side="left")
         self._selftest_btn = self._make_button(
             st_row, text="▶ Run check", command=self._run_selftest,
-            font=self.FONT_SMALL, padx=8, pady=2)
+            font=self.FONT_SMALL, padx=8, pady=4)
         self._selftest_btn.pack(side="left")
         self._selftest_status = tk.Label(
             st_row, text="", font=self.FONT_SMALL,
             background=C.BG_PRIMARY, foreground=C.TEXT_TERTIARY,
             borderwidth=0, padx=0)
         self._selftest_status.pack(side="left", padx=(_s(8), 0))
-        hint(ts_inner, "Verifies that transcription works on this machine.",
+        hint(ts_inner, "Verifies that transcription works on this computer.",
              pady=(0, _s(6)))
 
         be_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
@@ -2013,8 +2013,8 @@ class TranscriberApp(tk.Tk):
         self.device_combo.bind(
             "<<ComboboxSelected>>",
             lambda e: self._on_device_display_changed())
-        hint(ts_inner, "Automatic picks for this computer. Switch to CPU "
-                       "only if transcription fails.", pady=(0, _s(6)))
+        hint(ts_inner, "Automatic picks the right one for this computer. Switch "
+                       "to CPU only if transcription fails.", pady=(0, _s(6)))
 
         ct_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
         ct_row.pack(fill="x")
@@ -2070,7 +2070,7 @@ class TranscriberApp(tk.Tk):
         self._open_model_dir_btn = self._make_button(
             md_row, text="Open model folder",
             command=self._open_model_cache_dir,
-            font=self.FONT_SMALL, padx=8, pady=2)
+            font=self.FONT_SMALL, padx=8, pady=4)
         self._open_model_dir_btn.pack(side="left")
         self._update_model_dir_button_state()
         ToolTip(self._open_model_dir_btn,
@@ -2400,8 +2400,7 @@ class TranscriberApp(tk.Tk):
             pady=(_s(7), bottom))
         line = tk.Frame(row, background=base_bg)
         line.grid(row=0, column=1, sticky="w", pady=(_s(7), bottom))
-        tk.Label(line, text=label,
-                 font=self.FONT_LABEL_BOLD if current else self.FONT_LABEL,
+        tk.Label(line, text=label, font=self.FONT_LABEL_BOLD,
                  background=base_bg, foreground=C.TEXT_PRIMARY,
                  cursor="hand2").pack(side="left")
         if recommended:
@@ -2990,7 +2989,7 @@ class TranscriberApp(tk.Tk):
     # this table (a test holds the menu labels to it), so they cannot drift.
     _PRESET_PHRASES = {
         "fast": "as fast as possible",
-        "balanced": "balancing speed and accuracy",
+        "balanced": "with balanced speed and accuracy",
         "quality": "as accurately as possible",
         "custom": "with custom fine-tune settings",
     }
@@ -3001,7 +3000,7 @@ class TranscriberApp(tk.Tk):
         ("fast", "As fast as possible",
          "Quickest results, rougher text. Good for drafts and very long "
          "recordings.", False),
-        ("balanced", "Balancing speed and accuracy",
+        ("balanced", "With balanced speed and accuracy",
          "Good accuracy at a sensible speed.", False),
         ("quality", "As accurately as possible",
          "The best transcript it can produce. Slower.", True),
@@ -3020,7 +3019,7 @@ class TranscriberApp(tk.Tk):
         ("transcribe", "Keep the spoken language",
          "The transcript stays in the language you hear.", True),
         ("translate", "Translate the transcript to English",
-         "Whatever the spoken language.", False),
+         "English comes out, whatever language is spoken.", False),
     )
 
     _SPEAKERS_MENU = tuple(
@@ -3034,7 +3033,7 @@ class TranscriberApp(tk.Tk):
          "A transcript that would land on an existing file is saved under "
          "a new name; nothing is lost.", True),
         (True, "Replace the old one",
-         "The old transcript is deleted, not moved to the recycle bin.",
+         "The old transcript is deleted, not moved to the Recycle Bin.",
          False),
     )
 

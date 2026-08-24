@@ -222,7 +222,7 @@ class TestSentencePhrases(unittest.TestCase):
         h = _SentenceHarness()
         expected = {
             "fast": "as fast as possible",
-            "balanced": "balancing speed and accuracy",
+            "balanced": "with balanced speed and accuracy",
             "quality": "as accurately as possible",
             "custom": "with custom fine-tune settings",
         }
