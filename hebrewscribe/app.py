@@ -137,8 +137,8 @@ QUEUE_COLUMNS = {
 # horizontal scrollbar means a column is genuinely cut off.
 QUEUE_COLUMN_BUDGET_PX = 712
 
-# A row may miss the viewport by a few pixels — the treeview's border, and
-# rounding when the widths are scaled — without any content falling outside.
+# The view may miss the widget by a few pixels — the treeview's border, and
+# rounding when the sizes are scaled — without any content falling outside.
 QUEUE_OVERFLOW_SLACK_PX = 8
 
 
@@ -154,9 +154,29 @@ def hidden_scroll_px(first: float, last: float, viewport_px: int) -> float:
     return viewport_px * (1.0 / visible - 1.0)
 
 
-def queue_row_overflows(first: float, last: float, viewport_px: int) -> bool:
-    """True when enough of a queue row sits past the edge to be worth a bar."""
+def queue_overflows(first: float, last: float, viewport_px: int) -> bool:
+    """True when enough of the queue sits outside the view to be worth a bar.
+
+    Reads the same on either axis: ``viewport_px`` is the tree's width for the
+    horizontal bar and its height for the vertical one.
+    """
     return hidden_scroll_px(first, last, viewport_px) > QUEUE_OVERFLOW_SLACK_PX
+
+
+def sync_queue_scrollbar(bar, first: float, last: float, viewport_px: int) -> bool:
+    """Track *bar* to the view it reports and show it only while content sits
+    outside that view. Returns whether the bar is now shown.
+
+    The thumb is set either way, so a bar that comes back is already in the
+    right place.
+    """
+    bar.set(first, last)
+    shown = queue_overflows(first, last, viewport_px)
+    if shown:
+        bar.grid()
+    else:
+        bar.grid_remove()
+    return shown
 
 
 # ---------------------------------------------------------------------------
@@ -898,8 +918,8 @@ class TranscriberApp(tk.Tk):
 
         # Gutter padding: breathing room between panel content and the sash.
         # Right panel gets more (12px) because its heading text is flush against
-        # the sash edge; left panel gets less (8px) because its treeview scrollbar
-        # already provides structural separation.
+        # the sash edge; left panel gets less (8px) because the queue's rows end
+        # in whitespace rather than at a hard edge.
         left = ttk.Frame(middle, padding=(0, 0, self._s(8), 0))
         right = ttk.Frame(middle, padding=(self._s(12), 0, 0, 0))
         middle.add(left, weight=3)   # idle default 60/40
@@ -961,18 +981,14 @@ class TranscriberApp(tk.Tk):
         tree_vsb = ttk.Scrollbar(tree_container, orient="vertical", command=self.file_tree.yview)
         tree_hsb = ttk.Scrollbar(tree_container, orient="horizontal", command=self.file_tree.xview)
 
-        # Auto-hide the horizontal scrollbar: a permanent full-width thumb is
-        # dead chrome. The bar answers to hidden pixels rather than to the
-        # fractions alone, so a row that clears the edge by a hair keeps it
-        # away.
+        # Both bars auto-hide: a permanent thumb spanning its whole trough is
+        # dead chrome. Each answers to hidden pixels rather than to the
+        # fractions alone, so a view that clears the edge by a hair keeps
+        # its bar away.
         def _on_tree_xscroll(first, last):
-            tree_hsb.set(first, last)
-            if queue_row_overflows(first, last, self.file_tree.winfo_width()):
-                tree_hsb.grid()
-            else:
-                tree_hsb.grid_remove()
-        self.file_tree.configure(yscrollcommand=tree_vsb.set,
-                                 xscrollcommand=_on_tree_xscroll)
+            sync_queue_scrollbar(tree_hsb, first, last,
+                                 self.file_tree.winfo_width())
+        self.file_tree.configure(xscrollcommand=_on_tree_xscroll)
 
         # Headings anchored to match their cells; fixed-vocabulary columns
         # sized to content with stretch=False so shrinkage never shears
@@ -1009,7 +1025,10 @@ class TranscriberApp(tk.Tk):
         self.file_tree.grid(row=0, column=1, sticky="nsew")
         tree_vsb.grid(row=0, column=2, sticky="ns")
         tree_hsb.grid(row=1, column=1, sticky="ew")
-        tree_hsb.grid_remove()  # hidden until content actually overflows
+        # Both hidden until content actually overflows; the scroll commands
+        # bring each back.
+        tree_vsb.grid_remove()
+        tree_hsb.grid_remove()
         tree_container.rowconfigure(0, weight=1)
         tree_container.columnconfigure(1, weight=1)
 
@@ -1020,8 +1039,9 @@ class TranscriberApp(tk.Tk):
         self._tree_progress: Dict[str, tuple] = {}  # item_id -> (percent, status)
         self._tree_bar_widgets: list = []  # list of placed Frame widgets (reused/recycled)
         # Redraw on scroll and resize
-        def _on_tree_scroll(*args):
-            tree_vsb.set(*args)
+        def _on_tree_scroll(first, last):
+            sync_queue_scrollbar(tree_vsb, first, last,
+                                 self.file_tree.winfo_height())
             self._redraw_tree_progress()
         self.file_tree.configure(yscrollcommand=_on_tree_scroll)
 

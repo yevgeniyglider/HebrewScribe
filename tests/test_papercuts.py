@@ -521,16 +521,62 @@ class TestQueueOverflowIsMeasuredInPixels(unittest.TestCase):
         self.assertEqual(hidden_scroll_px(0.0, 1.0, 0), 0.0)
 
     def test_a_row_that_misses_the_edge_by_a_few_pixels_does_not_overflow(self):
-        from hebrewscribe.app import queue_row_overflows
-        self.assertFalse(queue_row_overflows(0.0, 0.9916, 716))
+        from hebrewscribe.app import queue_overflows
+        self.assertFalse(queue_overflows(0.0, 0.9916, 716))
 
     def test_a_cut_off_column_does_overflow(self):
-        from hebrewscribe.app import queue_row_overflows
-        self.assertTrue(queue_row_overflows(0.0, 0.85, 716))
+        from hebrewscribe.app import queue_overflows
+        self.assertTrue(queue_overflows(0.0, 0.85, 716))
 
     def test_a_row_with_nothing_past_the_edge_does_not_overflow(self):
-        from hebrewscribe.app import queue_row_overflows
-        self.assertFalse(queue_row_overflows(0.0, 1.0, 716))
+        from hebrewscribe.app import queue_overflows
+        self.assertFalse(queue_overflows(0.0, 1.0, 716))
+
+    def test_a_queued_file_below_the_fold_overflows_downward(self):
+        from hebrewscribe.app import queue_overflows
+        # A 500 px list showing 95% of itself hides ~26 px — one row.
+        self.assertTrue(queue_overflows(0.0, 0.95, 500))
+
+
+class _FakeBar:
+    """Stands in for a ttk.Scrollbar, recording what it was asked to do."""
+
+    def __init__(self):
+        self.fractions = None
+        self.shown = None
+
+    def set(self, first, last):
+        self.fractions = (first, last)
+
+    def grid(self):
+        self.shown = True
+
+    def grid_remove(self):
+        self.shown = False
+
+
+class TestQueueScrollbarsFollowTheirContent(unittest.TestCase):
+    """Both queue scrollbars appear only while content sits out of view."""
+
+    def test_a_full_view_leaves_the_bar_hidden(self):
+        from hebrewscribe.app import sync_queue_scrollbar
+        bar = _FakeBar()
+        self.assertFalse(sync_queue_scrollbar(bar, 0.0, 1.0, 716))
+        self.assertIs(bar.shown, False)
+
+    def test_content_out_of_view_shows_the_bar(self):
+        from hebrewscribe.app import sync_queue_scrollbar
+        bar = _FakeBar()
+        self.assertTrue(sync_queue_scrollbar(bar, 0.0, 0.85, 716))
+        self.assertIs(bar.shown, True)
+
+    def test_the_thumb_tracks_the_view_even_while_the_bar_is_hidden(self):
+        from hebrewscribe.app import sync_queue_scrollbar
+        bar = _FakeBar()
+        sync_queue_scrollbar(bar, 0.0, 1.0, 716)
+        self.assertEqual(bar.fractions, (0.0, 1.0))
+        sync_queue_scrollbar(bar, 0.2, 0.6, 716)
+        self.assertEqual(bar.fractions, (0.2, 0.6))
 
 
 if __name__ == "__main__":
