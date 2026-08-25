@@ -116,6 +116,50 @@ def _migrate_model_policy(config_data: dict) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Audio queue columns
+# ---------------------------------------------------------------------------
+
+# Width and minimum width of each queue column, in pixels at 100% DPI; every
+# value is scaled for the display. "file" is the sole stretch column, so it
+# takes whatever the panel has left over and the rest form a fixed budget.
+QUEUE_COLUMNS = {
+    "ordinal": (32, 28),
+    "status": (72, 64),
+    "progress": (150, 84),
+    "duration": (64, 64),
+    "file": (220, 100),
+    "path": (240, 100),
+}
+
+# What the panel gives the queue at the default window size: 716 px at the
+# 60/40 sash and 100% DPI, of which 4 px goes to the treeview's own border.
+# The fixed columns plus the File column's minimum stay inside this, so a
+# horizontal scrollbar means a column is genuinely cut off.
+QUEUE_COLUMN_BUDGET_PX = 712
+
+# A row may miss the viewport by a few pixels — the treeview's border, and
+# rounding when the widths are scaled — without any content falling outside.
+QUEUE_OVERFLOW_SLACK_PX = 8
+
+
+def hidden_scroll_px(first: float, last: float, viewport_px: int) -> float:
+    """Pixels of content outside a scrollbar's visible span.
+
+    ``first`` and ``last`` are the fractions Tk hands a scroll command, so the
+    span they cover is the visible share of the whole scrollable region.
+    """
+    visible = min(1.0, float(last)) - max(0.0, float(first))
+    if visible <= 0.0 or viewport_px <= 0:
+        return 0.0
+    return viewport_px * (1.0 / visible - 1.0)
+
+
+def queue_row_overflows(first: float, last: float, viewport_px: int) -> bool:
+    """True when enough of a queue row sits past the edge to be worth a bar."""
+    return hidden_scroll_px(first, last, viewport_px) > QUEUE_OVERFLOW_SLACK_PX
+
+
+# ---------------------------------------------------------------------------
 # Structured log data model
 # ---------------------------------------------------------------------------
 
@@ -918,13 +962,15 @@ class TranscriberApp(tk.Tk):
         tree_hsb = ttk.Scrollbar(tree_container, orient="horizontal", command=self.file_tree.xview)
 
         # Auto-hide the horizontal scrollbar: a permanent full-width thumb is
-        # dead chrome (and it floated orphaned across the empty state).
+        # dead chrome. The bar answers to hidden pixels rather than to the
+        # fractions alone, so a row that clears the edge by a hair keeps it
+        # away.
         def _on_tree_xscroll(first, last):
             tree_hsb.set(first, last)
-            if float(first) <= 0.0 and float(last) >= 1.0:
-                tree_hsb.grid_remove()
-            else:
+            if queue_row_overflows(first, last, self.file_tree.winfo_width()):
                 tree_hsb.grid()
+            else:
+                tree_hsb.grid_remove()
         self.file_tree.configure(yscrollcommand=tree_vsb.set,
                                  xscrollcommand=_on_tree_xscroll)
 
@@ -938,12 +984,17 @@ class TranscriberApp(tk.Tk):
         self.file_tree.heading("file", text="File", anchor="w")
         self.file_tree.heading("path", text="Path", anchor="w")
         _s = self._s
-        self.file_tree.column("ordinal", width=_s(32), minwidth=_s(28), anchor="center", stretch=False)
-        self.file_tree.column("status", width=_s(72), minwidth=_s(64), anchor="w", stretch=False)
-        self.file_tree.column("progress", width=_s(150), minwidth=_s(84), anchor="w", stretch=False)
-        self.file_tree.column("duration", width=_s(64), minwidth=_s(64), anchor="e", stretch=False)
-        self.file_tree.column("file", width=_s(220), minwidth=_s(100), anchor="w", stretch=True)
-        self.file_tree.column("path", width=_s(300), minwidth=_s(100), anchor="w", stretch=False)
+
+        def _column(key, **kwargs):
+            width, minwidth = QUEUE_COLUMNS[key]
+            self.file_tree.column(key, width=_s(width), minwidth=_s(minwidth), **kwargs)
+
+        _column("ordinal", anchor="center", stretch=False)
+        _column("status", anchor="w", stretch=False)
+        _column("progress", anchor="w", stretch=False)
+        _column("duration", anchor="e", stretch=False)
+        _column("file", anchor="w", stretch=True)
+        _column("path", anchor="w", stretch=False)
 
         # State colors + alternating row backgrounds
         self.file_tree.tag_configure("queued", foreground=self.CLR_IDLE_FG)

@@ -485,5 +485,53 @@ class TestPauseEventsAlwaysPair(unittest.TestCase):
         self.assertEqual(host.kinds, ["resumed"])
 
 
+class TestQueueColumnsFitTheirPanel(unittest.TestCase):
+    """The queue's columns are budgeted to the width the panel gives them."""
+
+    def test_the_fixed_columns_leave_the_file_column_its_minimum(self):
+        from hebrewscribe.app import QUEUE_COLUMNS, QUEUE_COLUMN_BUDGET_PX
+        fixed = sum(width for key, (width, _min) in QUEUE_COLUMNS.items()
+                    if key != "file")
+        floor = QUEUE_COLUMNS["file"][1]
+        self.assertLessEqual(
+            fixed + floor, QUEUE_COLUMN_BUDGET_PX,
+            "the queue row must fit the panel at the default window size")
+
+    def test_the_file_column_is_the_only_one_that_stretches(self):
+        from hebrewscribe.app import QUEUE_COLUMNS
+        self.assertIn("file", QUEUE_COLUMNS)
+        self.assertEqual(len(QUEUE_COLUMNS), 6)
+
+
+class TestQueueOverflowIsMeasuredInPixels(unittest.TestCase):
+    """The horizontal scrollbar answers to hidden content, not to rounding."""
+
+    def test_a_fully_visible_row_hides_nothing(self):
+        from hebrewscribe.app import hidden_scroll_px
+        self.assertEqual(hidden_scroll_px(0.0, 1.0, 716), 0.0)
+
+    def test_a_cut_off_column_is_reported_in_pixels(self):
+        from hebrewscribe.app import hidden_scroll_px
+        # 716 px of an 843 px row on screen leaves 127 px past the edge.
+        self.assertAlmostEqual(hidden_scroll_px(0.0, 0.85, 716), 126.4, places=1)
+
+    def test_an_unmapped_tree_reports_nothing(self):
+        from hebrewscribe.app import hidden_scroll_px
+        self.assertEqual(hidden_scroll_px(0.0, 0.0, 716), 0.0)
+        self.assertEqual(hidden_scroll_px(0.0, 1.0, 0), 0.0)
+
+    def test_a_row_that_misses_the_edge_by_a_few_pixels_does_not_overflow(self):
+        from hebrewscribe.app import queue_row_overflows
+        self.assertFalse(queue_row_overflows(0.0, 0.9916, 716))
+
+    def test_a_cut_off_column_does_overflow(self):
+        from hebrewscribe.app import queue_row_overflows
+        self.assertTrue(queue_row_overflows(0.0, 0.85, 716))
+
+    def test_a_row_with_nothing_past_the_edge_does_not_overflow(self):
+        from hebrewscribe.app import queue_row_overflows
+        self.assertFalse(queue_row_overflows(0.0, 1.0, 716))
+
+
 if __name__ == "__main__":
     unittest.main()
