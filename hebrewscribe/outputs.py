@@ -11,8 +11,52 @@ from hebrewscribe.utils import format_timestamp
 
 # A rename over a file another program is holding open is retried briefly
 # before the writer gives up on it; those holders release in milliseconds.
+# The same brief patience decides whether a folder truly refuses to give a
+# file up or is only busy for a moment.
 _REPLACE_ATTEMPTS = 5
 _REPLACE_RETRY_SECONDS = 0.05
+
+# Writing through a temporary file needs permission to take a file back out
+# of the folder. A shared or managed folder can grant "create a file"
+# without that, and there the temporary file can be written but never
+# removed, leaving one beside every transcript in a folder whose owner
+# cannot delete them either. Folders found to refuse removal are written to
+# directly for the rest of the session, which is what they do allow.
+_KEEPS_EVERY_FILE = set()
+
+
+def _folder_key(directory: Path) -> str:
+    """One spelling of a folder's path, so two spellings of it agree."""
+    return os.path.normcase(os.path.abspath(str(directory)))
+
+
+def clear_temp_file(path: Path) -> bool:
+    """Remove a file HebrewScribe made for its own use. True if it is gone.
+
+    A scanner or a sync client can hold a file it has just watched being
+    written, for milliseconds, so removal is retried before the folder is
+    judged. A folder that will not give the file up is recorded, and
+    write_atomic() writes straight to the destination there rather than
+    leaving one of these behind for every file it writes.
+    """
+    path = Path(path)
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            path.unlink(missing_ok=True)
+            _KEEPS_EVERY_FILE.discard(_folder_key(path.parent))
+            return True
+        except OSError:
+            if attempt == _REPLACE_ATTEMPTS - 1:
+                break
+            time.sleep(_REPLACE_RETRY_SECONDS)
+    _KEEPS_EVERY_FILE.add(_folder_key(path.parent))
+    return False
+
+
+def _write_in_place(out_path: Path, text: str) -> None:
+    """Write *text* straight to *out_path*, with no temporary file."""
+    with open(out_path, "w", encoding="utf-8") as fh:
+        fh.write(text)
 
 
 def write_atomic(out_path: Path, text: str) -> None:
@@ -24,10 +68,22 @@ def write_atomic(out_path: Path, text: str) -> None:
     goes to a temporary file in the same folder — the same folder because a
     rename across volumes is not atomic — and only a completed write is
     renamed over the original.
+
+    A folder that will not let HebrewScribe remove a file it made cannot
+    offer that guarantee at all: the rename is refused and the temporary
+    file cannot be cleared away either. There the text is written in place,
+    which is the one thing such a folder allows.
     """
     out_path = Path(out_path)
+    if _folder_key(out_path.parent) in _KEEPS_EVERY_FILE:
+        _write_in_place(out_path, text)
+        return
+    # A short fixed prefix rather than the destination's name: a transcript
+    # may be named up to whatever length the folder allows, and the
+    # temporary file has to fit that same limit with its own middle and
+    # ".part" added.
     fd, tmp_name = tempfile.mkstemp(
-        dir=str(out_path.parent), prefix=out_path.name + ".", suffix=".part")
+        dir=str(out_path.parent), prefix=".hebrewscribe-", suffix=".part")
     tmp = Path(tmp_name)
     try:
         # No newline= argument, so the same translation Path.write_text did:
@@ -86,8 +142,7 @@ def _replace_or_overwrite(tmp: Path, out_path: Path, text: str) -> None:
             if attempt == _REPLACE_ATTEMPTS - 1:
                 break
             time.sleep(_REPLACE_RETRY_SECONDS)
-    with open(out_path, "w", encoding="utf-8") as fh:
-        fh.write(text)
+    _write_in_place(out_path, text)
     try:
         tmp.unlink()
     except OSError:

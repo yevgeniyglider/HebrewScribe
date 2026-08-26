@@ -539,7 +539,7 @@ class TestLoadWaveform:
                 returncode = 0
             return R()
 
-        monkeypatch.setattr(diarize.subprocess, "run", fake_run)
+        monkeypatch.setattr(diarize, "run_command", fake_run)
         out = diarize.load_waveform(wav)
         assert out["sample_rate"] == 16000
         assert "-ar" in calls["cmd"] and "16000" in calls["cmd"]
@@ -554,7 +554,7 @@ class TestLoadWaveform:
                 stderr = "bad.wav: Invalid data found when processing input"
             return R()
 
-        monkeypatch.setattr(diarize.subprocess, "run", fail_run)
+        monkeypatch.setattr(diarize, "run_command", fail_run)
         with pytest.raises(DiarizationUnavailable):
             diarize.load_waveform(bad)
 
@@ -613,9 +613,10 @@ class TestDiarizeTailPhaseLabel:
 # ---------------------------------------------------------------------------
 
 class TestLoadWaveformStopsEarly:
-    """A wrong-rate WAV was decoded into memory in full and then discarded in
-    favour of ffmpeg, and nothing between there and the pipeline hook
-    answered Cancel."""
+    """load_waveform gives up as early as the audio allows.
+
+    A wrong rate is refused before the frames are decoded, and a run that is
+    cancelled stops both before the ffmpeg conversion and during it."""
 
     def test_the_wrong_rate_is_refused_before_the_frames_are_read(self, tmp_path):
         from hebrewscribe import diarize as dz
@@ -653,7 +654,9 @@ class TestLoadWaveformStopsEarly:
         assert rate == 16000
         assert len(arr) == 16000
 
-    def test_a_cancel_is_answered_before_the_conversion(self, tmp_path):
+    @pytest.mark.skipif(not _HAS_TORCH, reason="torch not installed")
+    def test_a_cancel_is_answered_before_the_conversion(self, tmp_path,
+                                                        monkeypatch):
         from hebrewscribe import diarize as dz
         from hebrewscribe.worker import CancelledByUser
         p = _write_wav(tmp_path / "c.wav", rate=44100, seconds=1)
@@ -661,18 +664,53 @@ class TestLoadWaveformStopsEarly:
         host = MockApp()
         host.cancel_requested = True
         ran = []
-        real_run = dz.subprocess.run
-        dz.subprocess.run = lambda *a, **k: ran.append(True)
-        try:
-            with pytest.raises(CancelledByUser):
-                dz.load_waveform(p, host)
-        finally:
-            dz.subprocess.run = real_run
+        monkeypatch.setattr(dz, "run_command",
+                            lambda *a, **k: ran.append(True))
+        with pytest.raises(CancelledByUser):
+            dz.load_waveform(p, host)
         assert ran == [], "ffmpeg ran after the run was cancelled"
 
-    def test_without_a_host_it_still_converts(self, tmp_path):
-        # The pure-loading callers pass no host and must be unaffected.
+    @pytest.mark.skipif(not _HAS_TORCH, reason="torch not installed")
+    def test_a_cancel_during_the_conversion_stops_it(self, tmp_path,
+                                                     monkeypatch):
+        # Cancel pressed a second into a multi-hour conversion must land
+        # there, not once ffmpeg has finished with the file.
         from hebrewscribe import diarize as dz
-        p = _write_wav(tmp_path / "d.wav", rate=16000, seconds=1)
+        from hebrewscribe.worker import CancelledByUser
+        p = _write_wav(tmp_path / "e.wav", rate=44100, seconds=1)
+
+        host = MockApp()
+        polls = []
+
+        def fake_run(cmd, *, on_poll=None, **kwargs):
+            polls.append(on_poll)
+            host.cancel_requested = True  # the conversion is under way
+            on_poll()
+            raise AssertionError("the conversion was not stopped")
+
+        monkeypatch.setattr(dz, "run_command", fake_run)
+        with pytest.raises(CancelledByUser):
+            dz.load_waveform(p, host)
+        assert polls and polls[0] is not None, \
+            "the conversion was given no way to hear Cancel"
+
+    @pytest.mark.skipif(not _HAS_TORCH, reason="torch not installed")
+    def test_without_a_host_it_still_converts(self, tmp_path, monkeypatch):
+        # The pure-loading callers pass no host; the conversion still runs for
+        # them, with nothing to ask about Cancel.
+        from hebrewscribe import diarize as dz
+        p = _write_wav(tmp_path / "d.wav", rate=44100, seconds=1)
+        polls = []
+
+        def fake_run(cmd, *, on_poll=None, **kwargs):
+            polls.append(on_poll)
+            _write_wav(cmd[-1])  # ffmpeg "writes" a conforming file
+
+            class R:
+                returncode = 0
+            return R()
+
+        monkeypatch.setattr(dz, "run_command", fake_run)
         out = dz.load_waveform(p)
-        assert out["sample_rate"] == 16000
+        assert polls == [None]
+        assert out["waveform"].shape[1] == 4000

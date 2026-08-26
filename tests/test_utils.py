@@ -1,8 +1,10 @@
 """Smoke tests for utility functions and output writers."""
 
 import json
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -11,6 +13,7 @@ from hebrewscribe.utils import (
     format_timestamp, format_hms, safe_stem, unique_stem,
     load_json, save_json, AUDIO_EXTENSIONS, plural, shorten,
     ffprobe_available, probe_duration_seconds, get_log_dir, download_percent,
+    run_command,
 )
 from hebrewscribe.outputs import write_txt, write_srt
 
@@ -264,6 +267,92 @@ class _Completed:
         self.returncode = returncode
         self.stdout = stdout
         self.stderr = ""
+
+
+class _Stop(Exception):
+    """Stands in for whatever a caller raises to stop a running command."""
+
+
+class TestRunCommand(unittest.TestCase):
+    """Converting a multi-hour recording outlasts anyone's patience.
+
+    The caller is given a say while the command runs, so Cancel lands in a
+    fraction of a second rather than when ffmpeg happens to finish.
+    """
+
+    _SLEEPER = [sys.executable, "-c", "import time; time.sleep(30)"]
+
+    def test_what_the_poll_raises_ends_the_command(self):
+        polls = []
+
+        def on_poll():
+            polls.append(1)
+            if len(polls) > 1:
+                raise _Stop()
+
+        children = []
+        real_popen = subprocess.Popen
+
+        def spy(*args, **kwargs):
+            child = real_popen(*args, **kwargs)
+            children.append(child)
+            return child
+
+        started = time.monotonic()
+        with patch("hebrewscribe.utils.subprocess.Popen", spy):
+            with self.assertRaises(_Stop):
+                run_command(self._SLEEPER, timeout=600, on_poll=on_poll)
+        self.assertLess(time.monotonic() - started, 10,
+                        "the command outlived the request to stop it")
+        self.assertEqual(len(children), 1)
+        self.assertIsNotNone(children[0].poll(),
+                             "the command was left running")
+
+    def test_a_caller_that_is_already_finished_starts_nothing(self):
+        def refuse(*args, **kwargs):
+            raise AssertionError("the command was started after the stop")
+
+        def on_poll():
+            raise _Stop()
+
+        with patch("hebrewscribe.utils.subprocess.Popen", refuse):
+            with self.assertRaises(_Stop):
+                run_command(self._SLEEPER, timeout=600, on_poll=on_poll)
+
+    def test_the_exit_code_and_output_come_back_whole(self):
+        script = ("import sys; sys.stdout.write('out'); "
+                  "sys.stderr.write('why'); sys.exit(2)")
+        completed = run_command([sys.executable, "-c", script], timeout=30,
+                                on_poll=lambda: None,
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        self.assertEqual(completed.returncode, 2)
+        self.assertEqual(completed.stdout, "out")
+        self.assertEqual(completed.stderr, "why")
+
+    def test_a_command_that_prints_steadily_does_not_stall(self):
+        # ffmpeg reports its progress the whole way through a conversion; the
+        # pipe it writes to is a few tens of kilobytes and must keep draining.
+        script = ("import sys\n"
+                  "for _ in range(20000):\n"
+                  "    sys.stderr.write('x' * 100 + '\\n')")
+        completed = run_command([sys.executable, "-c", script], timeout=60,
+                                on_poll=lambda: None,
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        self.assertEqual(completed.returncode, 0)
+        self.assertEqual(len(completed.stderr), 20000 * 101)
+
+    def test_the_timeout_still_applies(self):
+        with self.assertRaises(subprocess.TimeoutExpired):
+            run_command(self._SLEEPER, timeout=1, on_poll=lambda: None)
+
+    def test_without_a_poll_it_is_a_plain_run(self):
+        with patch("hebrewscribe.utils.subprocess.run",
+                   return_value=_Completed(0)) as run:
+            run_command(["ffprobe"], timeout=5)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args[1]["timeout"], 5)
 
 
 class TestFfprobeAvailable(unittest.TestCase):

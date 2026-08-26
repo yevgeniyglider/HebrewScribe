@@ -535,3 +535,206 @@ class TestAtomicWritingChangesNoBytes:
         expected = tmp_path / "expected.srt"
         expected.write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
         assert p.read_bytes() == expected.read_bytes()
+
+
+# ---------------------------------------------------------------------------
+# The output folder: what it allows, and how long a name it takes
+# ---------------------------------------------------------------------------
+
+def _grant_create_only(monkeypatch, folder):
+    """Make *folder* behave the way a managed drop folder does.
+
+    A file can be created there and written to, and nothing can be renamed
+    away or deleted again — the permissions a share gives someone who is
+    meant to add to it and never take from it.
+    """
+    from hebrewscribe import outputs
+    real_unlink = Path.unlink
+
+    def _denied_unlink(self, missing_ok=False):
+        if self.parent == folder:
+            raise PermissionError(5, "Access is denied")
+        return real_unlink(self, missing_ok=missing_ok)
+
+    def _denied_replace(src, dst):
+        raise PermissionError(5, "Access is denied")
+
+    monkeypatch.setattr(Path, "unlink", _denied_unlink)
+    monkeypatch.setattr(outputs.os, "replace", _denied_replace)
+    monkeypatch.setattr(outputs.time, "sleep", lambda s: None)
+
+
+@pytest.fixture
+def forget_folders():
+    """A folder judged in one test is not remembered into the next."""
+    from hebrewscribe import outputs
+    outputs._KEEPS_EVERY_FILE.clear()
+    yield
+    outputs._KEEPS_EVERY_FILE.clear()
+
+
+@pytest.mark.usefixtures("forget_folders")
+class TestTheOutputFolderProbe:
+    """Whether a transcript can be written here is asked before any audio is
+    read, by writing a file: on Windows the permission bits alone miss a
+    read-only share and a folder whose ACLs deny the write."""
+
+    def test_a_folder_that_refuses_the_write_is_reported(self, tmp_path, monkeypatch):
+        import hebrewscribe.app as app_mod
+
+        def _denied(*args, **kwargs):
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr(app_mod, "open", _denied, raising=False)
+        with pytest.raises(OSError):
+            app_mod._probe_output_dir(tmp_path)
+
+    def test_the_probe_file_does_not_outlive_the_check(self, tmp_path):
+        import hebrewscribe.app as app_mod
+        app_mod._probe_output_dir(tmp_path)
+        assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.usefixtures("forget_folders")
+class TestAFolderThatKeepsEveryFileItIsGiven:
+    """Writing through a temporary file needs permission to take a file back
+    out of the folder. Where that is refused the rename cannot succeed and
+    the temporary file cannot be cleared away, so the writer stops making
+    one and writes in place, which is what such a folder does allow."""
+
+    def test_the_run_still_starts(self, tmp_path, monkeypatch):
+        import hebrewscribe.app as app_mod
+        _grant_create_only(monkeypatch, tmp_path)
+        app_mod._probe_output_dir(tmp_path)
+
+    def test_no_part_file_is_left_beside_the_transcript(self, tmp_path, monkeypatch):
+        import hebrewscribe.app as app_mod
+        from hebrewscribe import outputs
+        _grant_create_only(monkeypatch, tmp_path)
+        app_mod._probe_output_dir(tmp_path)
+        outputs.write_txt(tmp_path / "a.txt", "hello")
+        assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "hello\n"
+        assert list(tmp_path.glob("*.part")) == []
+
+    def test_the_rename_is_not_waited_out_once_per_file(self, tmp_path, monkeypatch):
+        import hebrewscribe.app as app_mod
+        from hebrewscribe import outputs
+        _grant_create_only(monkeypatch, tmp_path)
+        app_mod._probe_output_dir(tmp_path)
+        attempts = []
+        monkeypatch.setattr(outputs.os, "replace",
+                            lambda src, dst: attempts.append(src))
+        outputs.write_txt(tmp_path / "a.txt", "hello")
+        outputs.write_txt(tmp_path / "b.txt", "hello")
+        assert attempts == []
+
+    def test_a_folder_that_allows_removal_again_is_written_atomically(
+            self, tmp_path, monkeypatch):
+        import hebrewscribe.app as app_mod
+        from hebrewscribe import outputs
+        with monkeypatch.context() as create_only:
+            _grant_create_only(create_only, tmp_path)
+            app_mod._probe_output_dir(tmp_path)
+        app_mod._probe_output_dir(tmp_path)
+        seen = []
+        real_mkstemp = outputs.tempfile.mkstemp
+        monkeypatch.setattr(
+            outputs.tempfile, "mkstemp",
+            lambda **kw: (seen.append(kw), real_mkstemp(**kw))[1])
+        outputs.write_txt(tmp_path / "a.txt", "hello")
+        assert seen
+
+
+class TestALongOutputNameIsStillWritten:
+    """A transcript is named after its source file, and picks up the folder
+    that file came from and a number when two would otherwise collide. The
+    temporary file written beside it has to fit the same limit the folder
+    puts on a name, so it carries a short name of its own."""
+
+    @staticmethod
+    def _longest_name_here(folder):
+        """The longest file name this folder actually accepts."""
+        for length in range(255, 15, -1):
+            name = "a" * (length - 4) + ".txt"
+            probe = folder / name
+            try:
+                probe.write_bytes(b"")
+            except OSError:
+                continue
+            probe.unlink()
+            return name
+        return None
+
+    def test_a_name_at_the_folder_limit_is_written(self, tmp_path):
+        from hebrewscribe import outputs
+        name = self._longest_name_here(tmp_path)
+        assert name is not None, "this folder accepts no file name at all"
+        out = tmp_path / name
+        outputs.write_txt(out, "שלום")
+        assert out.read_text(encoding="utf-8") == "שלום\n"
+
+
+# ---------------------------------------------------------------------------
+# Starting a run: the output folder is settled before any audio is read
+# ---------------------------------------------------------------------------
+
+class _ReadyVar:
+    """readiness_var, holding the empty string that means nothing is wrong."""
+
+    def get(self):
+        return ""
+
+
+class _ValidateHarness:
+    """Only what validate_before_run reads: nothing else is running, the app
+    is ready, and the options name an output folder."""
+
+    def __init__(self, output_dir):
+        self.readiness_var = _ReadyVar()
+        self.opts = RunOptions(
+            backend="faster-whisper", model_spec="large-v3",
+            output_dir=str(output_dir), language="he", task="transcribe",
+            device="cpu", compute_type="int8", beam_size=1, vad_filter=True,
+            condition_on_previous_text=False, batch_size=0, formats=["txt"])
+
+    def _run_active(self):
+        return False
+
+    def _recording_active(self):
+        return False
+
+    def _check_readiness(self):
+        pass
+
+    def _confirm_first_download(self):
+        return True
+
+    def get_run_options(self):
+        return self.opts
+
+
+@pytest.mark.usefixtures("forget_folders")
+class TestTheOutputFolderIsSettledBeforeTheRun:
+
+    def test_a_folder_that_cannot_be_written_stops_the_run(self, tmp_path,
+                                                           monkeypatch):
+        import hebrewscribe.app as app_mod
+        shown = []
+        monkeypatch.setattr(app_mod.messagebox, "showerror",
+                            lambda *a, **kw: shown.append(a))
+
+        def _denied(*args, **kwargs):
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr(app_mod, "open", _denied, raising=False)
+        harness = _ValidateHarness(tmp_path / "out")
+        assert app_mod.TranscriberApp.validate_before_run(harness) is None
+        assert shown
+
+    def test_a_writable_folder_lets_the_run_start(self, tmp_path):
+        import hebrewscribe.app as app_mod
+        out = tmp_path / "out"
+        harness = _ValidateHarness(out)
+        assert (app_mod.TranscriberApp.validate_before_run(harness)
+                is harness.opts)
+        assert list(out.iterdir()) == []

@@ -20,7 +20,7 @@ from hebrewscribe.utils import (
     ffmpeg_available, probe_duration_seconds, _open_path, download_percent,
     format_hms, get_log_dir, setup_logging,
 )
-from hebrewscribe.outputs import write_atomic
+from hebrewscribe.outputs import clear_temp_file, write_atomic
 from hebrewscribe.models import (
     OPENAI_MODELS, FASTER_WHISPER_MODELS, RECOMMENDED_MODEL,
     KNOWN_MODELS, MODEL_POLICY_VERSION,
@@ -168,25 +168,28 @@ def _probe_output_dir(out_path: Path) -> None:
     """Confirm a transcript can actually be written here. Raises OSError.
 
     Creating the folder is not the same question as being allowed to write in
-    it, and a read-only folder or a full disk answers only the second. Asked
-    before the run rather than after it, because the alternative is finding
-    out once the audio has already been transcribed.
+    it, and a read-only folder answers only the second. Asked before the run
+    rather than after it, because the alternative is finding out once the
+    audio has already been transcribed.
 
     A real file, not ``os.access``: on Windows that reports the permission
-    bits and misses read-only shares, full volumes and folders whose ACLs
-    deny the write.
+    bits and misses read-only shares and folders whose ACLs deny the write.
+    One byte settles whether a file may be created here at all; how much
+    room is left for a transcript is a separate question, and only writing
+    the transcript answers it.
+
+    Removing the probe is also how the writer learns whether this folder
+    lets a file be taken back out of it, which replacing a transcript in one
+    step depends on. A folder that keeps it is written to directly instead.
     """
     probe = out_path / f".hebrewscribe-write-test-{os.getpid()}"
     try:
         with open(probe, "wb") as fh:
             fh.write(b"\0")
     finally:
-        try:
-            probe.unlink()
-        except OSError:
+        if not clear_temp_file(probe):
             # Written but not removable: writing is what the run needs.
-            logger.debug("Could not remove the output-folder probe %s",
-                         probe, exc_info=True)
+            logger.debug("Could not remove the output-folder probe %s", probe)
 
 
 def sync_queue_scrollbar(bar, first: float, last: float, viewport_px: int,

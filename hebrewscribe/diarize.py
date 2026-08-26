@@ -43,7 +43,8 @@ from typing import TYPE_CHECKING, List, Optional
 
 from hebrewscribe.utils import (PHASE_GROUPING_SPEAKERS,
                                 PHASE_IDENTIFYING_SPEAKERS, _bundled_bin,
-                                get_models_dir, is_package_available)
+                                get_models_dir, is_package_available,
+                                run_command)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from hebrewscribe.worker import WorkerHost
@@ -377,8 +378,9 @@ def load_waveform(path: Path, host: Optional["WorkerHost"] = None) -> dict:
     sources through unconverted, so arbitrary WAV shapes arrive here.
     Non-conforming audio is converted with the bundled ffmpeg.
 
-    *host* is optional so the pure-loading tests need none; given one, Cancel
-    and Pause are honoured before a conversion that can take minutes.
+    *host* is optional so the pure-loading tests need none; given one, Pause
+    is honoured before a conversion that can take minutes, and Cancel is
+    honoured throughout it.
     """
     import torch
 
@@ -389,16 +391,24 @@ def load_waveform(path: Path, host: Optional["WorkerHost"] = None) -> dict:
     except (wave.Error, ValueError, EOFError):
         arr = None  # wrong shape or rate → ffmpeg
     if arr is None:
+        on_poll = None
         if host is not None:
-            # The conversion below can run for minutes on a long file, and
-            # nothing else between here and the pipeline hook answers Cancel.
             from hebrewscribe.worker import check_for_cancel, wait_if_paused
             check_for_cancel(host)
             wait_if_paused(host)
+
+            # The conversion below can run for minutes on a long file, so
+            # Cancel is asked between polls and ffmpeg is stopped as soon as
+            # it is pressed; the half-written file is removed with it, in the
+            # finally below. Pause is answered before the start rather than
+            # during: a suspended ffmpeg would hold the source file open for
+            # as long as the pause lasted.
+            def on_poll():
+                check_for_cancel(host)
         tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
         tmp.close()
         try:
-            completed = subprocess.run(
+            completed = run_command(
                 [
                     _bundled_bin("ffmpeg"), "-y", "-i", str(path),
                     "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
@@ -409,6 +419,7 @@ def load_waveform(path: Path, host: Optional["WorkerHost"] = None) -> dict:
                 text=True,
                 errors="replace",
                 timeout=600,
+                on_poll=on_poll,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if completed.returncode != 0:

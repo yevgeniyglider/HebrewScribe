@@ -6,8 +6,9 @@ import logging.handlers
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 logger = logging.getLogger("HebrewScribe")
 
@@ -329,6 +330,64 @@ def is_package_available(module_name: str) -> bool:
     except Exception:
         logger.debug("Unexpected error checking for package %s", module_name, exc_info=True)
         return False
+
+
+def run_command(cmd, *, timeout=None,
+                on_poll: Optional[Callable[[], None]] = None,
+                poll_seconds: float = 0.25, **kwargs):
+    """Run *cmd* to completion and return its CompletedProcess.
+
+    Without *on_poll* this is subprocess.run. With one, the command runs
+    through Popen and *on_poll* is called about four times a second while it
+    works; whatever it raises stops the command, and the child is ended before
+    that exception travels on. That is how a conversion taking minutes answers
+    Cancel in a fraction of a second rather than only when it finishes.
+
+    The waiting happens inside communicate(), which keeps draining stdout and
+    stderr, so a command that prints steadily never fills a pipe and stalls.
+    """
+    if on_poll is None:
+        return subprocess.run(cmd, timeout=timeout, **kwargs)
+    deadline = None if timeout is None else time.monotonic() + timeout
+    on_poll()  # nothing is started for a caller that is already finished
+    proc = subprocess.Popen(cmd, **kwargs)
+    try:
+        while True:
+            wait_for = poll_seconds
+            if deadline is not None:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                wait_for = min(poll_seconds, left)
+            try:
+                stdout, stderr = proc.communicate(timeout=wait_for)
+            except subprocess.TimeoutExpired:
+                pass
+            else:
+                return subprocess.CompletedProcess(cmd, proc.returncode,
+                                                   stdout, stderr)
+            on_poll()
+    except BaseException:
+        _end_process(proc)
+        raise
+
+
+def _end_process(proc) -> None:
+    """Kill *proc* and wait for it, so the files it held are released.
+
+    The commands run this way are single binaries that start no children of
+    their own, so ending the process ends the work. Waiting matters because
+    the caller goes on to delete the file the command was writing.
+    """
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except OSError:
+            logger.debug("Could not stop %s", proc.args, exc_info=True)
+    try:
+        proc.communicate(timeout=5)
+    except Exception:
+        logger.debug("Gave up waiting for %s", proc.args, exc_info=True)
 
 
 def _tool_available(name: str) -> bool:
