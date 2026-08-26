@@ -174,8 +174,14 @@ def _probe_output_dir(out_path: Path) -> None:
     Removing the probe is also how the writer learns whether this folder
     lets a file be taken back out of it, which replacing a transcript in one
     step depends on. A folder that keeps it is written to directly instead.
+
+    The name is fixed rather than per-process, because a folder that keeps
+    every file keeps this one too: one name means one such file however many
+    times the app is opened. Two copies running at once write the same byte
+    and each try to remove it, and a removal that finds it already gone
+    counts as a removal.
     """
-    probe = out_path / f".hebrewscribe-write-test-{os.getpid()}"
+    probe = out_path / ".hebrewscribe-write-test"
     try:
         with open(probe, "wb") as fh:
             fh.write(b"\0")

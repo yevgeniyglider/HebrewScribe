@@ -594,6 +594,20 @@ class TestTheOutputFolderProbe:
         app_mod._probe_output_dir(tmp_path)
         assert list(tmp_path.iterdir()) == []
 
+    def test_the_probe_is_named_the_same_in_every_process(self, tmp_path,
+                                                          monkeypatch):
+        """A folder that keeps every file it is given keeps the probe. A name
+        that varied by process would leave one more of them behind on every
+        launch, in a folder whose owner cannot delete them either."""
+        import hebrewscribe.app as app_mod
+        _grant_create_only(monkeypatch, tmp_path)
+        monkeypatch.setattr(app_mod.os, "getpid", lambda: 1111)
+        app_mod._probe_output_dir(tmp_path)
+        monkeypatch.setattr(app_mod.os, "getpid", lambda: 2222)
+        app_mod._probe_output_dir(tmp_path)
+        left = sorted(p.name for p in tmp_path.iterdir())
+        assert len(left) == 1, left
+
 
 @pytest.mark.usefixtures("forget_folders")
 class TestAFolderThatKeepsEveryFileItIsGiven:
