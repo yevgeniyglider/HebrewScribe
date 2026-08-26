@@ -1832,8 +1832,9 @@ class TranscriberApp(tk.Tk):
 
         The everyday choices read as two sentences that state what will
         happen; each underlined phrase opens a small menu of the
-        alternatives with the trade-off written on each. The technical
-        controls live in two sections that open on demand.
+        alternatives, described in plain words, with a recommended choice
+        marked where the menu has one. The technical controls live in two
+        sections that open on demand.
         """
         _s = self._s
         self._adv_dialog = tk.Toplevel(self)
@@ -1870,9 +1871,11 @@ class TranscriberApp(tk.Tk):
             footer, text="Reset to recommended",
             command=self._reset_to_recommended)
         self._reset_btn.pack(side="left")
+        # The engine and the live-recording opt-in are deliberately outside
+        # this button's reach, so the tooltip names what it does cover.
         ToolTip(self._reset_btn,
-                "Return every setting in this window to the values\n"
-                "HebrewScribe ships with.")
+                "Return the transcription choices in this window to the\n"
+                "values HebrewScribe ships with.")
         # OK closes; changes apply as they are made.
         self._make_button(
             footer, text="    OK    ", variant="primary",
@@ -2559,10 +2562,12 @@ class TranscriberApp(tk.Tk):
             self._adv_canvas.yview_scroll(int(step), "units")
 
     def _reset_to_recommended(self) -> None:
-        """Return every setting in this window to a fresh install's values.
+        """Return the transcription choices here to a fresh install's values.
 
-        Live recording is a feature opt-in rather than a quality setting,
-        and the main window owns language and output folder, so those stay.
+        Three controls stay where the user put them. Live recording is a
+        feature opt-in rather than a quality setting; the transcription
+        engine describes what is installed on this machine; and the main
+        window, not this one, owns language and output folder.
         """
         d = self._CONFIG_DEFAULTS
         self.speed_preset_var.set(d["last_speed_preset"])
