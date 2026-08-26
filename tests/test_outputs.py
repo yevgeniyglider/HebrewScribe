@@ -441,3 +441,30 @@ class TestReplacingATranscriptIsAllOrNothing:
         finally:
             outputs.tempfile.mkstemp = real_mkstemp
         assert seen["dir"] == str(tmp_path)
+
+
+class TestAtomicWritingChangesNoBytes:
+    """Writing through a temporary file must be invisible in the file itself.
+    Path.write_text applies the platform's newline translation; an explicit
+    newline="" on the replacement would have turned every Windows transcript
+    from CRLF to LF without anyone asking."""
+
+    SAMPLE = "line one\nline two\n\nשורה בעברית\n"
+
+    def test_the_bytes_match_the_previous_writer(self, tmp_path):
+        from hebrewscribe.outputs import _write_atomic
+        before = tmp_path / "before.txt"
+        before.write_text(self.SAMPLE, encoding="utf-8")
+        after = tmp_path / "after.txt"
+        _write_atomic(after, self.SAMPLE)
+        assert after.read_bytes() == before.read_bytes()
+
+    def test_srt_bytes_match_too(self, tmp_path):
+        from hebrewscribe import outputs
+        segs = [{"start": 0.0, "end": 1.5, "text": "שלום"},
+                {"start": 1.5, "end": 3.0, "text": "עולם"}]
+        p = tmp_path / "a.srt"
+        outputs.write_srt(p, segs)
+        expected = tmp_path / "expected.srt"
+        expected.write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
+        assert p.read_bytes() == expected.read_bytes()

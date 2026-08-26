@@ -358,6 +358,11 @@ def _read_wave_file(path: Path):
         rate = wf.getframerate()
         if width != 2:
             raise ValueError(f"Unsupported WAV sample width: {width}")
+        # The rate decides whether these frames are usable at all, so it is
+        # asked before they are read: a long file at the wrong rate was
+        # decoded into memory in full and then thrown away for ffmpeg.
+        if rate != 16000:
+            raise ValueError(f"Unsupported WAV sample rate: {rate}")
         frames = wf.readframes(wf.getnframes())
     arr = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
     if nch > 1:
@@ -365,24 +370,31 @@ def _read_wave_file(path: Path):
     return arr, rate
 
 
-def load_waveform(path: Path) -> dict:
+def load_waveform(path: Path, host: Optional["WorkerHost"] = None) -> dict:
     """Load audio as {"waveform": (1, N) float32 tensor, "sample_rate": 16000}.
 
     Must self-guarantee 16 kHz mono float32: preconvert_audio() passes .wav
     sources through unconverted, so arbitrary WAV shapes arrive here.
     Non-conforming audio is converted with the bundled ffmpeg.
+
+    *host* is optional so the pure-loading tests need none; given one, Cancel
+    and Pause are honoured before a conversion that can take minutes.
     """
     import torch
 
     path = Path(path)
     arr = None
     try:
-        arr, rate = _read_wave_file(path)
-        if rate != 16000:
-            arr = None  # wrong rate → ffmpeg
+        arr, _rate = _read_wave_file(path)
     except (wave.Error, ValueError, EOFError):
-        arr = None
+        arr = None  # wrong shape or rate → ffmpeg
     if arr is None:
+        if host is not None:
+            # The conversion below can run for minutes on a long file, and
+            # nothing else between here and the pipeline hook answers Cancel.
+            from hebrewscribe.worker import check_for_cancel, wait_if_paused
+            check_for_cancel(host)
+            wait_if_paused(host)
         tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
         tmp.close()
         try:

@@ -2279,3 +2279,51 @@ class TestValidateAudioFileGate(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWordTimestampsFollowTheSpeakerTurns:
+    """Word timestamps cost 10-30% CPU and are only needed to place speaker
+    labels. Keyed to the option being ticked, a file whose speaker pass had
+    already failed still paid for them and got nothing back."""
+
+    @staticmethod
+    def _opts(**kw):
+        from hebrewscribe.worker import RunOptions
+        base = dict(backend="faster-whisper", model_spec="m", output_dir=".",
+                    language="he", task="transcribe", device="cpu",
+                    compute_type="int8", beam_size=1, vad_filter=False,
+                    condition_on_previous_text=False, batch_size=1,
+                    formats=["txt"], diarize=True, num_speakers=0)
+        base.update(kw)
+        return RunOptions(**base)
+
+    class _Model:
+        def __init__(self, seen):
+            self.seen = seen
+
+        def transcribe(self, path, **kwargs):
+            self.seen.update(kwargs)
+            info = type("I", (), {"duration": 1.0, "language": "he",
+                                  "language_probability": 1.0})()
+            return iter([]), info
+
+    def _run(self, host, **call_kw):
+        from pathlib import Path
+        from hebrewscribe.worker import transcribe_faster
+        seen = {}
+        transcribe_faster(host, self._Model(seen), Path("a.wav"),
+                          self._opts(), **call_kw)
+        return seen
+
+    def test_turns_found_asks_for_word_timestamps(self):
+        host = MockApp()
+        assert self._run(host, word_timestamps=True).get("word_timestamps") is True
+
+    def test_a_failed_speaker_pass_does_not(self):
+        host = MockApp()
+        assert "word_timestamps" not in self._run(host, word_timestamps=False)
+
+    def test_the_option_alone_still_decides_when_nothing_is_passed(self):
+        # The self-test calls transcribe_faster without the argument.
+        host = MockApp()
+        assert self._run(host).get("word_timestamps") is True

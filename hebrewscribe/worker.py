@@ -1072,7 +1072,8 @@ def transcribe_openai(host: WorkerHost, model, file_path: Path, opts: RunOptions
 
 def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions,
                       display_path: Optional[Path] = None,
-                      preview=None) -> dict:
+                      preview=None,
+                      word_timestamps: Optional[bool] = None) -> dict:
     # See transcribe_openai: events carry display_path (the original source
     # file), while file_path may be a pre-converted temp WAV.
     # preview: a _SpeakerPreview when speaker turns are known up front, which
@@ -1090,10 +1091,15 @@ def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions
     }
     if opts.vad_filter:
         kwargs["vad_filter"] = True
-    if opts.diarize:
-        # Word-level speaker assignment needs word timestamps (~10-30% CPU
-        # cost). NOTE: combined with vad_filter, faster-whisper rewrites
-        # segment start/end to the first/last word times.
+    # Word-level speaker assignment needs word timestamps (~10-30% CPU cost).
+    # Keyed to whether there are speaker turns to assign, not to the option
+    # being ticked: a speaker pass that failed leaves nothing to assign, and
+    # the file was paying for the timestamps anyway. NOTE: combined with
+    # vad_filter, faster-whisper rewrites segment start/end to the first/last
+    # word times, so this must stay off when it is not needed.
+    if word_timestamps is None:
+        word_timestamps = opts.diarize
+    if word_timestamps:
         kwargs["word_timestamps"] = True
 
     effective_batch = opts.batch_size
@@ -1201,7 +1207,7 @@ def _diarize_turns(host: WorkerHost, dia_pipeline, audio_path: Path,
                     "speaker identification may use several GB of RAM.")
     waveform = None
     try:
-        waveform = dz.load_waveform(audio_path)
+        waveform = dz.load_waveform(audio_path, host)
         annotation = dz.diarize_waveform(
             dia_pipeline, waveform, host, display_path,
             num_speakers=opts.num_speakers, total_seconds=file_duration)
@@ -1409,7 +1415,8 @@ def _process_one_file(host: WorkerHost, model, opts: RunOptions,
                                    preview=preview)
     else:
         result = transcribe_faster(host, model, audio_path, opts,
-                                   display_path=source_file, preview=preview)
+                                   display_path=source_file, preview=preview,
+                                   word_timestamps=bool(turns))
 
     # An empty turn list is a successful pass that found no speech, and still
     # reports; None means the pass failed and has already warned.

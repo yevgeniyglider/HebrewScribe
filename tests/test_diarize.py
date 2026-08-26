@@ -10,6 +10,7 @@ import importlib.util
 import io
 import os
 import tarfile
+import threading
 import wave as wave_mod
 from pathlib import Path
 
@@ -605,3 +606,91 @@ class TestDiarizeTailPhaseLabel:
         percents = [p.get("percent")
                     for p in self._progress_for([(last, 10, 10)])]
         assert percents == [diarize._HOOK_PHASE_RANGES[last][1]]
+
+
+# ---------------------------------------------------------------------------
+# Loading the waveform: ask the cheap question first, and answer Cancel
+# ---------------------------------------------------------------------------
+
+class TestLoadWaveformStopsEarly:
+    """A wrong-rate WAV was decoded into memory in full and then discarded in
+    favour of ffmpeg, and nothing between there and the pipeline hook
+    answered Cancel."""
+
+    @staticmethod
+    def _wav(path, rate, seconds=1, nch=1):
+        import wave as _wave
+        with _wave.open(str(path), "wb") as wf:
+            wf.setnchannels(nch)
+            wf.setsampwidth(2)
+            wf.setframerate(rate)
+            wf.writeframes(b"\0\0" * rate * seconds * nch)
+        return path
+
+    def test_the_wrong_rate_is_refused_before_the_frames_are_read(self, tmp_path):
+        from hebrewscribe import diarize as dz
+        p = self._wav(tmp_path / "a.wav", 44100)
+        read = []
+        real_open = dz.wave.open
+
+        class _Spy:
+            def __init__(self, wf):
+                self._wf = wf
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                self._wf.close()
+
+            def __getattr__(self, name):
+                if name == "readframes":
+                    read.append(True)
+                return getattr(self._wf, name)
+
+        dz.wave.open = lambda *a, **k: _Spy(real_open(*a, **k))
+        try:
+            with pytest.raises(ValueError):
+                dz._read_wave_file(p)
+        finally:
+            dz.wave.open = real_open
+        assert read == [], "the frames were decoded before the rate was checked"
+
+    def test_the_right_rate_is_still_read(self, tmp_path):
+        from hebrewscribe import diarize as dz
+        p = self._wav(tmp_path / "b.wav", 16000)
+        arr, rate = dz._read_wave_file(p)
+        assert rate == 16000
+        assert len(arr) == 16000
+
+    def test_a_cancel_is_answered_before_the_conversion(self, tmp_path):
+        from hebrewscribe import diarize as dz
+        from hebrewscribe.worker import CancelledByUser
+        p = self._wav(tmp_path / "c.wav", 44100)
+
+        class _Host:
+            cancel_requested = True
+            stop_requested = False
+            pause_event = threading.Event()
+
+            def post_event(self, kind, **payload):
+                pass
+
+        host = _Host()
+        host.pause_event.set()
+        ran = []
+        real_run = dz.subprocess.run
+        dz.subprocess.run = lambda *a, **k: ran.append(True)
+        try:
+            with pytest.raises(CancelledByUser):
+                dz.load_waveform(p, host)
+        finally:
+            dz.subprocess.run = real_run
+        assert ran == [], "ffmpeg ran after the run was cancelled"
+
+    def test_without_a_host_it_still_converts(self, tmp_path):
+        # The pure-loading callers pass no host and must be unaffected.
+        from hebrewscribe import diarize as dz
+        p = self._wav(tmp_path / "d.wav", 16000)
+        out = dz.load_waveform(p)
+        assert out["sample_rate"] == 16000

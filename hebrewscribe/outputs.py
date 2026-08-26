@@ -24,7 +24,10 @@ def _write_atomic(out_path: Path, text: str) -> None:
         dir=str(out_path.parent), prefix=out_path.name + ".", suffix=".part")
     tmp = Path(tmp_name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+        # No newline= argument, so the same translation Path.write_text did:
+        # transcripts keep the line endings of the platform they were made on,
+        # and this change stays invisible in the files themselves.
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
