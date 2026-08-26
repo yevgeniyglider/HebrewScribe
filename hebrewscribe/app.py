@@ -413,7 +413,8 @@ class TranscriberApp(tk.Tk):
         self.diarize_var = tk.BooleanVar(value=self._diarize_enabled_initial(
             self.config_data.get("last_diarize", False), _HAS_PYANNOTE))
         self.num_speakers_var = tk.StringVar(
-            value=str(self.config_data.get("last_num_speakers", 0)))
+            value=self._speakers_within_menu(
+                self.config_data.get("last_num_speakers", 0)))
         _saved_ddev = self.config_data.get("diarize_device", "auto")
         if _saved_ddev not in ("auto", "cpu"):
             _saved_ddev = "auto"
@@ -3236,6 +3237,27 @@ class TranscriberApp(tk.Tk):
                 if self.task_var.get() == "translate"
                 else "keeping the spoken language")
 
+    @classmethod
+    def _speakers_within_menu(cls, value) -> str:
+        """A speaker count the chip menu can actually show, as a string.
+
+        An earlier version took this figure as free text, so a saved config
+        can carry a number this menu does not offer. Left alone, the sentence
+        read it, the menu fell back to "Automatic", and the run used a third
+        answer. Anything out of range comes back as automatic counting, which
+        is the setting that always works.
+        """
+        offered = {v for v, *_ in cls._SPEAKERS_MENU}
+        try:
+            n = int(str(value).strip())
+        except (ValueError, TypeError):
+            return "0"
+        if str(n) not in offered:
+            logger.info("Speaker count %s is outside the offered range; "
+                        "counting speakers automatically instead", n)
+            return "0"
+        return str(n)
+
     def _speakers_phrase(self) -> str:
         """The speaker-count choice as the sentence says it."""
         try:
@@ -3968,14 +3990,12 @@ class TranscriberApp(tk.Tk):
         if self._run_active():
             self._notify_run_busy("failed files can't be retried.")
             return
-        # Reset failed files to Queued — next_file() will pick them up
-        for path_str in failed_paths:
-            self.set_tree_row(path_str, status="Queued", progress_text="")
-            self.file_errors.pop(path_str, None)
-        self.refresh_file_tree()
-        self.update_overall_summary()
+        # The reset happens inside the run, once it is certain to start. A
+        # Start that stops at the settings — no output folder, a declined
+        # download — would otherwise have already thrown away the statuses
+        # and the messages saying what went wrong.
         self.log(f"Retrying {plural(len(failed_paths), 'failed file')}.")
-        self.start_transcription()
+        self.start_transcription(retry_failed=True)
 
     def _copy_file_path(self) -> None:
         """Copy the path(s) of all selected files to the clipboard, one per line."""
@@ -4950,6 +4970,10 @@ class TranscriberApp(tk.Tk):
             return
         with self._queue_lock:
             self.file_paths = [p for p in self.file_paths if p not in selected_paths]
+        # The error goes with the row. Left behind, it keeps "Retry failed"
+        # on screen after a later run in which nothing failed.
+        for path_str in selected_paths:
+            self.file_errors.pop(path_str, None)
         self.refresh_file_tree()
         self._refresh_run_total()
         self.update_overall_summary()
@@ -5236,20 +5260,26 @@ class TranscriberApp(tk.Tk):
             # fatal_error handlers, where the thread may still be tearing down.
             self._update_contextual_banner(worker_finished=True)
 
-    def _requeue_cancelled(self) -> None:
-        """Reset any 'Cancelled' rows back to 'Queued' so they can be re-run."""
+    def _requeue_cancelled(self, include_failed: bool = False) -> None:
+        """Reset 'Cancelled' rows — and on a retry 'Failed' ones — to 'Queued'.
+
+        Called only once the run is known to be starting. A row reset by a
+        Start that then goes nowhere has lost the reason it failed, which is
+        the one thing the user needed to read.
+        """
+        wanted = {"Cancelled", "Failed"} if include_failed else {"Cancelled"}
         changed = False
         for path_str, item_id in list(self.file_items.items()):
             if not self.file_tree.exists(item_id):
                 continue
-            if self.file_tree.item(item_id, "values")[1] == "Cancelled":
+            if self.file_tree.item(item_id, "values")[1] in wanted:
                 self.set_tree_row(path_str, status="Queued", progress_text="")
                 self.file_errors.pop(path_str, None)
                 changed = True
         if changed:
             self.refresh_file_tree()
 
-    def start_transcription(self) -> None:
+    def start_transcription(self, retry_failed: bool = False) -> None:
         opts = self.validate_before_run()
         if not opts:
             return
@@ -5257,7 +5287,7 @@ class TranscriberApp(tk.Tk):
         # Fold any 'Cancelled' rows from a previous run back into the queue so
         # Start re-runs them — otherwise a cancelled file is stranded (re-runnable
         # only by Remove + re-Add) while the summary still counts it as queued.
-        self._requeue_cancelled()
+        self._requeue_cancelled(include_failed=retry_failed)
 
         # Count only Queued files — don't re-process Done/Failed
         counts = self._count_by_status()

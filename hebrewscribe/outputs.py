@@ -1,10 +1,40 @@
 """Output file writers: txt, srt, json."""
 
 import json
+import os
+import tempfile
 from pathlib import Path
 from typing import List, Optional
 
 from hebrewscribe.utils import format_timestamp
+
+
+def _write_atomic(out_path: Path, text: str) -> None:
+    """Write *text* to *out_path*, leaving the old file intact on failure.
+
+    Writing straight to the destination empties it before the first byte of
+    the replacement lands, so a full disk or a lost network share turned
+    "replace the old transcript" into "lose the old transcript". The new text
+    goes to a temporary file in the same folder — the same folder because a
+    rename across volumes is not atomic — and only a completed write is
+    renamed over the original.
+    """
+    out_path = Path(out_path)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(out_path.parent), prefix=out_path.name + ".", suffix=".part")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, out_path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def format_speaker_transcript(segments: List[dict], speakers: dict) -> str:
@@ -58,11 +88,10 @@ def write_txt(out_path: Path, text: str,
     format_speaker_transcript().
     """
     if not speakers or not segments:
-        out_path.write_text(text.strip() + "\n", encoding="utf-8")
+        _write_atomic(out_path, text.strip() + "\n")
         return
-    out_path.write_text(
-        format_speaker_transcript(segments, speakers) + "\n",
-        encoding="utf-8")
+    _write_atomic(out_path,
+                  format_speaker_transcript(segments, speakers) + "\n")
 
 
 def write_srt(out_path: Path, segments: List[dict],
@@ -84,7 +113,7 @@ def write_srt(out_path: Path, segments: List[dict],
         lines.append(f"{format_timestamp(seg['start'])} --> {format_timestamp(seg['end'])}")
         lines.append(text)
         lines.append("")
-    out_path.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
+    _write_atomic(out_path, "\n".join(lines).strip() + "\n")
 
 
 def write_json(out_path: Path, source_file: str, backend: str, model: str,
@@ -118,7 +147,4 @@ def write_json(out_path: Path, source_file: str, backend: str, model: str,
         "meta": {k: v for k, v in result.items()
                  if k not in {"text", "segments", "raw"}},
     }
-    out_path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    _write_atomic(out_path, json.dumps(payload, ensure_ascii=False, indent=2))

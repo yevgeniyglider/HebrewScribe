@@ -562,14 +562,32 @@ def test_retry_failed_when_idle_still_works():
     h = RemoveHarness(["a.wav"], statuses={"a.wav": "Failed"})
     h.file_errors["a.wav"] = "boom"
     started = []
-    h.start_transcription = lambda: started.append(True)
+    h.start_transcription = lambda **kw: started.append(kw)
     h.set_tree_row = lambda path, **kw: None
 
     with patch("hebrewscribe.app.messagebox.showinfo"):
         TranscriberApp._retry_failed(h)
 
-    assert started == [True]
-    assert "a.wav" not in h.file_errors
+    assert started == [{"retry_failed": True}]
+
+
+def test_retry_leaves_the_reason_readable_until_the_run_starts():
+    """Retry asks the run to reset the rows, rather than resetting them
+    itself. A Start that stops at the settings would otherwise already have
+    thrown away the status and the message saying what went wrong."""
+    from hebrewscribe.app import TranscriberApp
+
+    h = RemoveHarness(["a.wav"], statuses={"a.wav": "Failed"})
+    h.file_errors["a.wav"] = "no audio stream"
+    rows = []
+    h.start_transcription = lambda **kw: None      # validation refused the run
+    h.set_tree_row = lambda path, **kw: rows.append((path, kw))
+
+    with patch("hebrewscribe.app.messagebox.showinfo"):
+        TranscriberApp._retry_failed(h)
+
+    assert h.file_errors["a.wav"] == "no audio stream"
+    assert rows == [], "the row was reset before the run was certain to start"
 
 
 # ---------------------------------------------------------------------------
@@ -622,3 +640,33 @@ def test_no_row_is_protected_when_idle():
     with patch("hebrewscribe.app.messagebox.showinfo"):
         h.remove_selected_files()
     assert h.file_paths == ["b.wav"]
+
+
+def test_removing_a_failed_row_takes_its_error_with_it():
+    """file_errors drives the "Retry failed" bar. An entry left behind by a
+    removed row kept that bar on screen after a later run in which nothing
+    failed."""
+    from hebrewscribe.app import TranscriberApp
+
+    h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "Failed",
+                                                    "b.wav": "Done"})
+    h.file_errors["a.wav"] = "no audio stream"
+    h.file_tree.selection_set(h.file_items["a.wav"])
+
+    TranscriberApp.remove_selected_files(h)
+
+    assert "a.wav" not in h.file_paths
+    assert h.file_errors == {}, h.file_errors
+
+
+def test_removing_a_clean_row_leaves_other_errors_alone():
+    from hebrewscribe.app import TranscriberApp
+
+    h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "Failed",
+                                                    "b.wav": "Done"})
+    h.file_errors["a.wav"] = "no audio stream"
+    h.file_tree.selection_set(h.file_items["b.wav"])
+
+    TranscriberApp.remove_selected_files(h)
+
+    assert h.file_errors == {"a.wav": "no audio stream"}

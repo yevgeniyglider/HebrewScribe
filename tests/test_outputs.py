@@ -1,6 +1,7 @@
 """Tests for output writing, JSON format, RunOptions, and write_outputs dispatcher."""
 
 import json
+import pytest
 import tempfile
 import unittest
 from pathlib import Path
@@ -360,3 +361,83 @@ class TestCancelledByUser(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------------
+# A failed write must not destroy the transcript it was replacing
+# ---------------------------------------------------------------------------
+
+class TestReplacingATranscriptIsAllOrNothing:
+    """With "replace the old one" on, the writers opened the destination for
+    truncation before the first byte of the replacement landed — so a full
+    disk or a dropped share turned "replace" into "lose"."""
+
+    def _existing(self, tmp_path, name="a.txt"):
+        p = tmp_path / name
+        p.write_text("the transcript already there\n", encoding="utf-8")
+        return p
+
+    def test_a_failed_txt_write_leaves_the_old_one_intact(self, tmp_path, monkeypatch):
+        from hebrewscribe import outputs
+        p = self._existing(tmp_path)
+
+        def _boom(src, dst):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(outputs.os, "replace", _boom)
+        with pytest.raises(OSError):
+            outputs.write_txt(p, "the new transcript")
+        assert p.read_text(encoding="utf-8") == "the transcript already there\n"
+
+    def test_a_failed_srt_write_leaves_the_old_one_intact(self, tmp_path, monkeypatch):
+        from hebrewscribe import outputs
+        p = self._existing(tmp_path, "a.srt")
+        monkeypatch.setattr(outputs.os, "replace",
+                            lambda *a: (_ for _ in ()).throw(OSError("nope")))
+        with pytest.raises(OSError):
+            outputs.write_srt(p, [{"start": 0.0, "end": 1.0, "text": "hi"}])
+        assert p.read_text(encoding="utf-8") == "the transcript already there\n"
+
+    def test_a_failed_json_write_leaves_the_old_one_intact(self, tmp_path, monkeypatch):
+        from hebrewscribe import outputs
+        p = self._existing(tmp_path, "a.json")
+        monkeypatch.setattr(outputs.os, "replace",
+                            lambda *a: (_ for _ in ()).throw(OSError("nope")))
+        with pytest.raises(OSError):
+            outputs.write_json(p, "src.mp3", "faster-whisper", "m",
+                               {"text": "x", "segments": []})
+        assert p.read_text(encoding="utf-8") == "the transcript already there\n"
+
+    def test_a_failed_write_leaves_no_part_file_behind(self, tmp_path, monkeypatch):
+        from hebrewscribe import outputs
+        p = self._existing(tmp_path)
+        monkeypatch.setattr(outputs.os, "replace",
+                            lambda *a: (_ for _ in ()).throw(OSError("nope")))
+        with pytest.raises(OSError):
+            outputs.write_txt(p, "the new transcript")
+        assert list(tmp_path.glob("*.part")) == []
+
+    def test_a_successful_write_still_replaces(self, tmp_path):
+        from hebrewscribe import outputs
+        p = self._existing(tmp_path)
+        outputs.write_txt(p, "the new transcript")
+        assert p.read_text(encoding="utf-8") == "the new transcript\n"
+        assert list(tmp_path.glob("*.part")) == []
+
+    def test_the_temporary_file_stays_in_the_destination_folder(self, tmp_path):
+        # A rename across volumes is not atomic, so the part file must be a
+        # sibling of the target rather than in the system temp directory.
+        from hebrewscribe import outputs
+        seen = {}
+        real_mkstemp = outputs.tempfile.mkstemp
+
+        def _spy(**kwargs):
+            seen.update(kwargs)
+            return real_mkstemp(**kwargs)
+
+        outputs.tempfile.mkstemp = _spy
+        try:
+            outputs.write_txt(tmp_path / "b.txt", "x")
+        finally:
+            outputs.tempfile.mkstemp = real_mkstemp
+        assert seen["dir"] == str(tmp_path)
