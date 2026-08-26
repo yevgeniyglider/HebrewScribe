@@ -163,6 +163,31 @@ def queue_overflows(first: float, last: float, viewport_px: int) -> bool:
     return hidden_scroll_px(first, last, viewport_px) > QUEUE_OVERFLOW_SLACK_PX
 
 
+def _probe_output_dir(out_path: Path) -> None:
+    """Confirm a transcript can actually be written here. Raises OSError.
+
+    Creating the folder is not the same question as being allowed to write in
+    it, and a read-only folder or a full disk answers only the second. Asked
+    before the run rather than after it, because the alternative is finding
+    out once the audio has already been transcribed.
+
+    A real file, not ``os.access``: on Windows that reports the permission
+    bits and misses read-only shares, full volumes and folders whose ACLs
+    deny the write.
+    """
+    probe = out_path / f".hebrewscribe-write-test-{os.getpid()}"
+    try:
+        with open(probe, "wb") as fh:
+            fh.write(b"\0")
+    finally:
+        try:
+            probe.unlink()
+        except OSError:
+            # Written but not removable: writing is what the run needs.
+            logger.debug("Could not remove the output-folder probe %s",
+                         probe, exc_info=True)
+
+
 def sync_queue_scrollbar(bar, first: float, last: float, viewport_px: int,
                          has_rows: bool = True) -> bool:
     """Track *bar* to the view it reports and show it only while content sits
@@ -350,6 +375,9 @@ class TranscriberApp(tk.Tk):
         # is still queued, which is why it is a set: a file retried after
         # model recovery starts twice and must count once.
         self._run_started_paths: set = set()
+        # Paths handed to the worker but whose row does not say so yet. Held
+        # under _queue_lock, like file_status, and read only by next_file.
+        self._claimed_paths: set = set()
         self._job_wall_start: float = 0.0  # wall-clock start of current job
         # Time the run spent paused. Speed and ETA divide work by elapsed
         # time, so paused time is excluded from every elapsed figure.
@@ -5098,6 +5126,7 @@ class TranscriberApp(tk.Tk):
         # other failure in this method, it is reported as a sentence.
         try:
             out_path.mkdir(parents=True, exist_ok=True)
+            _probe_output_dir(out_path)
         except OSError as e:
             messagebox.showerror(
                 "Cannot write to the output folder",
@@ -5229,6 +5258,8 @@ class TranscriberApp(tk.Tk):
         self._pause_started_at = None
         self._file_paused_starts.clear()
         self._run_started_paths.clear()
+        with self._queue_lock:
+            self._claimed_paths.clear()
         self._current_file_pct = 0.0
         self._current_file_idx = 0
         self._current_file_total = queued_count
@@ -5679,19 +5710,34 @@ class TranscriberApp(tk.Tk):
             self._rec_saved_text = self._rec_text.get("1.0", "end-1c").strip()
 
     def next_file(self) -> Optional[str]:
-        """Return the next Queued file path, or None if none remain.
+        """Claim the next Queued file and return it, or None if none remain.
 
         Called by the worker thread. Reads only plain-Python state
         (file_paths + file_status) under _queue_lock — deliberately no Tk
         calls: a Treeview read from this thread could hit a mid-rebuild
         tree (TclError aborts the batch) or deadlock against a GUI thread
         blocked on the same lock.
+
+        The claim is what stops one file being handed out twice. The row does
+        not read "Running" until the GUI has drained ``file_started``, and a
+        file that fails in well under one 120 ms poll is asked for again
+        before that happens — so the answer is recorded here, at the moment
+        the file is given out, rather than waiting for the display to catch up.
         """
         with self._queue_lock:
             for path_str in self.file_paths:
-                if self.file_status.get(path_str, "Queued") == "Queued":
+                if (self.file_status.get(path_str, "Queued") == "Queued"
+                        and path_str not in self._claimed_paths):
+                    self._claimed_paths.add(path_str)
                     return path_str
             return None
+
+    def _release_claim(self, path_str: Optional[str]) -> None:
+        """Forget a claim once the row itself carries the outcome."""
+        if not path_str:
+            return
+        with self._queue_lock:
+            self._claimed_paths.discard(path_str)
 
     def _ensure_determinate_progress(self) -> None:
         """Switch current-file bar back to determinate if it's pulsing."""
@@ -6182,6 +6228,9 @@ class TranscriberApp(tk.Tk):
             self._file_paused_starts[path_str] = self._paused_now()
             self._run_started_paths.add(path_str)
             self.set_tree_row(path_str, status="Running", progress_text="0%", progress_pct=0.0)
+            # The row now says Running, so file_status alone keeps this file
+            # from being handed out again and the claim has done its job.
+            self._release_claim(path_str)
             # Same RTL base the window title and the queue rows already give
             # this name; without it the card beside them scrambles.
             self.current_file_var.set(bidi_name(payload["name"]))

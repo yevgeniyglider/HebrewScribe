@@ -435,6 +435,7 @@ class _NextFileHost:
         self.file_paths = ["a.mp3", "b.mp3", "c.mp3"]
         self.file_status = {"a.mp3": "Done", "b.mp3": "Queued", "c.mp3": "Queued"}
         self._queue_lock = threading.Lock()
+        self._claimed_paths = set()
         self.file_tree = _ExplodingTree()
 
 
@@ -807,3 +808,52 @@ class TestRefreshModelsReselection:
         host = _RefreshHost(language="fr", selected="gone")
         picked = self._refresh(host, [_OLD_LOCAL, _TURBO_LOCAL])
         assert picked == host.model_combo["values"][0]
+
+
+# ---------------------------------------------------------------------------
+# next_file claims what it hands out
+# ---------------------------------------------------------------------------
+
+class TestNextFileClaimsWhatItHandsOut:
+    """The row does not read "Running" until the GUI has drained
+    file_started, and the poll runs every 120 ms. A file that fails faster
+    than that was still "Queued" when the worker came back for the next one,
+    so the same file was handed out and failed again, several times over."""
+
+    def test_a_file_is_not_handed_out_twice_before_the_row_catches_up(self):
+        from hebrewscribe.app import TranscriberApp
+        host = _NextFileHost()
+        # No GUI drain between the two calls: file_status stays untouched.
+        first = TranscriberApp.next_file(host)
+        second = TranscriberApp.next_file(host)
+        assert first == "b.mp3"
+        assert second == "c.mp3", "the same file was handed out twice"
+
+    def test_the_queue_runs_out_rather_than_repeating(self):
+        from hebrewscribe.app import TranscriberApp
+        host = _NextFileHost()
+        handed = [TranscriberApp.next_file(host) for _ in range(4)]
+        assert handed == ["b.mp3", "c.mp3", None, None]
+
+    def test_releasing_a_claim_puts_a_still_queued_file_back(self):
+        from hebrewscribe.app import TranscriberApp
+        host = _NextFileHost()
+        assert TranscriberApp.next_file(host) == "b.mp3"
+        TranscriberApp._release_claim(host, "b.mp3")
+        # Released while still Queued — a retry after model recovery.
+        assert TranscriberApp.next_file(host) == "b.mp3"
+
+    def test_a_released_claim_defers_to_the_status_map(self):
+        from hebrewscribe.app import TranscriberApp
+        host = _NextFileHost()
+        assert TranscriberApp.next_file(host) == "b.mp3"
+        host.file_status["b.mp3"] = "Running"
+        TranscriberApp._release_claim(host, "b.mp3")
+        assert TranscriberApp.next_file(host) == "c.mp3"
+
+    def test_releasing_nothing_is_harmless(self):
+        from hebrewscribe.app import TranscriberApp
+        host = _NextFileHost()
+        TranscriberApp._release_claim(host, None)
+        TranscriberApp._release_claim(host, "never-claimed.mp3")
+        assert TranscriberApp.next_file(host) == "b.mp3"
