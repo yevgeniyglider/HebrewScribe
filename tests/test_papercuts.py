@@ -585,10 +585,12 @@ if __name__ == "__main__":
 
 class TestEscapeNeverReachesTheRunCancel(unittest.TestCase):
     """<Escape> is bound with bind_all to cancel a running transcription, and
-    the "all" bindtag sits behind every widget in every window. A dialog that
-    closes on Escape without returning "break" therefore also raises the
-    cancel prompt behind itself — and its default button discards the file
-    being transcribed. Every Escape handler in the GUI has to stop the event.
+    the "all" bindtag sits behind every widget in every window. The shortcut
+    ignores a key typed into another window, but it cannot tell one widget of
+    the main window from another: a handler bound there that closes on Escape
+    without returning "break" raises the cancel prompt as well, and its
+    default button discards the file being transcribed. Every Escape handler
+    in the GUI stops the event, wherever it is bound.
     """
 
     @staticmethod
@@ -600,13 +602,47 @@ class TestEscapeNeverReachesTheRunCancel(unittest.TestCase):
         source = Path(app_mod.__file__).read_text(encoding="utf-8")
         return ast.parse(source), ast
 
+    @staticmethod
+    def _scopes_around(tree, ast, target):
+        """The scopes enclosing *target*, innermost first.
+
+        A bare name is resolved through the enclosing defs and then the
+        module, skipping class bodies, and the search below follows the same
+        path: a def of that name written elsewhere in the file is not the one
+        the binding reaches.
+        """
+        chain = []
+
+        def descend(node, enclosing):
+            if node is target:
+                chain.extend(reversed(enclosing))
+                return True
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                 ast.Module)):
+                enclosing = enclosing + [node]
+            return any(descend(child, enclosing)
+                       for child in ast.iter_child_nodes(node))
+
+        descend(tree, [])
+        return chain
+
     @classmethod
-    def _functions_by_name(cls, tree, ast):
-        found = {}
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                found.setdefault(node.name, []).append(node)
-        return found
+    def _defs_in(cls, node, ast):
+        """The defs written in *node*'s own scope, not in one nested inside."""
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                yield child          # its body is a scope of its own
+            elif not isinstance(child, ast.ClassDef):
+                yield from cls._defs_in(child, ast)
+
+    @classmethod
+    def _handler_def(cls, tree, ast, call, name):
+        """The def *name* stands for where *call* is written, or None."""
+        for scope in cls._scopes_around(tree, ast, call):
+            for node in cls._defs_in(scope, ast):
+                if node.name == name:
+                    return node
+        return None
 
     @staticmethod
     def _breaks(node, ast):
@@ -642,7 +678,6 @@ class TestEscapeNeverReachesTheRunCancel(unittest.TestCase):
 
     def test_every_escape_handler_stops_the_event(self):
         tree, ast = self._module()
-        functions = self._functions_by_name(tree, ast)
         for call in self._escape_bindings(tree, ast):
             handler = call.args[1]
             if isinstance(handler, ast.Name):
@@ -651,12 +686,38 @@ class TestEscapeNeverReachesTheRunCancel(unittest.TestCase):
                 name = handler.func.id      # a factory returning the handler
             else:
                 self.fail(f"line {call.lineno}: unrecognised Escape handler")
-            defs = functions.get(name)
-            self.assertTrue(defs, f"line {call.lineno}: no def named {name}")
+            found = self._handler_def(tree, ast, call, name)
+            self.assertIsNotNone(
+                found, f"line {call.lineno}: no def named {name} in scope")
             self.assertTrue(
-                any(self._breaks(d, ast) for d in defs),
+                self._breaks(found, ast),
                 f"line {call.lineno}: {name} does not return \"break\", so "
                 f"bind_all's <Escape> fires too")
+
+    def test_a_namesake_in_another_scope_is_not_the_handler(self):
+        """Names like _dismiss are generic enough to repeat, and a binding is
+        answered by the def in scope where it is written. Reading one from
+        elsewhere in the file would let a leaky handler pass the scan above.
+        """
+        import ast
+        import textwrap
+
+        source = textwrap.dedent('''
+            class App:
+                def close(self):
+                    def _dismiss(event=None):
+                        return "break"
+
+                def open_menu(self):
+                    def _dismiss(event=None):
+                        self.close()
+                    menu.bind("<Escape>", _dismiss)
+        ''')
+        tree = ast.parse(source)
+        call, = self._escape_bindings(tree, ast)
+        found = self._handler_def(tree, ast, call, "_dismiss")
+        self.assertEqual(found.lineno, 8)
+        self.assertFalse(self._breaks(found, ast))
 
     def test_the_shared_dismiss_helper_stops_the_event(self):
         from hebrewscribe.app import TranscriberApp
@@ -795,6 +856,57 @@ class _PauseHost(MockApp):
         return [k for k, _ in self.events]
 
 
+class _DivergentClocks:
+    """A machine whose two clocks disagree about how long the pause lasted.
+
+    time.time() runs on through the blocked interval while the monotonic
+    reading stays put, so the figure that comes back names the clock that
+    measured it.
+    """
+
+    SUSPENDED = 20.0
+
+    def __init__(self):
+        self.wall = 1_000_000.0
+        self._sleeps = 0
+
+    def time(self):
+        return self.wall
+
+    def monotonic(self):
+        return 500.0
+
+    def sleep(self, seconds):
+        self._sleeps += 1
+        if self._sleeps > 100:
+            raise AssertionError("the pause was never released")
+        self.wall += self.SUSPENDED
+
+
+class _ReleasedOnNoticeHost(_PauseHost):
+    """Paused, and released the moment the worker reports the pause."""
+
+    def __init__(self):
+        super().__init__(paused=True)
+
+    def post_event(self, kind, **payload):
+        super().post_event(kind, **payload)
+        if kind == "paused":
+            self.pause_event.set()
+
+
+class _StoppedOnNoticeHost(_PauseHost):
+    """Paused, and asked to stop the moment the worker reports the pause."""
+
+    def __init__(self):
+        super().__init__(paused=True)
+
+    def post_event(self, kind, **payload):
+        super().post_event(kind, **payload)
+        if kind == "paused":
+            self.stop_requested = True
+
+
 class TestAFilesOwnClockIgnoresThePause(unittest.TestCase):
     """The batch clock already subtracts paused time. The per-file speed and
     time-remaining divided by the raw wall clock, so pausing a run left the
@@ -857,6 +969,26 @@ class TestAFilesOwnClockIgnoresThePause(unittest.TestCase):
         _completion_progress(host, Path("a.mp3"), time.time(), 60.0,
                              [{"start": 0.0, "end": 60.0, "text": "x"}], 99.0)
         self.assertGreaterEqual(host.events[-1][1]["elapsed"], 0.0)
+
+    def test_the_pause_is_measured_on_the_clock_it_is_subtracted_from(self):
+        from hebrewscribe import worker
+        clocks = _DivergentClocks()
+        host = _ReleasedOnNoticeHost()
+        with patch.object(worker, "time", clocks):
+            blocked = worker.wait_if_paused(host)
+        self.assertAlmostEqual(
+            blocked, _DivergentClocks.SUSPENDED, places=6,
+            msg="the callers subtract this from a time.time() interval, so it "
+                "has to be measured on time.time() too")
+        self.assertEqual(host.kinds(), ["paused", "resumed"])
+
+    def test_a_pause_that_ends_in_a_stop_is_measured_the_same_way(self):
+        from hebrewscribe import worker
+        clocks = _DivergentClocks()
+        host = _StoppedOnNoticeHost()
+        with patch.object(worker, "time", clocks):
+            blocked = worker.wait_if_paused(host)
+        self.assertAlmostEqual(blocked, _DivergentClocks.SUSPENDED, places=6)
 
 
 class TestBothScrollbarSyncCallSitesArePresent(unittest.TestCase):

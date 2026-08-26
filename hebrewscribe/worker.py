@@ -109,11 +109,15 @@ def wait_if_paused(host: WorkerHost) -> float:
     Returns the seconds spent blocked, so a caller timing its own work can
     take the pause back out again. Speed and time-remaining divide work by
     elapsed time, and a pause is not work.
+
+    Measured on time.time(), the clock every elapsed figure in the app is
+    measured on. Both ends of the subtraction then move together, so the
+    pause comes out exactly as long as the caller's own clock saw it.
     """
     blocked_from = None
     while not host.pause_event.is_set():
         if blocked_from is None:
-            blocked_from = time.monotonic()
+            blocked_from = time.time()
         check_for_cancel(host)
         # "Stop after current" must not be swallowed by the pause. The batch
         # loop breaks on stop_requested right after this returns; the in-file
@@ -127,7 +131,7 @@ def wait_if_paused(host: WorkerHost) -> float:
             # paused time from the elapsed clock and only "resumed" restarts
             # it, so the two events are always posted as a pair.
             host.post_event("resumed")
-            return time.monotonic() - blocked_from
+            return time.time() - blocked_from
         host.post_event("paused")
         time.sleep(0.15)
     # Cancel can land between the last in-loop check and the resume; without
@@ -137,7 +141,7 @@ def wait_if_paused(host: WorkerHost) -> float:
     # Posted on every call, paused or not: the GUI restarts its elapsed clock
     # on "resumed" and nothing else, so this must never become conditional.
     host.post_event("resumed")
-    return 0.0 if blocked_from is None else time.monotonic() - blocked_from
+    return 0.0 if blocked_from is None else time.time() - blocked_from
 
 
 # ---------------------------------------------------------------------------
