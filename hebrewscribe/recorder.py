@@ -432,8 +432,23 @@ class LiveRecorder:
         )
         if _is_hub_id:
             from huggingface_hub import snapshot_download
+
+            from hebrewscribe.worker import make_progress_tqdm
+
             self._event(kind="rec_status", message=f"Downloading model: {_spec}…")
-            model_path = snapshot_download(repo_id=_spec)
+
+            def _report(downloaded, total, _desc):
+                # Percent rather than bytes: this is a one-line status label,
+                # not the batch panel's progress bar.
+                if total:
+                    pct = min(100, int(downloaded * 100 / total))
+                    self._event(kind="rec_status",
+                                message=f"Downloading model: {pct}%…")
+
+            # tqdm_class is required, not cosmetic: huggingface_hub's own bar
+            # writes to sys.stderr, which the packaged app does not have.
+            model_path = snapshot_download(
+                repo_id=_spec, tqdm_class=make_progress_tqdm(_report))
 
         logger.info("Recording: loading model %s (device=%s, compute=%s)",
                      self._model_spec, device, compute_type)

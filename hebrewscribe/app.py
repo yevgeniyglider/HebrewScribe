@@ -5478,6 +5478,12 @@ class TranscriberApp(tk.Tk):
                 parent=self)
             return
 
+        # Dictation needs the same model a batch does, so it asks the same
+        # question before fetching gigabytes. Asked before anything on screen
+        # moves: declining has to leave the window exactly as it was.
+        if not self._confirm_first_download():
+            return
+
         language = self.language_var.get().strip()
         device = self.device_var.get().strip()
         compute_type = self.compute_type_var.get().strip()

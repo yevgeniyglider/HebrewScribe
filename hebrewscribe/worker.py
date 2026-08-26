@@ -674,6 +674,94 @@ def _purge_and_reload(host: WorkerHost, opts: RunOptions):
 # Model loading
 # ---------------------------------------------------------------------------
 
+def make_progress_tqdm(on_progress):
+    """Build the progress class every model download must be given.
+
+    huggingface_hub draws a terminal progress bar unless it is handed one of
+    these, and that bar writes to ``sys.stderr`` — which is ``None`` in the
+    packaged app, where the download then fails instead of running. So every
+    call into ``snapshot_download`` passes ``tqdm_class=`` from here, and the
+    bytes go to *on_progress(downloaded, total, description)* instead of to a
+    console that isn't there.
+
+    The returned class covers the tqdm surface huggingface_hub's ``thread_map``
+    touches: the class-level lock pair, the description setters, and the
+    iterator and context-manager protocols.
+    """
+    progress_lock = threading.Lock()
+
+    class _ProgressTqdm:
+        _lock = progress_lock
+
+        def __init__(self, *args, **kwargs):
+            self.total = kwargs.get("total", 0) or 0
+            self.desc = kwargs.get("desc", "")
+            self.n = kwargs.get("initial", 0) or 0
+            self.pos = kwargs.get("position", 0)
+            self.disable = kwargs.get("disable", False)
+            self._last_post = 0.0
+
+        # --- Class-level lock API required by tqdm.contrib.concurrent ---
+        @classmethod
+        def get_lock(cls):
+            return cls._lock
+
+        @classmethod
+        def set_lock(cls, lock):
+            cls._lock = lock
+
+        # --- Instance methods ---
+        def update(self, n=1):
+            if self.disable:
+                return
+            self.n += n
+            now = time.monotonic()
+            if now - self._last_post < 0.25 and self.n < self.total:
+                return
+            self._last_post = now
+            on_progress(self.n, self.total, self.desc)
+
+        def set_description(self, desc="", refresh=True):
+            self.desc = desc or ""
+
+        def set_description_str(self, desc="", refresh=True):
+            self.desc = desc or ""
+
+        def display(self, msg=None, pos=None):
+            pass
+
+        def moveto(self, n):
+            pass
+
+        def clear(self, nolock=False):
+            pass
+
+        def refresh(self, nolock=False, lock_args=None):
+            pass
+
+        def reset(self, total=None):
+            self.n = 0
+            if total is not None:
+                self.total = total
+
+        def close(self):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            raise StopIteration
+
+    return _ProgressTqdm
+
+
 def load_model(host: WorkerHost, opts: RunOptions):
     """Load a Whisper model. Returns (model, resolved_device)."""
     backend = opts.backend
@@ -789,90 +877,13 @@ def _download_with_progress(host: WorkerHost, repo_id: str) -> str:
     host.post_event("download_start", repo_id=repo_id)
     host.post_event("log", message=f"Downloading model: {repo_id}")
 
-    _progress_lock = threading.Lock()
-
-    class _ProgressTqdm:
-        """Minimal tqdm-compatible class that posts download_progress events.
-
-        Must satisfy the tqdm API surface used by huggingface_hub's
-        thread_map: get_lock/set_lock class methods, set_description,
-        display, moveto, and context-manager protocol.
-        """
-
-        _lock = _progress_lock
-
-        def __init__(self, *args, **kwargs):
-            self.total = kwargs.get("total", 0) or 0
-            self.desc = kwargs.get("desc", "")
-            self.n = kwargs.get("initial", 0) or 0
-            self.pos = kwargs.get("position", 0)
-            self.disable = kwargs.get("disable", False)
-            self._last_post = 0.0
-
-        # --- Class-level lock API required by tqdm.contrib.concurrent ---
-        @classmethod
-        def get_lock(cls):
-            return cls._lock
-
-        @classmethod
-        def set_lock(cls, lock):
-            cls._lock = lock
-
-        # --- Instance methods ---
-        def update(self, n=1):
-            if self.disable:
-                return
-            self.n += n
-            now = time.monotonic()
-            if now - self._last_post < 0.25 and self.n < self.total:
-                return
-            self._last_post = now
-            host.post_event("download_progress",
-                            downloaded=self.n, total=self.total,
-                            file_desc=self.desc)
-
-        def set_description(self, desc="", refresh=True):
-            self.desc = desc or ""
-
-        def set_description_str(self, desc="", refresh=True):
-            self.desc = desc or ""
-
-        def display(self, msg=None, pos=None):
-            pass
-
-        def moveto(self, n):
-            pass
-
-        def clear(self, nolock=False):
-            pass
-
-        def refresh(self, nolock=False, lock_args=None):
-            pass
-
-        def reset(self, total=None):
-            self.n = 0
-            if total is not None:
-                self.total = total
-
-        def close(self):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            self.close()
-
-        def __iter__(self):
-            return self
-
-        def __next__(self):
-            raise StopIteration
-
     local = huggingface_hub.snapshot_download(
         repo_id,
         allow_patterns=_allow,
-        tqdm_class=_ProgressTqdm,
+        tqdm_class=make_progress_tqdm(
+            lambda downloaded, total, desc: host.post_event(
+                "download_progress", downloaded=downloaded, total=total,
+                file_desc=desc)),
     )
     host.post_event("download_done", repo_id=repo_id)
     host.post_event("log", message=f"Download complete: {repo_id}")

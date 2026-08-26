@@ -475,3 +475,131 @@ class TestAddFolderDoesNotBlock:
             app.add_folder()
         assert ask.call_count == 0
         assert thread.call_count == 0
+
+
+# ---------------------------------------------------------------------------
+# Dictation asks before a first download, exactly as a batch does
+# ---------------------------------------------------------------------------
+
+class _DictationStartHarness:
+    """Carries only what _start_recording reads before it builds a recorder."""
+
+    _RUN_BUSY_TITLE = "HebrewScribe is busy"
+
+    def __init__(self, confirm=True):
+        self.worker_thread = _DeadThread()
+        self.confirm = confirm
+        self.confirm_calls = 0
+        self.panels_touched = []
+        self.recorder_built = False
+        self._recorder = None
+        self._recording_locked = False
+        self.model_var = _FakeVar("acme/model [hub]")
+        self.language_var = _FakeVar("he")
+        self.device_var = _FakeVar("auto")
+        self.compute_type_var = _FakeVar("auto")
+        self.model_map = {"acme/model [hub]": "acme/model"}
+        self.record_button = None
+        self.diarize_check = None
+        self._idle_panel = _FakePanel(self, "idle")
+        self._run_details_frame = _FakePanel(self, "run_details")
+        self._recording_panel = _FakePanel(self, "recording")
+        self._run_subtitle = _FakeWidget(text="")
+        self._rec_status_var = _FakeVar("")
+
+    # --- the pieces _start_recording calls into ---
+    def _confirm_first_download(self):
+        self.confirm_calls += 1
+        return self.confirm
+
+    def get_selected_model_spec(self):
+        return self.model_map.get(self.model_var.get(), "")
+
+    def _notify_run_busy(self, clause):
+        self.panels_touched.append(("busy", clause))
+
+    def _widen_for_recording(self):
+        self.panels_touched.append(("widen", None))
+
+    def _set_recording_locked(self, locked):
+        self._recording_locked = locked
+
+    def post_event(self, kind, **payload):
+        pass
+
+
+class _FakeVar:
+    def __init__(self, value=""):
+        self._v = value
+
+    def get(self):
+        return self._v
+
+    def set(self, v):
+        self._v = v
+
+
+class _FakePanel:
+    def __init__(self, owner, name):
+        self.owner = owner
+        self.name = name
+        self._mapped = True
+
+    def winfo_manager(self):
+        return "pack" if self._mapped else ""
+
+    def pack_forget(self):
+        self._mapped = False
+        self.owner.panels_touched.append(("pack_forget", self.name))
+
+    def pack(self, **kwargs):
+        self._mapped = True
+        self.owner.panels_touched.append(("pack", self.name))
+
+
+_DictationStartHarness._start_recording = TranscriberApp._start_recording
+
+
+class TestDictationConfirmsFirstDownload:
+    """Record reaches the same multi-gigabyte download Start does, so it asks
+    the same question first — and asks it before anything on screen moves."""
+
+    def test_declining_leaves_the_window_untouched(self):
+        app = _DictationStartHarness(confirm=False)
+        with patch.object(app_mod, "messagebox") as mb:
+            app._start_recording()
+            assert mb.showerror.call_count == 0
+        assert app.confirm_calls == 1
+        assert app.panels_touched == [], app.panels_touched
+        assert app._recorder is None
+        assert app._recording_locked is False
+
+    def test_accepting_goes_on_to_build_the_recorder(self):
+        app = _DictationStartHarness(confirm=True)
+        built = {}
+
+        class _FakeRecorder:
+            def __init__(self, **kwargs):
+                built.update(kwargs)
+
+            def start(self):
+                built["started"] = True
+
+        import hebrewscribe.recorder as rec_mod
+        with patch.object(rec_mod, "LiveRecorder", _FakeRecorder):
+            app._start_recording()
+
+        assert app.confirm_calls == 1
+        assert built.get("started") is True
+        assert built["model_spec"] == "acme/model"
+        assert app._recording_locked is True
+        assert ("pack", "recording") in app.panels_touched
+
+    def test_no_model_still_refuses_before_asking(self):
+        app = _DictationStartHarness(confirm=True)
+        app.model_map = {}
+        with patch.object(app_mod, "messagebox") as mb:
+            app._start_recording()
+            assert mb.showerror.call_count == 1
+        assert app.confirm_calls == 0
+        assert app.panels_touched == []
