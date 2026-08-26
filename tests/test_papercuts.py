@@ -581,3 +581,202 @@ class TestQueueScrollbarsFollowTheirContent(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEscapeNeverReachesTheRunCancel(unittest.TestCase):
+    """<Escape> is bound with bind_all to cancel a running transcription, and
+    the "all" bindtag sits behind every widget in every window. A dialog that
+    closes on Escape without returning "break" therefore also raises the
+    cancel prompt behind itself — and its default button discards the file
+    being transcribed. Every Escape handler in the GUI has to stop the event.
+    """
+
+    @staticmethod
+    def _module():
+        import ast
+        from pathlib import Path
+
+        import hebrewscribe.app as app_mod
+        source = Path(app_mod.__file__).read_text(encoding="utf-8")
+        return ast.parse(source), ast
+
+    @classmethod
+    def _functions_by_name(cls, tree, ast):
+        found = {}
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                found.setdefault(node.name, []).append(node)
+        return found
+
+    @staticmethod
+    def _breaks(node, ast):
+        return any(
+            isinstance(n, ast.Return)
+            and isinstance(n.value, ast.Constant)
+            and n.value.value == "break"
+            for n in ast.walk(node)
+        )
+
+    def _escape_bindings(self, tree, ast):
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "bind"
+                    and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and node.args[0].value == "<Escape>"):
+                yield node
+
+    def test_at_least_one_escape_binding_is_present(self):
+        # Guards the scan itself: a rename would otherwise make it vacuous.
+        tree, ast = self._module()
+        self.assertGreaterEqual(len(list(self._escape_bindings(tree, ast))), 3)
+
+    def test_no_escape_handler_is_a_bare_lambda(self):
+        tree, ast = self._module()
+        for call in self._escape_bindings(tree, ast):
+            handler = call.args[1] if len(call.args) > 1 else None
+            self.assertNotIsInstance(
+                handler, ast.Lambda,
+                f"line {call.lineno}: a lambda cannot return \"break\"")
+
+    def test_every_escape_handler_stops_the_event(self):
+        tree, ast = self._module()
+        functions = self._functions_by_name(tree, ast)
+        for call in self._escape_bindings(tree, ast):
+            handler = call.args[1]
+            if isinstance(handler, ast.Name):
+                name = handler.id
+            elif isinstance(handler, ast.Call) and isinstance(handler.func, ast.Name):
+                name = handler.func.id      # a factory returning the handler
+            else:
+                self.fail(f"line {call.lineno}: unrecognised Escape handler")
+            defs = functions.get(name)
+            self.assertTrue(defs, f"line {call.lineno}: no def named {name}")
+            self.assertTrue(
+                any(self._breaks(d, ast) for d in defs),
+                f"line {call.lineno}: {name} does not return \"break\", so "
+                f"bind_all's <Escape> fires too")
+
+    def test_the_shared_dismiss_helper_stops_the_event(self):
+        from hebrewscribe.app import TranscriberApp
+
+        class _Dlg:
+            def __init__(self):
+                self.bindings = {}
+                self.protocols = {}
+
+            def bind(self, seq, func):
+                self.bindings[seq] = func
+
+            def protocol(self, name, func):
+                self.protocols[name] = func
+
+        calls = []
+        dlg = _Dlg()
+        TranscriberApp._bind_dialog_dismiss(object(), dlg, lambda: calls.append(1))
+        for seq in ("<Escape>", "<Return>"):
+            self.assertEqual(dlg.bindings[seq](), "break")
+        self.assertIn("WM_DELETE_WINDOW", dlg.protocols)
+        dlg.protocols["WM_DELETE_WINDOW"]()
+        self.assertEqual(len(calls), 3)
+
+
+class _FakeTree:
+    def __init__(self, rows, xview, yview, width, height):
+        self._rows = rows
+        self._xview = xview
+        self._yview = yview
+        self._width = width
+        self._height = height
+
+    def get_children(self):
+        return tuple(range(self._rows))
+
+    def xview(self):
+        return self._xview
+
+    def yview(self):
+        return self._yview
+
+    def winfo_width(self):
+        return self._width
+
+    def winfo_height(self):
+        return self._height
+
+
+class TestAnEmptyQueueCarriesNoScrollbar(unittest.TestCase):
+    """A run narrows the queue panel, so the columns really do overflow it and
+    the bar is right to appear. Clearing the queue afterwards changes no view
+    fraction, so nothing used to take the bar away again — leaving a scrollbar
+    on an empty list for the rest of the session.
+    """
+
+    def test_overflow_with_rows_still_shows_the_bar(self):
+        from hebrewscribe.app import sync_queue_scrollbar
+        bar = _FakeBar()
+        self.assertTrue(sync_queue_scrollbar(bar, 0.0, 0.9149, 606, has_rows=True))
+        self.assertIs(bar.shown, True)
+
+    def test_the_same_overflow_with_no_rows_does_not(self):
+        from hebrewscribe.app import sync_queue_scrollbar
+        bar = _FakeBar()
+        self.assertFalse(sync_queue_scrollbar(bar, 0.0, 0.9149, 606, has_rows=False))
+        self.assertIs(bar.shown, False)
+
+    def test_the_thumb_is_still_set_when_the_bar_is_hidden(self):
+        # A bar that comes back must already sit in the right place.
+        from hebrewscribe.app import sync_queue_scrollbar
+        bar = _FakeBar()
+        sync_queue_scrollbar(bar, 0.0, 0.9149, 606, has_rows=False)
+        self.assertEqual(bar.fractions, (0.0, 0.9149))
+
+    def test_has_rows_defaults_to_true(self):
+        from hebrewscribe.app import sync_queue_scrollbar
+        bar = _FakeBar()
+        self.assertTrue(sync_queue_scrollbar(bar, 0.0, 0.9149, 606))
+
+
+class TestQueueBarsAreReDecidedTogether(unittest.TestCase):
+    """sync_queue_bars is the one owner: emptying the queue and resizing the
+    panel both reach it, and neither fires a scroll command on its own."""
+
+    @staticmethod
+    def _app(rows, xview=(0.0, 0.9149), yview=(0.0, 1.0), width=606, height=510):
+        from hebrewscribe.app import TranscriberApp
+
+        class _App:
+            sync_queue_bars = TranscriberApp.sync_queue_bars
+
+        app = _App()
+        app.file_tree = _FakeTree(rows, xview, yview, width, height)
+        app._queue_hsb = _FakeBar()
+        app._queue_vsb = _FakeBar()
+        return app
+
+    def test_an_emptied_queue_hides_both_bars(self):
+        app = self._app(rows=0, yview=(0.0, 0.5))
+        app.sync_queue_bars()
+        self.assertIs(app._queue_hsb.shown, False)
+        self.assertIs(app._queue_vsb.shown, False)
+
+    def test_a_narrowed_panel_with_rows_shows_the_horizontal_bar(self):
+        app = self._app(rows=1)
+        app.sync_queue_bars()
+        self.assertIs(app._queue_hsb.shown, True)
+        self.assertIs(app._queue_vsb.shown, False)
+
+    def test_rows_beyond_the_view_show_the_vertical_bar(self):
+        app = self._app(rows=30, xview=(0.0, 1.0), yview=(0.0, 0.5))
+        app.sync_queue_bars()
+        self.assertIs(app._queue_hsb.shown, False)
+        self.assertIs(app._queue_vsb.shown, True)
+
+    def test_it_survives_being_called_before_the_tree_exists(self):
+        from hebrewscribe.app import TranscriberApp
+
+        class _App:
+            sync_queue_bars = TranscriberApp.sync_queue_bars
+
+        TranscriberApp.sync_queue_bars(_App())   # must not raise

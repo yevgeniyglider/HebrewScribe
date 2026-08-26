@@ -163,15 +163,21 @@ def queue_overflows(first: float, last: float, viewport_px: int) -> bool:
     return hidden_scroll_px(first, last, viewport_px) > QUEUE_OVERFLOW_SLACK_PX
 
 
-def sync_queue_scrollbar(bar, first: float, last: float, viewport_px: int) -> bool:
+def sync_queue_scrollbar(bar, first: float, last: float, viewport_px: int,
+                         has_rows: bool = True) -> bool:
     """Track *bar* to the view it reports and show it only while content sits
     outside that view. Returns whether the bar is now shown.
 
     The thumb is set either way, so a bar that comes back is already in the
     right place.
+
+    An empty queue never carries a bar. The columns can add up to more than
+    the panel gives them — a running batch narrows that panel — and the view
+    fractions go on reporting that overflow after the last row is gone, when
+    there is nothing left to scroll to.
     """
     bar.set(first, last)
-    shown = queue_overflows(first, last, viewport_px)
+    shown = bool(has_rows) and queue_overflows(first, last, viewport_px)
     if shown:
         bar.grid()
     else:
@@ -607,15 +613,14 @@ class TranscriberApp(tk.Tk):
             close_btn = self._make_button(btn_frame, text="Close", command=dlg.destroy)
             close_btn.pack(side="right")
 
-            def _on_dismiss(_event=None):
+            def _on_dismiss():
                 self._crash_dialog_shown = False
                 dlg.destroy()
 
             # Route every dismissal path (Escape, window close, Close button)
             # through _on_dismiss so the guard flag is always reset — otherwise
             # dismissing with Escape suppresses all later crash dialogs.
-            dlg.bind("<Escape>", _on_dismiss)
-            dlg.protocol("WM_DELETE_WINDOW", _on_dismiss)
+            self._bind_dialog_dismiss(dlg, _on_dismiss)
             close_btn.config(command=_on_dismiss)
 
             # Center on parent
@@ -980,6 +985,10 @@ class TranscriberApp(tk.Tk):
         )
         tree_vsb = ttk.Scrollbar(tree_container, orient="vertical", command=self.file_tree.yview)
         tree_hsb = ttk.Scrollbar(tree_container, orient="horizontal", command=self.file_tree.xview)
+        # Held so the pair can be re-decided together, from anything that
+        # changes the queue or the room it has.
+        self._queue_hsb = tree_hsb
+        self._queue_vsb = tree_vsb
 
         # Both bars auto-hide: a permanent thumb spanning its whole trough is
         # dead chrome. Each answers to hidden pixels rather than to the
@@ -987,7 +996,8 @@ class TranscriberApp(tk.Tk):
         # its bar away.
         def _on_tree_xscroll(first, last):
             sync_queue_scrollbar(tree_hsb, first, last,
-                                 self.file_tree.winfo_width())
+                                 self.file_tree.winfo_width(),
+                                 has_rows=bool(self.file_tree.get_children()))
         self.file_tree.configure(xscrollcommand=_on_tree_xscroll)
 
         # Headings anchored to match their cells; fixed-vocabulary columns
@@ -1041,13 +1051,17 @@ class TranscriberApp(tk.Tk):
         # Redraw on scroll and resize
         def _on_tree_scroll(first, last):
             sync_queue_scrollbar(tree_vsb, first, last,
-                                 self.file_tree.winfo_height())
+                                 self.file_tree.winfo_height(),
+                                 has_rows=bool(self.file_tree.get_children()))
             self._redraw_tree_progress()
         self.file_tree.configure(yscrollcommand=_on_tree_scroll)
 
         def _on_tree_resize(_e=None):
             self._redraw_tree_progress()
             self._reelide_tree_names()
+            # The panel narrows when a run starts and widens when it ends;
+            # neither moves the view, so neither fires a scroll command.
+            self.sync_queue_bars()
         self.file_tree.bind("<Configure>", lambda e: self.after(50, _on_tree_resize))
         # Column drag-resizes don't fire <Configure>; catch the release.
         self.file_tree.bind("<ButtonRelease-1>",
@@ -1635,9 +1649,18 @@ class TranscriberApp(tk.Tk):
         self._make_button(row, text="Cancel", command=lambda: _finish("cancel")
                           ).pack(side="left")
 
+        # Escape and Return answer differently here, so this dialog wires its
+        # own keys rather than using _bind_dialog_dismiss — but it owes the
+        # same "break": <Escape> is bound with bind_all to cancel a run.
+        def _key(action):
+            def _handler(_event=None) -> str:
+                _finish(action)
+                return "break"
+            return _handler
+
         dlg.protocol("WM_DELETE_WINDOW", lambda: _finish("cancel"))
-        dlg.bind("<Escape>", lambda e: _finish("cancel"))
-        dlg.bind("<Return>", lambda e: _finish("download"))
+        dlg.bind("<Escape>", _key("cancel"))
+        dlg.bind("<Return>", _key("download"))
         self._center_dialog(dlg)
         self.wait_window(dlg)
 
@@ -1701,6 +1724,29 @@ class TranscriberApp(tk.Tk):
         """Return 'rtl' if current language is Hebrew, else 'ltr'."""
         lang = self.language_var.get().strip()
         return "rtl" if lang == "he" else "ltr"
+
+    def sync_queue_bars(self) -> None:
+        """Re-decide both queue scrollbars from the view as it stands now.
+
+        The scroll commands fire only when Tk's own view fractions change, and
+        two things that should hide a bar do not change them: removing the
+        last row, and the panel resizing around unchanged columns. One owner
+        for the pair, called from both.
+        """
+        tree = getattr(self, "file_tree", None)
+        hsb = getattr(self, "_queue_hsb", None)
+        vsb = getattr(self, "_queue_vsb", None)
+        if tree is None or hsb is None or vsb is None:
+            return
+        try:
+            has_rows = bool(tree.get_children())
+            sync_queue_scrollbar(hsb, *tree.xview(), tree.winfo_width(),
+                                 has_rows=has_rows)
+            sync_queue_scrollbar(vsb, *tree.yview(), tree.winfo_height(),
+                                 has_rows=has_rows)
+        except tk.TclError:
+            # A destroyed or mid-rebuild tree: the next call settles it.
+            logger.debug("Queue scrollbar sync skipped", exc_info=True)
 
     def _bind_dialog_dismiss(self, dlg, dismiss) -> None:
         """Wire every way of closing *dlg* to one call.
@@ -2357,7 +2403,11 @@ class TranscriberApp(tk.Tk):
             menu.focus_force()
         except tk.TclError:
             pass
-        menu.bind("<Escape>", lambda e: self._close_chip_menu())
+        def _dismiss_menu(_event=None) -> str:
+            self._close_chip_menu()
+            return "break"          # or bind_all's <Escape> also fires
+
+        menu.bind("<Escape>", _dismiss_menu)
 
     def _close_chip_menu(self) -> None:
         """Dismiss the open chip menu, if any."""
@@ -4725,6 +4775,9 @@ class TranscriberApp(tk.Tk):
             self.file_status.update(new_status)
         self._update_empty_state()
         self._redraw_tree_progress()
+        # Rows changed: emptying the queue moves no view fraction, so the
+        # bars have to be asked again rather than waiting for a scroll.
+        self.sync_queue_bars()
 
     def set_tree_row(self, path_str: str, status: Optional[str] = None,
                      progress_text: Optional[str] = None, duration_text: Optional[str] = None,
@@ -6901,8 +6954,7 @@ class TranscriberApp(tk.Tk):
         _lic_link.bind("<Leave>", lambda e: _lic_link.configure(foreground=C.ACCENT))
         ok_btn = self._make_button(frame, text="OK", command=dlg.destroy)
         ok_btn.pack(pady=(18, 0))
-        dlg.bind("<Escape>", lambda e: dlg.destroy())
-        dlg.bind("<Return>", lambda e: dlg.destroy())
+        self._bind_dialog_dismiss(dlg, dlg.destroy)
         self._center_dialog(dlg)
 
     def save_config_from_ui(self) -> None:
