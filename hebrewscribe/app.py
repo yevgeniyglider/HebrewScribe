@@ -16,7 +16,7 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 from hebrewscribe.utils import (
     AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, LANGUAGE_DISPLAY, OUTPUT_FORMATS,
     PHASE_IDENTIFYING_SPEAKERS, SYSTEM_FONT, bidi_name, plural, shorten,
-    load_json, save_json, is_package_available,
+    load_json, save_json, is_package_installed,
     ffmpeg_available, probe_duration_seconds, _open_path, download_percent,
     format_hms, get_log_dir, setup_logging,
 )
@@ -55,17 +55,10 @@ except (ImportError, OSError):
 # an explicit user opt-in via the env var is respected.
 os.environ.setdefault("PYANNOTE_METRICS_ENABLED", "false")
 
-# Cheap metadata probe, deliberately NOT a real import: pyannote.audio pulls
-# torch, which would add seconds to every launch of the bundled app. A
-# present-but-broken install surfaces at batch start via the worker's
-# degrade-to-no-labels path.
-import importlib.util as _importlib_util
-try:
-    # find_spec("pyannote.audio") imports the parent package, which raises
-    # ModuleNotFoundError when pyannote is absent entirely.
-    _HAS_PYANNOTE = _importlib_util.find_spec("pyannote.audio") is not None
-except (ImportError, ValueError):
-    _HAS_PYANNOTE = False
+# Located, not imported: pyannote.audio pulls torch, which would add seconds
+# to every launch of the bundled app. A present-but-broken install surfaces at
+# batch start via the worker's degrade-to-no-labels path.
+_HAS_PYANNOTE = is_package_installed("pyannote.audio")
 
 APP_TITLE = "HebrewScribe"
 
@@ -280,6 +273,12 @@ def _classify_log_phase(message: str, current_phase: str) -> tuple:
 class TranscriberApp(tk.Tk):
     def __init__(self):
         super().__init__()
+        # Held back until it has something to show; _reveal() puts it on
+        # screen at the end of this method. This has to stay above the icon
+        # below: setting the icon is what first puts the window on screen, at
+        # Tk's own default size, and the size and widgets set here only reach
+        # it at the first idle cycle, which is after this method returns.
+        self.withdraw()
         self.title(APP_TITLE)
 
         # Set window icon (title bar + taskbar)
@@ -521,8 +520,9 @@ class TranscriberApp(tk.Tk):
         self._taskbar = TaskbarProgress()
         self.after(500, lambda: self._taskbar.bind(self))
 
-        # Detect GPU/device at startup (deferred to avoid slowing init)
-        self.after(600, self._detect_device_info)
+        # Detect GPU/device at startup, off the main thread: the first read
+        # imports torch, which takes seconds the window would spend still.
+        self.after(600, self._start_device_detection)
 
         # Keyboard shortcuts
         self.bind_all("<Control-Return>", self._on_ctrl_enter)
@@ -542,6 +542,26 @@ class TranscriberApp(tk.Tk):
         # Auto-refresh model list when window regains focus (debounced)
         self._last_focus_refresh: float = 0.0
         self.bind("<FocusIn>", self._on_focus_in)
+
+        self._reveal()
+
+    def _reveal(self) -> None:
+        """Put the built window on screen.
+
+        Called last, once every control has its value: showing the window
+        earlier would only map it, because nothing between here and the main
+        loop draws, leaving a blank frame on screen instead of a hidden one.
+        Aqua does not always hand a window raised from withdrawn the focus,
+        which is why the app asks for it: this runs once, at launch, when
+        being the front window is what the user just asked for.
+        """
+        self.deiconify()
+        self.lift()
+        if sys.platform == "darwin":
+            try:
+                self.focus_force()
+            except tk.TclError:
+                logger.debug("Could not focus the window on reveal", exc_info=True)
 
     # --- Font constants for typographic hierarchy ---
     FONT_SECTION = (SYSTEM_FONT, _fs(13), "bold")
@@ -4579,12 +4599,20 @@ class TranscriberApp(tk.Tk):
             self.speed_preset_var.set(detected)
 
     def _populate_backends(self) -> None:
+        """Fill the engine list from what is on the path.
+
+        Located, not imported: importing an engine costs seconds, because it
+        loads the native libraries it transcribes with, and this runs while
+        the window is still waiting to be drawn. The engine is imported where
+        it is used — by the worker thread at Start, and by Run test, which is
+        the check that reports an engine that is present but cannot load.
+        """
         backends = []
-        if is_package_available("whisper"):
+        if is_package_installed("whisper"):
             backends.append("openai-whisper")
-        if is_package_available("faster_whisper"):
+        if is_package_installed("faster_whisper"):
             backends.append("faster-whisper")
-        # Neither engine importable: keep both listed so the combobox is not
+        # Neither engine present: keep both listed so the combobox is not
         # empty, but remember it so _check_readiness can say so instead of
         # letting Start fail with an ImportError traceback mid-run.
         self._no_engine_installed = not backends
@@ -5583,6 +5611,25 @@ class TranscriberApp(tk.Tk):
 
     # --- GPU / device info ---
 
+    def _start_device_detection(self) -> None:
+        """Read the device once the import it needs has been paid for.
+
+        Naming the device means importing torch, seconds of it the first
+        time, and the window would hold still for all of them. The thread
+        does nothing but that import and then says so on the event queue;
+        the answer itself is composed where every other one is, on the main
+        thread, by which point the import is no longer the expensive part.
+        """
+        def _warm() -> None:
+            try:
+                import torch  # noqa: F401 — imported here so the read is cheap
+            except Exception:
+                # Absent or broken: _detect_device_info reports CPU mode.
+                logger.debug("torch unavailable for device detection", exc_info=True)
+            self.post_event("device_probe_ready")
+
+        threading.Thread(target=_warm, name="device-probe", daemon=True).start()
+
     def _detect_device_info(self) -> None:
         """Detect GPU/device and set device_info_var. Safe to call on any platform."""
         try:
@@ -6306,6 +6353,8 @@ class TranscriberApp(tk.Tk):
             self.file_durations[path_str] = dur
             self.set_tree_row(path_str, duration_text=format_hms(dur))
             self._update_batch_duration_summary()
+        elif kind == "device_probe_ready":
+            self._detect_device_info()
         elif kind == "folder_scan_done":
             self._update_add_button_state()
             found = payload.get("files") or []
@@ -7279,6 +7328,33 @@ def _enable_dpi_awareness() -> None:
         pass  # non-critical; app just stays bitmap-scaled
 
 
+def _report_startup_failure() -> None:
+    """Tell the user the app could not open, and where the reason is written.
+
+    Runs when there is no window to attach to, so it builds a throwaway root
+    of its own. Every step is optional: if the display cannot be reached at
+    all, the log file is the whole report.
+    """
+    try:
+        root = tk.Tk()
+        root.title(APP_TITLE)
+        # Left on screen, small and empty: a dialog anchored to a hidden
+        # window is itself hidden on some platforms, and this is the one
+        # message that has to be seen.
+        root.geometry("320x120")
+        try:
+            messagebox.showerror(
+                APP_TITLE,
+                f"{APP_TITLE} could not open.\n\n"
+                f"The reason was written to:\n{get_log_dir()}",
+                parent=root,
+            )
+        finally:
+            root.destroy()
+    except Exception:
+        logger.debug("Could not show the startup failure message", exc_info=True)
+
+
 def main() -> None:
     setup_logging()
     _enable_dpi_awareness()
@@ -7307,7 +7383,15 @@ def main() -> None:
 
     threading.excepthook = _thread_excepthook
 
-    app = TranscriberApp()
+    try:
+        app = TranscriberApp()
+    except Exception:
+        # The window is built hidden and shown only once it is complete, so
+        # without this a failure here would end the launch with nothing on
+        # screen at all.
+        logger.critical("HebrewScribe could not start", exc_info=True)
+        _report_startup_failure()
+        raise
     app.mainloop()
 
 

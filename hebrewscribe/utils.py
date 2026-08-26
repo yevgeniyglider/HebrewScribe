@@ -1,5 +1,6 @@
 """Pure utility functions: formatting, paths, config I/O, ffmpeg helpers."""
 
+import importlib.util
 import json
 import logging
 import logging.handlers
@@ -355,6 +356,14 @@ def save_json(path: Path, payload) -> None:
 
 
 def is_package_available(module_name: str) -> bool:
+    """Report whether *module_name* imports, by importing it.
+
+    This is the strict answer: a package whose files are present but whose
+    native libraries fail to load reports False, which is why the second
+    clause is a bare Exception — a broken binary raises OSError, not
+    ImportError. It costs whatever the import costs, seconds for a
+    transcription engine, so keep it off any path a window is waiting on.
+    """
     try:
         __import__(module_name)
         return True
@@ -362,6 +371,26 @@ def is_package_available(module_name: str) -> bool:
         return False
     except Exception:
         logger.debug("Unexpected error checking for package %s", module_name, exc_info=True)
+        return False
+
+
+def is_package_installed(module_name: str) -> bool:
+    """Report whether *module_name* can be located, without executing it.
+
+    Milliseconds where is_package_available takes seconds, because nothing is
+    imported. It answers the weaker question — the package is on the path, not
+    that it works — so use it where the answer only decides what to show, and
+    leave the strict check to the code that actually needs the package.
+
+    A dotted name imports its parent package, which raises when the parent is
+    absent; a name that resolves to no loader raises ValueError.
+    """
+    try:
+        return importlib.util.find_spec(module_name) is not None
+    except (ImportError, ValueError):
+        return False
+    except Exception:
+        logger.debug("Unexpected error locating package %s", module_name, exc_info=True)
         return False
 
 

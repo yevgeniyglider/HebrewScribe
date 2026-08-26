@@ -1239,3 +1239,173 @@ class TestRetryRefreshesTheCountsItChanged(unittest.TestCase):
         app._requeue_cancelled()
         self.assertEqual(app.calls, [])
         self.assertEqual(app.file_errors, {"a.mp3": "boom"})
+
+
+class _StartupSource(unittest.TestCase):
+    """Base for the checks that read app.py's own source."""
+
+    @classmethod
+    def setUpClass(cls):
+        import ast
+        source = Path(__file__).resolve().parent.parent / "hebrewscribe" / "app.py"
+        cls.tree = ast.parse(source.read_text(encoding="utf-8"))
+        cls.ast = ast
+        cls.init = cls._function(cls.tree, "TranscriberApp", "__init__")
+
+    @staticmethod
+    def _function(tree, class_name, func_name):
+        import ast
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef) and node.name == class_name:
+                for child in node.body:
+                    if isinstance(child, ast.FunctionDef) and child.name == func_name:
+                        return child
+        raise AssertionError(f"{class_name}.{func_name} not found")
+
+    def _self_calls(self, func, name):
+        return [node for node in self.ast.walk(func)
+                if isinstance(node, self.ast.Call)
+                and isinstance(node.func, self.ast.Attribute)
+                and node.func.attr == name]
+
+
+class TestTheWindowArrivesBuilt(_StartupSource):
+    """The window is held back until it has its size and its widgets."""
+
+    def test_it_is_hidden_before_the_icon_puts_it_on_screen(self):
+        # Setting the icon is what first maps the window, at Tk's own default
+        # size. A withdraw below that line would come too late to hide it.
+        withdraws = self._self_calls(self.init, "withdraw")
+        icons = self._self_calls(self.init, "iconbitmap")
+        self.assertTrue(withdraws, "__init__ never withdraws the window")
+        self.assertTrue(icons, "__init__ never sets the window icon")
+        self.assertLess(min(w.lineno for w in withdraws),
+                        min(i.lineno for i in icons))
+
+    def test_it_is_revealed_by_the_last_thing_init_does(self):
+        last = self.init.body[-1]
+        self.assertIsInstance(last, self.ast.Expr)
+        self.assertIsInstance(last.value, self.ast.Call)
+        self.assertEqual(last.value.func.attr, "_reveal")
+
+    def test_a_launch_that_fails_still_says_so(self):
+        # The window is built hidden, so an exception during construction
+        # would otherwise leave the packaged app with nothing on screen.
+        main = next(node for node in self.tree.body
+                    if isinstance(node, self.ast.FunctionDef) and node.name == "main")
+        handlers = [node for node in self.ast.walk(main)
+                    if isinstance(node, self.ast.Try)]
+        reported = [node for node in self.ast.walk(main)
+                    if isinstance(node, self.ast.Call)
+                    and isinstance(node.func, self.ast.Name)
+                    and node.func.id == "_report_startup_failure"]
+        self.assertTrue(handlers, "main() constructs the app unguarded")
+        self.assertTrue(reported, "a failed launch reports nothing")
+
+
+class TestNoEngineIsImportedToListIt(_StartupSource):
+    """Listing an engine locates it; importing it is left to its user."""
+
+    def test_populate_backends_never_imports(self):
+        populate = self._function(self.tree, "TranscriberApp", "_populate_backends")
+        probes = {node.func.id for node in self.ast.walk(populate)
+                  if isinstance(node, self.ast.Call)
+                  and isinstance(node.func, self.ast.Name)}
+        self.assertIn("is_package_installed", probes)
+        self.assertNotIn("is_package_available", probes)
+
+    def test_app_py_does_not_import_a_package_to_check_for_it(self):
+        names = {node.id for node in self.ast.walk(self.tree)
+                 if isinstance(node, self.ast.Name)}
+        self.assertNotIn("is_package_available", names)
+
+
+class TestBackendListing(unittest.TestCase):
+    """What _populate_backends puts in the combobox, and what it remembers."""
+
+    class _Combo(dict):
+        pass
+
+    class _Var:
+        def __init__(self):
+            self.value = None
+
+        def set(self, value):
+            self.value = value
+
+    def _app(self, present, last_backend=""):
+        app = types.SimpleNamespace()
+        app.backend_combo = self._Combo()
+        app.backend_var = self._Var()
+        app.config_data = {"last_backend": last_backend}
+        self._present = present
+        return app
+
+    @contextlib.contextmanager
+    def _probe(self):
+        from hebrewscribe import app as app_module
+        original = app_module.is_package_installed
+        app_module.is_package_installed = lambda name: name in self._present
+        try:
+            yield
+        finally:
+            app_module.is_package_installed = original
+
+    def _run(self, app):
+        from hebrewscribe.app import TranscriberApp
+        with self._probe():
+            TranscriberApp._populate_backends(app)
+
+    def test_only_the_engines_present_are_offered(self):
+        app = self._app({"faster_whisper"})
+        self._run(app)
+        self.assertEqual(app.backend_combo["values"], ["faster-whisper"])
+        self.assertEqual(app.backend_var.value, "faster-whisper")
+        self.assertFalse(app._no_engine_installed)
+
+    def test_a_saved_choice_is_honoured_when_it_is_still_there(self):
+        app = self._app({"whisper", "faster_whisper"}, last_backend="faster-whisper")
+        self._run(app)
+        self.assertEqual(app.backend_var.value, "faster-whisper")
+
+    def test_neither_present_leaves_both_listed_and_is_remembered(self):
+        # The combobox is never empty; readiness reports the absence instead.
+        app = self._app(set())
+        self._run(app)
+        self.assertEqual(app.backend_combo["values"],
+                         ["faster-whisper", "openai-whisper"])
+        self.assertTrue(app._no_engine_installed)
+
+
+class TestTheDeviceIsReadOffTheMainThread(unittest.TestCase):
+    """Naming the device imports torch, which the window must not wait for."""
+
+    def test_the_probe_reports_back_on_the_event_queue(self):
+        from hebrewscribe.app import TranscriberApp
+        app = types.SimpleNamespace(posted=[])
+        app.post_event = lambda kind, **payload: app.posted.append(kind)
+        started = []
+        real_thread = threading.Thread
+
+        def _record(*args, **kwargs):
+            thread = real_thread(*args, **kwargs)
+            started.append(thread)
+            return thread
+
+        with patch("hebrewscribe.app.threading.Thread", _record):
+            TranscriberApp._start_device_detection(app)
+        self.assertEqual(len(started), 1)
+        self.assertTrue(started[0].daemon, "the probe would outlive the window")
+        started[0].join(timeout=60)
+        self.assertFalse(started[0].is_alive())
+        self.assertEqual(app.posted, ["device_probe_ready"])
+
+    def test_the_answer_is_composed_when_that_event_arrives(self):
+        import ast
+        source = Path(__file__).resolve().parent.parent / "hebrewscribe" / "app.py"
+        handler = _StartupSource._function(
+            ast.parse(source.read_text(encoding="utf-8")),
+            "TranscriberApp", "_handle_event")
+        kinds = {node.value for node in ast.walk(handler)
+                 if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+        self.assertIn("device_probe_ready", kinds)
