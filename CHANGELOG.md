@@ -1,5 +1,70 @@
 # Changelog
 
+## 2.3.1 — 2026-08-26
+
+A quicker start, and a round of fixes to transcripts, the file list and
+live dictation.
+
+### Improved
+
+- HebrewScribe opens about twice as quickly, and the window arrives
+  complete rather than as an empty frame that fills in.
+- Settings and "Check this computer" wait for live recording to finish,
+  as they already did for a transcription, and live recording and
+  transcription now wait for "Check this computer" in turn.
+- Turning live recording off asks first when the dictated text has not
+  been saved.
+- Quitting with dictated text unsaved brings that text back on screen
+  before asking, so the warning points at something you can see.
+- Live recording says when the microphone has stopped sending audio, and
+  says so again as soon as it comes back.
+- Stopping live recording says when a sentence is still being
+  transcribed, and adds it to the text a moment later.
+- Speaker identification starts sooner on audio it has to convert, and a
+  file it could not run on skips the extra timing work it would need. Its
+  speed reading leaves out any time the run spent paused.
+
+### Fixed
+
+- Replacing a transcript keeps the earlier one when the write cannot
+  finish, so a full disk or a disconnected drive leaves it in place.
+- Pressing Escape closes the window in front of you and leaves a
+  transcription running behind it alone.
+- The file list shows a scrollbar only while part of the list is out of
+  view. After a run, and after clearing the list, it goes away again.
+- Speed and time remaining for the file being transcribed stay accurate
+  across a pause, as the figures for the whole batch already did.
+- A folder that cannot be written to is reported before the audio is
+  transcribed.
+- A file that fails the moment it starts is attempted once.
+- Live recording downloads a model it does not already have.
+- A problem with the microphone stays on screen when live recording
+  stops.
+- Live recording asks before downloading a model for the first time and
+  names its size, as transcription does — whichever engine the model
+  list was built for.
+- A model download shows its progress once the size of the whole
+  model is known, so the figure is measured against all of it.
+- Cancel takes effect while speakers are being identified, including
+  while audio is being converted for them — on a long recording that
+  conversion is most of the wait.
+- "Retry failed" keeps each failure's reason on screen until the retry
+  starts, so a run that stops at the settings leaves it there to read.
+- Removing a file takes its error with it, so "Retry failed" appears
+  only after a run in which something did fail.
+- Removing a file the run has already picked up is refused, so no file is
+  transcribed with no row left to show it.
+- The message about microphone permission names the settings this
+  computer has.
+- A model download that fails partway reports why.
+- Transcripts save to a shared folder that allows files to be added but
+  not removed.
+- A transcript whose name is very long is written.
+- Saving dictated text over an existing file keeps that file when the
+  write cannot finish.
+- A speaker count set in an older version is kept, and the menu beside
+  the sentence agrees with it.
+
 ## 2.3.0 — 2026-08-25
 
 A redesigned Settings window, and the app says more about what it is doing
