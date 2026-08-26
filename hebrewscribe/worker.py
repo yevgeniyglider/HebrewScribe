@@ -103,9 +103,17 @@ def check_for_cancel(host: WorkerHost) -> None:
         raise CancelledByUser("Cancelled by user.")
 
 
-def wait_if_paused(host: WorkerHost) -> None:
-    """Block until the host's pause_event is set. Check for cancel while waiting."""
+def wait_if_paused(host: WorkerHost) -> float:
+    """Block until the host's pause_event is set. Check for cancel while waiting.
+
+    Returns the seconds spent blocked, so a caller timing its own work can
+    take the pause back out again. Speed and time-remaining divide work by
+    elapsed time, and a pause is not work.
+    """
+    blocked_from = None
     while not host.pause_event.is_set():
+        if blocked_from is None:
+            blocked_from = time.monotonic()
         check_for_cancel(host)
         # "Stop after current" must not be swallowed by the pause. The batch
         # loop breaks on stop_requested right after this returns; the in-file
@@ -119,14 +127,17 @@ def wait_if_paused(host: WorkerHost) -> None:
             # paused time from the elapsed clock and only "resumed" restarts
             # it, so the two events are always posted as a pair.
             host.post_event("resumed")
-            return
+            return time.monotonic() - blocked_from
         host.post_event("paused")
         time.sleep(0.15)
     # Cancel can land between the last in-loop check and the resume; without
     # this, "Cancel" pressed while paused let the worker start (and
     # preconvert) the next file before taking effect.
     check_for_cancel(host)
+    # Posted on every call, paused or not: the GUI restarts its elapsed clock
+    # on "resumed" and nothing else, so this must never become conditional.
     host.post_event("resumed")
+    return 0.0 if blocked_from is None else time.monotonic() - blocked_from
 
 
 # ---------------------------------------------------------------------------
@@ -978,9 +989,14 @@ def _normalize_segment(seg, from_dict: bool = False) -> dict:
 
 def _completion_progress(host: WorkerHost, file_path: Path,
                          start_wall: float, total_seconds,
-                         segments: list) -> None:
-    """Emit the final 100% progress event after transcription."""
-    elapsed = time.time() - start_wall
+                         segments: list, paused_seconds: float = 0.0) -> None:
+    """Emit the final 100% progress event after transcription.
+
+    *paused_seconds* is time the file spent waiting on Pause, which is not
+    time it spent transcribing — the same subtraction the GUI's own clock
+    makes for the batch.
+    """
+    elapsed = max(0.0, time.time() - start_wall - paused_seconds)
     processed = segments[-1]["end"] if segments else 0.0
     speed = (processed / elapsed) if elapsed > 0 else None
     final_total = total_seconds or processed
@@ -1093,6 +1109,7 @@ def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions
     total_seconds = getattr(info, "duration", None) or probe_duration_seconds(file_path)
     start_wall = time.time()
     last_emit = start_wall
+    paused_seconds = 0.0
     segments = []
     texts = []
 
@@ -1103,7 +1120,7 @@ def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions
 
     for seg in segments_iter:
         check_for_cancel(host)
-        wait_if_paused(host)
+        paused_seconds += wait_if_paused(host)
 
         normed = _normalize_segment(seg, from_dict=False)
         texts.append(normed["text"])
@@ -1118,7 +1135,7 @@ def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions
         if now - last_emit >= _PROGRESS_THROTTLE_SEC:
             processed_seconds = float(seg.end)
             percent = (processed_seconds / total_seconds * 100.0) if total_seconds and total_seconds > 0 else 0.0
-            elapsed = now - start_wall
+            elapsed = max(0.0, now - start_wall - paused_seconds)
             speed = (processed_seconds / elapsed) if elapsed > 0 else None
             eta = ((total_seconds - processed_seconds) / speed) if (speed and total_seconds and speed > 0) else None
             _emit_progress(host, display_path, "Transcribing",
@@ -1126,7 +1143,8 @@ def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions
                            processed_seconds, total_seconds)
             last_emit = now
 
-    _completion_progress(host, display_path, start_wall, total_seconds, segments)
+    _completion_progress(host, display_path, start_wall, total_seconds, segments,
+                         paused_seconds)
 
     return {
         "text": " ".join([t for t in texts if t]).strip(),

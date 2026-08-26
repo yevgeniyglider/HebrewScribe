@@ -11,7 +11,9 @@ Communication with the GUI happens through an event callback.
 import collections
 import logging
 import queue
+import sys
 import threading
+import time
 from typing import Callable, Optional
 
 import numpy as np
@@ -23,8 +25,30 @@ logger = logging.getLogger("HebrewScribe")
 # Audio constants
 SAMPLE_RATE = 16000
 CHUNK_SAMPLES = 512  # 32ms at 16kHz — required by Silero VAD
+
+# How long the microphone may deliver nothing before the panel stops claiming
+# to be listening. Chunks arrive every 32 ms, so this is a long silence by the
+# stream's own standards and never fires on an ordinary pause in speech.
+MIC_STALL_SECONDS = 4.0
+# How long Stop waits for each worker thread. Long enough for a segment
+# already being transcribed; a timeout is reported, never passed over.
+STOP_JOIN_SECONDS = 5.0
 MAX_SPEECH_SECONDS = 30  # Force-transcribe if speech exceeds this
 MIN_SPEECH_SECONDS = 0.3  # Ignore segments shorter than this
+
+
+def privacy_settings_name() -> str:
+    """Where this platform keeps microphone permission, in its own words.
+
+    Named per platform because the sentence is read by someone about to go
+    looking for the setting, and sending a Windows user to "System Settings"
+    sends them somewhere that does not exist.
+    """
+    if sys.platform == "darwin":
+        return "System Settings"
+    if sys.platform == "win32":
+        return "Windows Settings, under Privacy & security"
+    return "your system settings"
 
 
 class LiveRecorder:
@@ -79,6 +103,11 @@ class LiveRecorder:
         # finishes second posts it.
         self._mic_ready = threading.Event()
         self._model_ready = threading.Event()
+
+        # Watchdog state for a microphone that stops delivering. None until
+        # the stream opens, so nothing is reported before it ever ran.
+        self._mic_last_chunk: Optional[float] = None
+        self._mic_stall_reported = False
 
         self._vad_thread: Optional[threading.Thread] = None
         self._transcribe_thread: Optional[threading.Thread] = None
@@ -150,6 +179,12 @@ class LiveRecorder:
         wait=False skips joining the worker threads — used on window close,
         where joining on the Tk main thread would freeze the closing GUI
         (the threads are daemons; process exit reaps them).
+
+        A join that times out is reported rather than passed over. The
+        transcriber can still be working through the last utterance, and
+        rec_stopped hands the panel back to the user — who would otherwise
+        copy or save a transcript one sentence short of what they said, with
+        that sentence appearing a moment later.
         """
         if not self._recording:
             return
@@ -165,15 +200,24 @@ class LiveRecorder:
         # queue ahead of that flush and drop the user's last sentence.
         self._audio_queue.put(None)
 
+        timed_out = False
         if wait:
             for t in (self._vad_thread, self._transcribe_thread):
                 if t is not None and t.is_alive():
-                    t.join(timeout=5.0)
+                    t.join(timeout=STOP_JOIN_SECONDS)
+                    if t.is_alive():
+                        timed_out = True
+                        logger.warning("Recorder thread %s still running after "
+                                       "%.0f s", t.name, STOP_JOIN_SECONDS)
 
         self._recording = False
+        if timed_out:
+            self._event(kind="rec_status",
+                        message="Still finishing the last sentence — it will "
+                                "appear here shortly.")
         if not self._ended.is_set():
             self._ended.set()
-            self._event(kind="rec_stopped")
+            self._event(kind="rec_stopped", finished=not timed_out)
 
     # ------------------------------------------------------------------
     # Audio capture (runs in sounddevice's own callback thread)
@@ -185,6 +229,25 @@ class LiveRecorder:
             logger.debug("sounddevice status: %s", status)
         # Copy data — sounddevice reuses the buffer
         self._audio_queue.put(indata[:, 0].copy())
+
+    def _check_for_stalled_mic(self) -> None:
+        """Say so when the microphone has stopped delivering audio.
+
+        Reported once per stall and withdrawn as soon as a chunk arrives, so
+        a device that comes back needs no restart. The session is left running
+        deliberately: the usual cause is a device unplugged for a moment, and
+        ending the session would throw away the text already dictated.
+        """
+        if self._mic_last_chunk is None or self._mic_stall_reported:
+            return
+        if time.monotonic() - self._mic_last_chunk < MIC_STALL_SECONDS:
+            return
+        self._mic_stall_reported = True
+        logger.warning("No audio from the microphone for %.0f s",
+                       MIC_STALL_SECONDS)
+        self._event(kind="rec_error",
+                    message="The microphone has stopped sending audio. Check "
+                            "that it is still connected, then speak again.")
 
     # ------------------------------------------------------------------
     # VAD thread: detect speech boundaries, accumulate speech buffer
@@ -232,7 +295,14 @@ class LiveRecorder:
                 try:
                     chunk = self._audio_queue.get(timeout=0.5)
                 except queue.Empty:
+                    # A microphone unplugged mid-session stops delivering
+                    # without raising anything, and the panel went on saying
+                    # "speak now" over a stream that had gone quiet for good.
+                    self._check_for_stalled_mic()
                     continue
+
+                self._mic_last_chunk = time.monotonic()
+                self._mic_stall_reported = False
 
                 if chunk is None:
                     break
@@ -336,11 +406,15 @@ class LiveRecorder:
                 callback=self._audio_callback,
             )
             self._stream.start()
+            # The watchdog clock starts with the stream, not with the session:
+            # model loading can take a minute and delivers no audio.
+            self._mic_last_chunk = time.monotonic()
+            self._mic_stall_reported = False
         except sd.PortAudioError as e:
             raise RuntimeError(
                 f"Could not open microphone: {e}\n\n"
                 "Check that a microphone is connected and that HebrewScribe "
-                "has microphone permission in System Settings."
+                f"has microphone permission in {privacy_settings_name()}."
             ) from e
 
     # ------------------------------------------------------------------

@@ -217,3 +217,111 @@ def test_progress_class_reports_bytes_without_a_console():
         sys.stderr = real_stderr
 
     assert seen == [(4, 4, "model.bin")]
+
+
+# ---------------------------------------------------------------------------
+# A microphone that stops delivering, and a Stop that outlasts its join
+# ---------------------------------------------------------------------------
+
+def test_a_stalled_microphone_is_reported_once():
+    """An unplugged device stops delivering without raising, and the panel
+    went on saying "speak now" over a stream that had gone quiet for good."""
+    import time as _time
+
+    from hebrewscribe import recorder as R
+
+    sink = _EventSink()
+    rec = _make_recorder(sink)
+    rec._mic_last_chunk = _time.monotonic() - (R.MIC_STALL_SECONDS + 1)
+    rec._check_for_stalled_mic()
+    rec._check_for_stalled_mic()          # still stalled: no second complaint
+    errors = [p["message"] for k, p in sink.events if k == "rec_error"]
+    assert len(errors) == 1, errors
+    assert "microphone" in errors[0].lower()
+
+
+def test_a_stall_is_not_reported_before_the_stream_opens():
+    sink = _EventSink()
+    rec = _make_recorder(sink)
+    assert rec._mic_last_chunk is None
+    rec._check_for_stalled_mic()
+    assert [k for k, _ in sink.events] == []
+
+
+def test_a_brief_gap_is_not_a_stall():
+    import time as _time
+    sink = _EventSink()
+    rec = _make_recorder(sink)
+    rec._mic_last_chunk = _time.monotonic()
+    rec._check_for_stalled_mic()
+    assert [k for k, _ in sink.events] == []
+
+
+def test_a_recovered_microphone_can_be_reported_again():
+    import time as _time
+
+    from hebrewscribe import recorder as R
+
+    sink = _EventSink()
+    rec = _make_recorder(sink)
+    rec._mic_last_chunk = _time.monotonic() - (R.MIC_STALL_SECONDS + 1)
+    rec._check_for_stalled_mic()
+    # A chunk arrives: the VAD loop clears the flag and restarts the clock.
+    rec._mic_last_chunk = _time.monotonic()
+    rec._mic_stall_reported = False
+    rec._mic_last_chunk = _time.monotonic() - (R.MIC_STALL_SECONDS + 1)
+    rec._check_for_stalled_mic()
+    assert len([k for k, _ in sink.events if k == "rec_error"]) == 2
+
+
+class _StuckThread:
+    name = "rec-transcribe"
+
+    def is_alive(self):
+        return True
+
+    def join(self, timeout=None):
+        return None
+
+
+def test_stop_says_so_when_a_thread_outlasts_its_join():
+    """Stop hands the panel back to the user, who may copy or save at once.
+    A transcriber still working on the last sentence has to be announced."""
+    sink = _EventSink()
+    rec = _make_recorder(sink)
+    rec._recording = True
+    rec._vad_thread = None
+    rec._transcribe_thread = _StuckThread()
+    rec.stop(wait=True)
+    kinds = sink.kinds()
+    assert "rec_status" in kinds
+    statuses = [p["message"] for k, p in sink.events if k == "rec_status"]
+    assert any("last sentence" in m for m in statuses), statuses
+    stopped = [p for k, p in sink.events if k == "rec_stopped"]
+    assert stopped and stopped[0].get("finished") is False
+
+
+def test_a_clean_stop_reports_itself_finished():
+    sink = _EventSink()
+    rec = _make_recorder(sink)
+    rec._recording = True
+    rec._vad_thread = None
+    rec._transcribe_thread = None
+    rec.stop(wait=True)
+    stopped = [p for k, p in sink.events if k == "rec_stopped"]
+    assert stopped and stopped[0].get("finished") is True
+    assert [p["message"] for k, p in sink.events if k == "rec_status"] == []
+
+
+def test_the_permission_hint_names_this_platform():
+    import sys as _sys
+
+    from hebrewscribe.recorder import privacy_settings_name
+
+    name = privacy_settings_name()
+    assert name
+    if _sys.platform == "win32":
+        assert "System Settings" not in name
+        assert "Windows" in name
+    elif _sys.platform == "darwin":
+        assert "System Settings" in name

@@ -1488,6 +1488,10 @@ class TranscriberApp(tk.Tk):
             ):
                 return
         if self._unsaved_dictation():
+            # Starting a transcription puts the run panel over the dictation
+            # pane, so this warning could name text the user could not see.
+            # Show it again before asking, so "Cancel" leads somewhere.
+            self._show_recording_panel()
             if not messagebox.askyesno(
                 "Quit?",
                 "The dictated text has not been saved and will be lost. "
@@ -2728,6 +2732,20 @@ class TranscriberApp(tk.Tk):
         else:
             messagebox.showinfo(self._RUN_BUSY_TITLE, message, parent=self)
 
+    _RECORDING_BUSY_TITLE = "Dictation in progress"
+
+    def _notify_recording_busy(self, what: str) -> None:
+        """Explain that dictation holds the microphone, in one wording.
+
+        The sibling of _notify_run_busy, and kept beside it for the same
+        reason: a control refused in both states must not invent a second
+        sentence for either of them.
+        """
+        messagebox.showinfo(
+            self._RECORDING_BUSY_TITLE,
+            f"Dictation is running, so {what} Stop dictation first.",
+            parent=self)
+
     def _open_advanced_dialog(self) -> None:
         """Show the Settings dialog sized to its content, centered on parent."""
         # Settings are snapshotted into RunOptions when a run starts, so edits
@@ -2737,6 +2755,11 @@ class TranscriberApp(tk.Tk):
             self._notify_run_busy(
                 "the settings can't be changed — this run already "
                 "has its settings.")
+            return
+        # Dictation holds the microphone and a loaded model of its own, and
+        # the engine and device choices in here are read when it starts.
+        if self._recording_active():
+            self._notify_recording_busy("the settings can't be changed.")
             return
         # A model may have been downloaded since the dialog was built.
         self._update_model_dir_button_state()
@@ -2793,6 +2816,11 @@ class TranscriberApp(tk.Tk):
         """Launch the self-test on a background thread."""
         if self._run_active():
             self._notify_run_busy("the self-test can't start.")
+            return
+        # It loads a second engine and transcribes on the same device the
+        # recorder is already using, which stalls the live transcript.
+        if self._recording_active():
+            self._notify_recording_busy("the check can't start.")
             return
 
         self._selftest_btn.configure(state="disabled", text="\u231b Checking\u2026")
@@ -5572,12 +5600,7 @@ class TranscriberApp(tk.Tk):
         device = self.device_var.get().strip()
         compute_type = self.compute_type_var.get().strip()
 
-        # Show recording panel
-        if self._idle_panel.winfo_manager():
-            self._idle_panel.pack_forget()
-        if self._run_details_frame.winfo_manager():
-            self._run_details_frame.pack_forget()
-        self._recording_panel.pack(fill="both", expand=True)
+        self._show_recording_panel()
         self._widen_for_recording()
 
         # Update button appearance
@@ -5614,6 +5637,15 @@ class TranscriberApp(tk.Tk):
             self._recorder = None
             self._set_recording_locked(False)
             raise
+
+    def _show_recording_panel(self) -> None:
+        """Bring the dictation pane to the front of the right-hand panel."""
+        if self._idle_panel.winfo_manager():
+            self._idle_panel.pack_forget()
+        if self._run_details_frame.winfo_manager():
+            self._run_details_frame.pack_forget()
+        if not self._recording_panel.winfo_manager():
+            self._recording_panel.pack(fill="both", expand=True)
 
     def _set_recording_locked(self, locked: bool) -> None:
         """Freeze/unfreeze every control that must not be used while dictating.

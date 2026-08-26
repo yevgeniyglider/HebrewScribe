@@ -503,7 +503,8 @@ class _DictationStartHarness:
         self.diarize_check = None
         self._idle_panel = _FakePanel(self, "idle")
         self._run_details_frame = _FakePanel(self, "run_details")
-        self._recording_panel = _FakePanel(self, "recording")
+        # Not on screen until dictation starts, as in the real window.
+        self._recording_panel = _FakePanel(self, "recording", mapped=False)
         self._run_subtitle = _FakeWidget(text="")
         self._rec_status_var = _FakeVar("")
 
@@ -520,6 +521,8 @@ class _DictationStartHarness:
 
     def _widen_for_recording(self):
         self.panels_touched.append(("widen", None))
+
+    _show_recording_panel = TranscriberApp._show_recording_panel
 
     def _set_recording_locked(self, locked):
         self._recording_locked = locked
@@ -540,10 +543,10 @@ class _FakeVar:
 
 
 class _FakePanel:
-    def __init__(self, owner, name):
+    def __init__(self, owner, name, mapped=True):
         self.owner = owner
         self.name = name
-        self._mapped = True
+        self._mapped = mapped
 
     def winfo_manager(self):
         return "pack" if self._mapped else ""
@@ -602,4 +605,87 @@ class TestDictationConfirmsFirstDownload:
             app._start_recording()
             assert mb.showerror.call_count == 1
         assert app.confirm_calls == 0
+        assert app.panels_touched == []
+
+
+# ---------------------------------------------------------------------------
+# Dictation holds the microphone, and says so
+# ---------------------------------------------------------------------------
+
+class _RecordingBusyHarness:
+    _RECORDING_BUSY_TITLE = TranscriberApp._RECORDING_BUSY_TITLE
+    _notify_recording_busy = TranscriberApp._notify_recording_busy
+
+    def __init__(self, recording=True):
+        self.recording = recording
+        self.opened = False
+
+    def _run_active(self):
+        return False
+
+    def _recording_active(self):
+        return self.recording
+
+    # Everything _open_advanced_dialog would go on to touch.
+    def _update_model_dir_button_state(self):
+        self.opened = True
+
+    def _notify_run_busy(self, what, defer=False):
+        raise AssertionError("wrong state reported")
+
+
+class TestDictationRefusesTheSettingsAndTheCheck:
+    """The settings dialog carries the engine and device dictation is already
+    using, and the check loads a second engine onto that same device. Both are
+    refused during a run; both must be refused during dictation too."""
+
+    def test_settings_are_refused_while_dictating(self):
+        app = _RecordingBusyHarness(recording=True)
+        shown = []
+        with patch.object(app_mod.messagebox, "showinfo",
+                          side_effect=lambda t, m, **k: shown.append((t, m))):
+            TranscriberApp._open_advanced_dialog(app)
+        assert app.opened is False
+        assert shown and shown[0][0] == TranscriberApp._RECORDING_BUSY_TITLE
+        assert "Dictation is running" in shown[0][1]
+        assert "Stop dictation first" in shown[0][1]
+
+    def test_the_refusal_names_its_parent_window(self):
+        app = _RecordingBusyHarness(recording=True)
+        seen = {}
+        with patch.object(app_mod.messagebox, "showinfo",
+                          side_effect=lambda t, m, **k: seen.update(k)):
+            app._notify_recording_busy("the check can't start.")
+        assert seen.get("parent") is app
+
+    def test_the_two_busy_states_do_not_share_a_title(self):
+        assert (TranscriberApp._RECORDING_BUSY_TITLE
+                != TranscriberApp._RUN_BUSY_TITLE)
+
+
+class TestTheQuitPromptPointsAtVisibleText:
+    """Starting a transcription puts the run panel over the dictation pane, so
+    the unsaved-text warning could name text the user could not see."""
+
+    class _Harness:
+        _show_recording_panel = TranscriberApp._show_recording_panel
+
+        def __init__(self):
+            self.shown = []
+            self._idle_panel = _FakePanel(self, "idle", mapped=False)
+            self._run_details_frame = _FakePanel(self, "run_details", mapped=True)
+            self._recording_panel = _FakePanel(self, "recording", mapped=False)
+            self.panels_touched = []
+
+    def test_showing_the_pane_takes_the_run_panel_down(self):
+        app = self._Harness()
+        app._show_recording_panel()
+        assert ("pack_forget", "run_details") in app.panels_touched
+        assert ("pack", "recording") in app.panels_touched
+
+    def test_showing_it_twice_does_not_pack_it_twice(self):
+        app = self._Harness()
+        app._show_recording_panel()
+        app.panels_touched.clear()
+        app._show_recording_panel()
         assert app.panels_touched == []

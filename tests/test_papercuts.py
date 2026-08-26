@@ -780,3 +780,85 @@ class TestQueueBarsAreReDecidedTogether(unittest.TestCase):
             sync_queue_bars = TranscriberApp.sync_queue_bars
 
         TranscriberApp.sync_queue_bars(_App())   # must not raise
+
+
+class _PauseHost:
+    """A WorkerHost slice: a pause_event a test can hold down."""
+
+    def __init__(self, paused=False, stop=False):
+        self.pause_event = threading.Event()
+        if not paused:
+            self.pause_event.set()
+        self.cancel_requested = False
+        self.stop_requested = stop
+        self.events = []
+
+    def post_event(self, kind, **payload):
+        self.events.append((kind, payload))
+
+    def kinds(self):
+        return [k for k, _ in self.events]
+
+
+class TestAFilesOwnClockIgnoresThePause(unittest.TestCase):
+    """The batch clock already subtracts paused time. The per-file speed and
+    time-remaining divided by the raw wall clock, so pausing a run left the
+    file it was on reporting a speed it never ran at."""
+
+    def test_an_unpaused_wait_costs_nothing(self):
+        from hebrewscribe.worker import wait_if_paused
+        host = _PauseHost(paused=False)
+        self.assertEqual(wait_if_paused(host), 0.0)
+
+    def test_a_pause_reports_how_long_it_blocked(self):
+        from hebrewscribe.worker import wait_if_paused
+        host = _PauseHost(paused=True)
+        release = threading.Timer(0.35, host.pause_event.set)
+        release.start()
+        try:
+            blocked = wait_if_paused(host)
+        finally:
+            release.cancel()
+        self.assertGreaterEqual(blocked, 0.3)
+        self.assertLess(blocked, 5.0)
+        self.assertIn("paused", host.kinds())
+        self.assertIn("resumed", host.kinds())
+
+    def test_stop_during_a_pause_still_reports_its_time(self):
+        from hebrewscribe.worker import wait_if_paused
+        host = _PauseHost(paused=True, stop=True)
+        blocked = wait_if_paused(host)
+        self.assertGreaterEqual(blocked, 0.0)
+        # paused/resumed are posted as a pair, so the GUI clock stays balanced.
+        self.assertEqual(host.kinds().count("resumed"), 1)
+
+    def test_the_final_figure_leaves_the_pause_out(self):
+        from hebrewscribe.worker import _completion_progress
+        from pathlib import Path
+        segments = [{"start": 0.0, "end": 60.0, "text": "x"}]
+
+        unpaused = _PauseHost()
+        _completion_progress(unpaused, Path("a.mp3"),
+                             time.time() - 30.0, 60.0, segments, 0.0)
+        paused = _PauseHost()
+        _completion_progress(paused, Path("a.mp3"),
+                             time.time() - 50.0, 60.0, segments, 20.0)
+
+        def figures(host):
+            _kind, payload = host.events[-1]
+            return payload["elapsed"], payload["speed"]
+
+        plain_elapsed, plain_speed = figures(unpaused)
+        held_elapsed, held_speed = figures(paused)
+        # Same 30 s of work either way: 20 s of the 50 s was a pause.
+        self.assertAlmostEqual(plain_elapsed, held_elapsed, places=1)
+        self.assertAlmostEqual(plain_speed, held_speed, places=2)
+        self.assertAlmostEqual(held_speed, 2.0, places=1)
+
+    def test_elapsed_never_goes_negative_on_a_clock_skew(self):
+        from hebrewscribe.worker import _completion_progress
+        from pathlib import Path
+        host = _PauseHost()
+        _completion_progress(host, Path("a.mp3"), time.time(), 60.0,
+                             [{"start": 0.0, "end": 60.0, "text": "x"}], 99.0)
+        self.assertGreaterEqual(host.events[-1][1]["elapsed"], 0.0)
