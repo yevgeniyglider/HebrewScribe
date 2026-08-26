@@ -2,8 +2,8 @@
 
 VSVersionInfo(
     ffi=FixedFileInfo(
-        filevers=(2, 2, 0, 0),
-        prodvers=(2, 2, 0, 0),
+        filevers=(2, 3, 0, 0),
+        prodvers=(2, 3, 0, 0),
         mask=0x3F,
         flags=0x0,
         OS=0x40004,          # VOS_NT_WINDOWS32
@@ -17,11 +17,11 @@ VSVersionInfo(
                 [
                     StringStruct('CompanyName', 'Yevgeniy Glider'),
                     StringStruct('FileDescription', 'HebrewScribe'),
-                    StringStruct('FileVersion', '2.2.0.0'),
+                    StringStruct('FileVersion', '2.3.0.0'),
                     StringStruct('InternalName', 'HebrewScribe'),
                     StringStruct('OriginalFilename', 'HebrewScribe.exe'),
                     StringStruct('ProductName', 'HebrewScribe'),
-                    StringStruct('ProductVersion', '2.2.0.0'),
+                    StringStruct('ProductVersion', '2.3.0.0'),
                 ],
             ),
         ]),
