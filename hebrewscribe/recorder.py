@@ -35,7 +35,8 @@ MIC_STALL_SECONDS = 4.0
 # short enough to reclaim the label from a status posted over it.
 MIC_STALL_REPEAT_SECONDS = 10.0
 # How long Stop waits for each worker thread. Long enough for a segment
-# already being transcribed; a timeout is reported, never passed over.
+# already being transcribed; a thread that outlasts it is announced only
+# when a segment really is still on its way.
 STOP_JOIN_SECONDS = 5.0
 MAX_SPEECH_SECONDS = 30  # Force-transcribe if speech exceeds this
 MIN_SPEECH_SECONDS = 0.3  # Ignore segments shorter than this
@@ -95,6 +96,16 @@ class LiveRecorder:
         self._audio_queue: "queue.Queue[Optional[np.ndarray]]" = queue.Queue()
         self._transcribe_queue: "queue.Queue[Optional[np.ndarray]]" = queue.Queue()
 
+        # Speech segments handed to the transcriber and not yet finished.
+        # Stop reads it to tell a sentence on its way from a thread that has
+        # not got past loading a model, which owes the user no sentence.
+        self._pending_lock = threading.Lock()
+        self._pending_segments = 0
+        # Set when Stop has told the user a sentence is still coming. That
+        # line stays up until the sentence lands, so whoever delivers the
+        # last one takes it down again.
+        self._sentence_promised = threading.Event()
+
         self._stop_flag = threading.Event()
         self._recording = False
         # rec_stopped releases the GUI's lock and drops its reference to
@@ -127,6 +138,27 @@ class LiveRecorder:
         fields holding one fact can disagree.
         """
         return self._mic_stall_reported_at is not None
+
+    @property
+    def _sentence_in_flight(self) -> bool:
+        """Whether a speech segment is queued for the transcriber or in it.
+
+        Counted as segments are handed over rather than measured from the
+        queue, because the segment being transcribed right now has already
+        left the queue and is exactly the one Stop has to wait for.
+        """
+        with self._pending_lock:
+            return self._pending_segments > 0
+
+    def _queue_segment(self, audio: np.ndarray) -> None:
+        """Hand one speech segment to the transcriber, counting it in.
+
+        Counted before the put, so the segment is never briefly invisible to
+        a Stop arriving between the two.
+        """
+        with self._pending_lock:
+            self._pending_segments += 1
+        self._transcribe_queue.put(audio)
 
     def is_recording(self) -> bool:
         return self._recording
@@ -174,6 +206,10 @@ class LiveRecorder:
                 self._transcribe_queue.get_nowait()
             except queue.Empty:
                 break
+        # The count of segments on their way belongs with the queue it
+        # describes: a new session begins owing the user no sentence.
+        with self._pending_lock:
+            self._pending_segments = 0
 
         # Start threads in order: transcriber first (so it's ready), then VAD, then audio
         self._transcribe_thread = threading.Thread(
@@ -196,11 +232,12 @@ class LiveRecorder:
         where joining on the Tk main thread would freeze the closing GUI
         (the threads are daemons; process exit reaps them).
 
-        A join that times out is reported rather than passed over. The
-        transcriber can still be working through the last utterance, and
-        rec_stopped hands the panel back to the user — who would otherwise
-        copy or save a transcript one sentence short of what they said, with
-        that sentence appearing a moment later.
+        A join that times out is announced when a segment is still on its
+        way: rec_stopped hands the panel back to the user, who would
+        otherwise copy or save a transcript one sentence short of what they
+        said, with that sentence appearing a moment later. A thread still
+        loading a model has no segment to deliver and is passed over in
+        silence, and a session an error already ended keeps that error.
         """
         if not self._recording:
             return
@@ -227,13 +264,25 @@ class LiveRecorder:
                                        "%.0f s", t.name, STOP_JOIN_SECONDS)
 
         self._recording = False
-        if timed_out:
+        if self._ended.is_set():
+            # A start-up failure already ended this session and its message
+            # is on the panel, explaining why no text arrived. Nothing said
+            # here outranks it, and the panel is already back with the user.
+            return
+        # Both joins cover their thread's whole life, setup included: loading
+        # the VAD model, or fetching the transcription model, each outlast the
+        # join on their own. Neither owes the user a sentence, so only a
+        # segment actually in flight earns the notice — and only that notice
+        # is worth holding "Recording stopped" back for.
+        unfinished = timed_out and self._sentence_in_flight
+        if unfinished:
+            self._sentence_promised.set()
             self._event(kind="rec_status",
                         message="Still finishing the last sentence — it will "
                                 "appear here shortly.")
         if not self._ended.is_set():
             self._ended.set()
-            self._event(kind="rec_stopped", finished=not timed_out)
+            self._event(kind="rec_stopped", finished=not unfinished)
 
     # ------------------------------------------------------------------
     # Audio capture (runs in sounddevice's own callback thread)
@@ -376,7 +425,7 @@ class LiveRecorder:
                         if speech_active and speech_samples >= int(MIN_SPEECH_SECONDS * SAMPLE_RATE):
                             # Speech ended — send buffer for transcription
                             full_audio = np.concatenate(speech_buffer)
-                            self._transcribe_queue.put(full_audio)
+                            self._queue_segment(full_audio)
                         speech_active = False
                         speech_buffer.clear()
                         speech_samples = 0
@@ -388,7 +437,7 @@ class LiveRecorder:
                     # Force-transcribe if speech is too long without a pause
                     if speech_samples >= int(MAX_SPEECH_SECONDS * SAMPLE_RATE):
                         full_audio = np.concatenate(speech_buffer)
-                        self._transcribe_queue.put(full_audio)
+                        self._queue_segment(full_audio)
                         speech_buffer.clear()
                         speech_samples = 0
                         # Leave speech mode along with the VAD's own reset.
@@ -412,7 +461,7 @@ class LiveRecorder:
             # Flush remaining speech buffer on stop
             if speech_active and speech_buffer and speech_samples >= int(MIN_SPEECH_SECONDS * SAMPLE_RATE):
                 full_audio = np.concatenate(speech_buffer)
-                self._transcribe_queue.put(full_audio)
+                self._queue_segment(full_audio)
             # Signal transcriber to finish
             self._transcribe_queue.put(None)
 
@@ -494,6 +543,7 @@ class LiveRecorder:
 
                 # Transcribe the speech segment
                 self._event(kind="rec_status", message="Transcribing…")
+                delivered = False
                 try:
                     language = None if self._language == "auto" else self._language
                     segments_iter, info = self._model.transcribe(
@@ -517,6 +567,7 @@ class LiveRecorder:
                     logger.error("Transcription error: %s", e, exc_info=True)
                     self._event(kind="rec_error", message=f"Transcription error: {e}")
                 else:
+                    delivered = True
                     # Only after a successful segment — an error status must
                     # stay visible until the next segment succeeds. And never
                     # while the microphone is delivering nothing: this lands
@@ -525,6 +576,20 @@ class LiveRecorder:
                     if (self._recording and not self._stop_flag.is_set()
                             and not self._mic_stalled):
                         self._event(kind="rec_status", message="Recording — speak now")
+                finally:
+                    # Pairs the count taken when the segment was queued: it
+                    # stops being on its way whether it transcribed or failed.
+                    with self._pending_lock:
+                        self._pending_segments -= 1
+                        was_last = self._pending_segments <= 0
+                    # Stopping said this sentence was still coming, and the
+                    # panel has been holding that line open for it. It has
+                    # arrived, so the line goes and the session reads as over.
+                    if (delivered and was_last
+                            and self._sentence_promised.is_set()):
+                        self._sentence_promised.clear()
+                        self._event(kind="rec_status",
+                                    message="Recording stopped")
 
         except Exception as e:
             logger.error("Transcribe thread error: %s", e, exc_info=True)

@@ -27,7 +27,7 @@ from hebrewscribe.models import (
     detect_openai_cached_models,
     detect_faster_whisper_local_models,
     dir_size_bytes, friendly_label, format_gb, model_lang, superseded_by,
-    get_primary_model_cache_dir,
+    get_primary_model_cache_dir, faster_whisper_repo,
 )
 from hebrewscribe.worker import (
     CancelledByUser, RunOptions, SelfTestResult, SELFTEST_CHECK_COUNT,
@@ -380,7 +380,9 @@ class TranscriberApp(tk.Tk):
         # model recovery starts twice and must count once.
         self._run_started_paths: set = set()
         # Paths handed to the worker but whose row does not say so yet. Held
-        # under _queue_lock, like file_status, and read only by next_file.
+        # under _queue_lock, like file_status: the worker adds and drops
+        # entries, and the GUI reads them so Remove leaves alone whatever the
+        # run already has in hand.
         self._claimed_paths: set = set()
         self._job_wall_start: float = 0.0  # wall-clock start of current job
         # Time the run spent paused. Speed and ETA divide work by elapsed
@@ -1520,7 +1522,9 @@ class TranscriberApp(tk.Tk):
             # pane, so this warning could name text the user could not see.
             # Show it again before asking, so "Cancel" leads somewhere — but
             # never over a live run: that panel carries the progress, the log
-            # and the activity list, and nothing re-packs it mid-run.
+            # and the activity list, and nothing re-packs it mid-run. The
+            # split is left as it is: widening here would drop the one the
+            # pane remembers to put back.
             if not self._run_active():
                 self._show_recording_panel()
             if not messagebox.askyesno(
@@ -1577,21 +1581,37 @@ class TranscriberApp(tk.Tk):
         parts.append("downloads on first use" if "[hub]" in label else "ready")
         self._model_info_var.set(" \u00b7 ".join(parts))
 
-    def _confirm_first_download(self) -> bool:
+    def _confirm_first_download(self, model_spec: str = "") -> bool:
         """Ask once per model before a multi-GB first-use download.
 
         Once per model rather than once per run: the size is news the first
         time and noise every time after. When the model cache still holds a
         model this one replaced, the same prompt offers to free that space.
+
+        Given a *model_spec*, the question is asked about that model and
+        answered from the disk rather than from the label on screen. Dictation
+        transcribes with faster-whisper whichever engine the model list was
+        built for, so the list can name a model held in a different format
+        from the one dictation loads, and only the disk knows whether the copy
+        that will load is already here.
         """
-        label = self.model_var.get()
-        if "[hub]" not in label:
-            return True
-        spec = self.model_map.get(label, "")
+        if model_spec:
+            spec = model_spec
+            # On disk under either name: a folder the user keeps themselves,
+            # or a repository already in the model cache.
+            if Path(spec).exists() or cached_model_dir(spec) is not None:
+                return True
+            friendly, _lang, size_str = self._parse_model_label(
+                friendly_label(spec, "hub"))
+        else:
+            label = self.model_var.get()
+            if "[hub]" not in label:
+                return True
+            spec = self.model_map.get(label, "")
+            friendly, _lang, size_str = self._parse_model_label(label)
         confirmed = self.config_data.get("download_confirmed_models", [])
         if spec in confirmed:
             return True
-        friendly, _lang, size_str = self._parse_model_label(label)
         if not self._ask_first_download(friendly, size_str,
                                        self._superseded_on_disk(spec)):
             return False
@@ -2778,6 +2798,20 @@ class TranscriberApp(tk.Tk):
             f"Dictation is running, so {what} Stop dictation first.",
             parent=self)
 
+    _SELFTEST_BUSY_TITLE = "Computer check in progress"
+
+    def _notify_selftest_busy(self, what: str) -> None:
+        """Explain that the computer check has the engine, in one wording.
+
+        The third of the busy states, written like the other two: the caller
+        supplies only the clause naming what it wanted to do.
+        """
+        messagebox.showinfo(
+            self._SELFTEST_BUSY_TITLE,
+            f"The computer check is running, so {what} Wait for it to "
+            "finish.",
+            parent=self)
+
     def _open_advanced_dialog(self) -> None:
         """Show the Settings dialog sized to its content, centered on parent."""
         # Settings are snapshotted into RunOptions when a run starts, so edits
@@ -2853,6 +2887,11 @@ class TranscriberApp(tk.Tk):
         # recorder is already using, which stalls the live transcript.
         if self._recording_active():
             self._notify_recording_busy("the check can't start.")
+            return
+        # The button is disabled and reads "Checking..." for as long as one
+        # runs, but the state is what refuses the second engine — the same
+        # rule Start and Record follow.
+        if self._selftest_active():
             return
 
         self._selftest_btn.configure(state="disabled", text="\u231b Checking\u2026")
@@ -4269,26 +4308,35 @@ class TranscriberApp(tk.Tk):
         self._move_capability = {"top": top, "up": up,
                                  "down": down, "bottom": bottom}
 
-    def _active_file_path(self) -> Optional[str]:
-        """The single row the worker is transcribing right now, else None.
+    def _active_file_paths(self) -> set:
+        """The rows the run already has in hand, which Remove must leave alone.
 
         Removing a queued row mid-run is deliberately allowed (the mutation is
-        guarded by _queue_lock and the worker pulls per file). Removing the row
-        it is *currently* on is the one case that misleads: the transcription
-        carries on invisibly and still writes its output, with no row left to
-        show it.
+        guarded by _queue_lock and the worker pulls per file). Removing a row
+        the run has already picked up is the one case that misleads: the
+        transcription carries on invisibly and still writes its output, with
+        no row left to show it.
+
+        A file is in hand from the moment next_file() claims it, which is
+        before its row can say so: the worker reads the file's length in
+        between, and that is not instant on a long recording or a network
+        share. So the claims are the answer, plus the row being transcribed,
+        which covers the rest of the file's life once its claim is dropped.
         """
         if not self._run_active():
-            return None
-        return self._current_file_path
+            return set()
+        with self._queue_lock:
+            in_hand = set(self._claimed_paths)
+        if self._current_file_path:
+            in_hand.add(self._current_file_path)
+        return in_hand
 
     def _removable_selection(self) -> set:
-        """Selected queue paths minus the one being transcribed right now."""
+        """Selected queue paths minus the ones the run already has in hand."""
         item_to_path = {v: k for k, v in self.file_items.items()}
         paths = {item_to_path[i] for i in self.file_tree.selection()
                  if i in item_to_path}
-        active = self._active_file_path()
-        return (paths - {active}) if active else paths
+        return paths - self._active_file_paths()
 
     def _run_active(self) -> bool:
         """Single source of truth for "a transcription run is in progress".
@@ -4311,6 +4359,18 @@ class TranscriberApp(tk.Tk):
         return bool(self._recording_locked
                     or (self._recorder is not None
                         and self._recorder.is_recording()))
+
+    def _selftest_active(self) -> bool:
+        """Single source of truth for "the computer check is in progress".
+
+        The check loads an engine of its own on the selected device and
+        precision, so everything that would load a second one asks here
+        first. The thread alone answers it — unlike a run, the check builds
+        and starts its thread in one call from the main thread, so there is
+        no window in which it is under way but the thread does not exist.
+        """
+        thread = getattr(self, "_selftest_thread", None)
+        return bool(thread and thread.is_alive())
 
     def run_total(self) -> int:
         """How many files this run will process, as things stand.
@@ -4411,9 +4471,9 @@ class TranscriberApp(tk.Tk):
         has_files = bool(self.file_paths)
         has_selection = bool(self.file_tree.selection())
         is_running = self._run_active()
-        # Remove stays available during a run — only the row being transcribed
-        # right now is off limits, so the button goes dead only when that row
-        # is the entire selection. The idle path stays O(1).
+        # Remove stays available during a run — only the rows the run already
+        # has in hand are off limits, so the button goes dead only when those
+        # rows are the entire selection. The idle path stays O(1).
         can_remove = has_selection
         if has_selection and is_running:
             can_remove = bool(self._removable_selection())
@@ -4987,15 +5047,15 @@ class TranscriberApp(tk.Tk):
         selected_paths = {item_to_path[item] for item in selected if item in item_to_path}
         if not selected_paths:
             return
-        active = self._active_file_path()
-        blocked = (selected_paths & {active}) if active else set()
+        blocked = selected_paths & self._active_file_paths()
         selected_paths -= blocked
+        blocked_names = ", ".join(sorted(Path(p).name for p in blocked))
         if not selected_paths:
             messagebox.showinfo(
                 "File in progress",
-                f"{Path(active).name} is being transcribed right now and can't "
-                f"be removed. Waiting files can be removed at any time; use "
-                f"Cancel to stop the whole run.",
+                f"Already picked up by the run and can't be removed: "
+                f"{blocked_names}. Waiting files can be removed at any time; "
+                f"use Cancel to stop the whole run.",
                 parent=self)
             return
         with self._queue_lock:
@@ -5014,8 +5074,7 @@ class TranscriberApp(tk.Tk):
         self._update_queue_button_state()
         self.log(f"Removed {plural(len(selected_paths), 'file')}.")
         if blocked:
-            self.log(f"Kept {Path(active).name} \u2014 it is being "
-                     f"transcribed right now.")
+            self.log(f"Kept {blocked_names} \u2014 already picked up by the run.")
 
     def clear_files(self) -> None:
         # Defence in depth: button is disabled during transcription,
@@ -5186,6 +5245,9 @@ class TranscriberApp(tk.Tk):
             return None
         if self._recording_active():
             self._notify_recording_busy("a transcription can't start.")
+            return None
+        if self._selftest_active():
+            self._notify_selftest_busy("a transcription can't start.")
             return None
 
         # Re-run readiness check (defensive — button should already be disabled if issues exist)
@@ -5608,6 +5670,10 @@ class TranscriberApp(tk.Tk):
     def _update_recording_visibility(self) -> None:
         """Show or hide the Record button and recording panel based on the experimental toggle."""
         enabled = self._experimental_recording_var.get()
+        if not enabled and not self._confirm_dictation_off():
+            # Keeping the feature on is what keeps the text reachable.
+            self._experimental_recording_var.set(True)
+            return
         if enabled:
             # Show Record button (if deps available and not already packed)
             if self.record_button and not self.record_button.winfo_manager():
@@ -5627,6 +5693,29 @@ class TranscriberApp(tk.Tk):
                 self.record_button.pack_forget()
         self.save_config_from_ui()
 
+    def _confirm_dictation_off(self) -> bool:
+        """Ask before turning live recording off over unsaved dictated text.
+
+        The pane is the only place that text lives, and turning the feature
+        off takes the pane with it — the loss the quit prompt names, in the
+        same words, asked at the moment it becomes certain. Agreeing
+        empties the pane, so the
+        window keeps no text a switched-off feature would have to come back
+        on screen to show.
+        """
+        if not self._unsaved_dictation():
+            return True
+        if not messagebox.askyesno(
+            "Turn off live recording?",
+            "The dictated text has not been saved and will be lost. "
+            "Turn live recording off anyway?",
+            parent=self._adv_dialog,
+        ):
+            return False
+        self._rec_text.delete("1.0", "end")
+        self._rec_saved_text = ""
+        return True
+
     def _toggle_recording(self) -> None:
         """Start or stop live recording."""
         if self._recording_active():
@@ -5639,6 +5728,11 @@ class TranscriberApp(tk.Tk):
         # Block if batch transcription is running
         if self.worker_thread and self.worker_thread.is_alive():
             self._notify_run_busy("dictation can't start.")
+            return
+        # The check holds an engine on the same device with the same
+        # precision, and dictation has to keep pace with the microphone.
+        if self._selftest_active():
+            self._notify_selftest_busy("dictation can't start.")
             return
 
         from hebrewscribe.recorder import LiveRecorder
@@ -5653,10 +5747,17 @@ class TranscriberApp(tk.Tk):
                 parent=self)
             return
 
+        # Dictation transcribes with faster-whisper whatever the engine
+        # setting says, so the model list's own name for the model is resolved
+        # to the repository faster-whisper fetches. That repository is what the
+        # question is asked about, and what the recorder is given: a download
+        # reports its progress only when it is named as a repository.
+        model_spec = faster_whisper_repo(model_spec)
+
         # Dictation needs the same model a batch does, so it asks the same
         # question before fetching gigabytes. Asked before anything on screen
         # moves: declining has to leave the window exactly as it was.
-        if not self._confirm_first_download():
+        if not self._confirm_first_download(model_spec):
             return
 
         language = self.language_var.get().strip()
@@ -5795,9 +5896,9 @@ class TranscriberApp(tk.Tk):
         )
         if path:
             try:
-                # The same all-or-nothing write the transcripts get: picking
-                # an existing file here used to empty it before the first
-                # byte of the replacement landed.
+                # The same all-or-nothing write the transcripts get: an
+                # existing file chosen here keeps its contents unless the
+                # replacement is written in full.
                 write_atomic(Path(path), text)
             except OSError as e:
                 messagebox.showerror("Save failed", str(e), parent=self)
@@ -6528,7 +6629,11 @@ class TranscriberApp(tk.Tk):
         # --- Recording events ---
         elif kind == "rec_text":
             text = payload.get("text", "").strip()
-            if text:
+            # A sentence still being transcribed when dictation stopped can
+            # land after live recording has been switched off, and the pane
+            # it belongs in went with the feature. There is nowhere to put
+            # it, so it is dropped rather than held out of sight.
+            if text and self._experimental_recording_var.get():
                 lang = payload.get("language", "")
                 tag = "rtl" if lang == "he" else "ltr"
                 self._rec_text.insert(

@@ -94,13 +94,16 @@ def write_atomic(out_path: Path, text: str) -> None:
             fh.flush()
             os.fsync(fh.fileno())
         _match_permissions(tmp, out_path)
-        _replace_or_overwrite(tmp, out_path, text)
     except BaseException:
         try:
             tmp.unlink()
         except OSError:
             pass
         raise
+    # Outside the clean-up above on purpose. Once the destination has been
+    # opened for writing, the temporary file may hold the only complete copy
+    # of the text, and removing it is the one thing that could lose both.
+    _replace_or_overwrite(tmp, out_path, text)
 
 
 def _match_permissions(tmp: Path, out_path: Path) -> None:
@@ -133,6 +136,10 @@ def _replace_or_overwrite(tmp: Path, out_path: Path, text: str) -> None:
     be done, the text is written straight to the destination, exactly as it
     was written before. That gives up the all-or-nothing guarantee for the
     one case where the alternative is failing a file that used to succeed.
+
+    Should that write fail as well, the temporary file is left where it is:
+    it holds the whole text, and it is all that stands between the reader and
+    a transcript that exists nowhere.
     """
     for attempt in range(_REPLACE_ATTEMPTS):
         try:

@@ -69,6 +69,8 @@ class QueueButtonHarness:
 
     def __init__(self, paths=None):
         self.file_paths = list(paths or [])
+        self._queue_lock = threading.Lock()
+        self._claimed_paths = set()
         self.file_items = {}
         self.file_tree = MockTreeview()
         self.worker_thread = None
@@ -91,7 +93,7 @@ class QueueButtonHarness:
 QueueButtonHarness._set_button_enabled = TranscriberApp._set_button_enabled
 QueueButtonHarness._update_queue_button_state = TranscriberApp._update_queue_button_state
 QueueButtonHarness._run_active = TranscriberApp._run_active
-QueueButtonHarness._active_file_path = TranscriberApp._active_file_path
+QueueButtonHarness._active_file_paths = TranscriberApp._active_file_paths
 QueueButtonHarness._removable_selection = TranscriberApp._removable_selection
 
 
@@ -136,7 +138,8 @@ class TestRemoveButtonState:
 
     def test_enabled_during_transcription_for_a_waiting_file(self):
         """Removing a queued file mid-run stays allowed (thread-safe via
-        _queue_lock); only the row being transcribed is off limits."""
+        _queue_lock); only the rows the run already has in hand are off
+        limits."""
         h = QueueButtonHarness(["a.wav", "b.wav"])
         h.worker_thread = _FakeThread(alive=True)
         h._current_file_path = "a.wav"          # worker is on a.wav

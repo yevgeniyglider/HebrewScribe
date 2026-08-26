@@ -574,6 +574,7 @@ class _DictationStartHarness:
         self.worker_thread = _DeadThread()
         self.confirm = confirm
         self.confirm_calls = 0
+        self.confirmed_specs = []
         self.panels_touched = []
         self.recorder_built = False
         self._recorder = None
@@ -593,8 +594,9 @@ class _DictationStartHarness:
         self._rec_status_var = _FakeVar("")
 
     # --- the pieces _start_recording calls into ---
-    def _confirm_first_download(self):
+    def _confirm_first_download(self, model_spec=""):
         self.confirm_calls += 1
+        self.confirmed_specs.append(model_spec)
         return self.confirm
 
     def get_selected_model_spec(self):
@@ -602,6 +604,9 @@ class _DictationStartHarness:
 
     def _notify_run_busy(self, clause):
         self.panels_touched.append(("busy", clause))
+
+    def _selftest_active(self):
+        return False
 
     def _widen_for_recording(self):
         self.panels_touched.append(("widen", None))
@@ -691,6 +696,32 @@ class TestDictationConfirmsFirstDownload:
         assert app.confirm_calls == 0
         assert app.panels_touched == []
 
+    def test_a_short_size_name_becomes_the_repository_that_will_be_fetched(self):
+        """Dictation transcribes with faster-whisper whatever the engine
+        setting says. A short size name from another engine\'s model list
+        would be fetched without a word and without progress, so it is
+        resolved before it is asked about or handed over."""
+        app = _DictationStartHarness(confirm=True)
+        app.model_var.set("large [local]")
+        app.model_map = {"large [local]": "large"}
+        built = {}
+
+        class _FakeRecorder:
+            def __init__(self, **kwargs):
+                built.update(kwargs)
+
+            def start(self):
+                built["started"] = True
+
+        import hebrewscribe.recorder as rec_mod
+        with patch.object(app_mod, "faster_whisper_repo",
+                          return_value="Systran/faster-whisper-large-v3"), \
+                patch.object(rec_mod, "LiveRecorder", _FakeRecorder):
+            app._start_recording()
+
+        assert app.confirmed_specs == ["Systran/faster-whisper-large-v3"]
+        assert built["model_spec"] == "Systran/faster-whisper-large-v3"
+
 
 # ---------------------------------------------------------------------------
 # Dictation holds the microphone, and says so
@@ -747,9 +778,9 @@ class TestDictationRefusesTheSettingsAndTheCheck:
                 != TranscriberApp._RUN_BUSY_TITLE)
 
 
-class TestTheQuitPromptPointsAtVisibleText:
-    """Starting a transcription puts the run panel over the dictation pane, so
-    the unsaved-text warning could name text the user could not see."""
+class TestShowingTheDictationPane:
+    """The helper the quit prompt leans on: it brings the pane to the front
+    of the right-hand panel, over whichever panel is there."""
 
     class _Harness:
         _show_recording_panel = TranscriberApp._show_recording_panel
@@ -773,3 +804,363 @@ class TestTheQuitPromptPointsAtVisibleText:
         app.panels_touched.clear()
         app._show_recording_panel()
         assert app.panels_touched == []
+
+
+# ---------------------------------------------------------------------------
+# The computer check holds an engine of its own
+# ---------------------------------------------------------------------------
+
+class _CheckBusyHarness:
+    """Carries only what the three guards read while a check is running."""
+
+    _SELFTEST_BUSY_TITLE = TranscriberApp._SELFTEST_BUSY_TITLE
+    _notify_selftest_busy = TranscriberApp._notify_selftest_busy
+    _selftest_active = TranscriberApp._selftest_active
+    validate_before_run = TranscriberApp.validate_before_run
+    _start_recording = TranscriberApp._start_recording
+    _run_selftest = TranscriberApp._run_selftest
+
+    def __init__(self, checking=True):
+        self._selftest_thread = _LiveThread() if checking else _DeadThread()
+        self.worker_thread = _DeadThread()
+        self.readiness_var = _FakeVar("")
+        self._selftest_btn = _FakeWidget(text="▶ Run check", state="normal")
+        self._selftest_status = _FakeWidget(text="")
+        self.went_on = False
+
+    def _run_active(self):
+        return False
+
+    def _recording_active(self):
+        return False
+
+    def _notify_run_busy(self, what, defer=False):
+        raise AssertionError("the wrong busy state was reported")
+
+    def _notify_recording_busy(self, what):
+        raise AssertionError("the wrong busy state was reported")
+
+    # Everything each guarded method would go on to touch.
+    def _check_readiness(self):
+        self.went_on = True
+
+    def get_selected_model_spec(self):
+        self.went_on = True
+        return "acme/model"
+
+    def _confirm_first_download(self):
+        self.went_on = True
+        return False
+
+
+class TestTheComputerCheckIsRefusedBothWays:
+    """The check loads a second engine on the selected device at the selected
+    precision. A transcription and dictation refuse to start over it, exactly
+    as it refuses to start over them."""
+
+    def test_a_transcription_will_not_start_over_the_check(self):
+        app = _CheckBusyHarness(checking=True)
+        shown = []
+        with patch.object(app_mod.messagebox, "showinfo",
+                          side_effect=lambda t, m, **k: shown.append((t, m))):
+            assert app.validate_before_run() is None
+        assert app.went_on is False
+        assert shown and shown[0][0] == TranscriberApp._SELFTEST_BUSY_TITLE
+        assert "computer check is running" in shown[0][1]
+
+    def test_dictation_will_not_start_over_the_check(self):
+        app = _CheckBusyHarness(checking=True)
+        shown = []
+        with patch.object(app_mod.messagebox, "showinfo",
+                          side_effect=lambda t, m, **k: shown.append((t, m))):
+            app._start_recording()
+        assert app.went_on is False
+        assert shown and shown[0][0] == TranscriberApp._SELFTEST_BUSY_TITLE
+
+    def test_the_refusal_names_its_parent_window(self):
+        app = _CheckBusyHarness(checking=True)
+        seen = {}
+        with patch.object(app_mod.messagebox, "showinfo",
+                          side_effect=lambda t, m, **k: seen.update(k)):
+            app._notify_selftest_busy("dictation can't start.")
+        assert seen.get("parent") is app
+
+    def test_a_second_check_will_not_start_over_the_first(self):
+        app = _CheckBusyHarness(checking=True)
+        app._run_selftest()
+        assert app._selftest_btn.cget("state") == "normal"
+        assert app._selftest_status.cget("text") == ""
+
+    def test_an_idle_check_refuses_nothing(self):
+        app = _CheckBusyHarness(checking=False)
+        with patch.object(app_mod.messagebox, "showinfo",
+                          side_effect=AssertionError("nothing to refuse")):
+            assert app.validate_before_run() is None  # stopped by the download prompt
+        assert app.went_on is True
+
+    def test_a_check_never_run_leaves_no_attribute_to_read(self):
+        """The thread exists only once a check has been started, so the
+        predicate answers from its absence rather than raising."""
+        app = _CheckBusyHarness(checking=False)
+        del app._selftest_thread
+        assert app._selftest_active() is False
+
+    def test_the_three_busy_states_do_not_share_a_title(self):
+        assert len({TranscriberApp._RUN_BUSY_TITLE,
+                    TranscriberApp._RECORDING_BUSY_TITLE,
+                    TranscriberApp._SELFTEST_BUSY_TITLE}) == 3
+
+
+# ---------------------------------------------------------------------------
+# Turning live recording off settles the text that goes with it
+# ---------------------------------------------------------------------------
+
+class _FakeText:
+    """The two calls the dictation pane answers outside Tk: read all, delete all."""
+
+    def __init__(self, text=""):
+        self._text = text
+
+    def get(self, start, end):
+        return self._text
+
+    def delete(self, start, end):
+        self._text = ""
+
+
+class _DictationToggleHarness:
+    """Carries only what the experimental toggle reads."""
+
+    _update_recording_visibility = TranscriberApp._update_recording_visibility
+    _confirm_dictation_off = TranscriberApp._confirm_dictation_off
+    _unsaved_dictation = TranscriberApp._unsaved_dictation
+
+    def __init__(self, text="", saved="", enabled=False):
+        self._experimental_recording_var = _FakeVar(enabled)
+        self._rec_text = _FakeText(text)
+        self._rec_saved_text = saved
+        self._adv_dialog = object()
+        self.record_button = None
+        self.panels_touched = []
+        self._recording_panel = _FakePanel(self, "recording", mapped=True)
+        self._idle_panel = _FakePanel(self, "idle", mapped=False)
+        self._run_details_frame = _FakePanel(self, "run_details", mapped=False)
+        self._run_subtitle = _FakeWidget(text="Live speech-to-text")
+        self.saved_config = 0
+
+    def _recording_active(self):
+        return False
+
+    def save_config_from_ui(self):
+        self.saved_config += 1
+
+
+class TestTurningDictationOffSettlesItsText:
+    """The pane is the only place dictated text lives, and turning the
+    feature off takes the pane with it — so the text is settled at the
+    toggle rather than left behind for the quit prompt to find."""
+
+    def test_unsaved_text_is_confirmed_before_the_feature_goes(self):
+        app = _DictationToggleHarness(text="shalom")
+        with patch.object(app_mod.messagebox, "askyesno",
+                          return_value=True) as ask:
+            app._update_recording_visibility()
+        assert ask.call_count == 1
+        assert app._unsaved_dictation() is False
+        assert ("pack_forget", "recording") in app.panels_touched
+        assert app.saved_config == 1
+
+    def test_declining_leaves_the_feature_and_the_text_alone(self):
+        app = _DictationToggleHarness(text="shalom")
+        with patch.object(app_mod.messagebox, "askyesno", return_value=False):
+            app._update_recording_visibility()
+        assert app._experimental_recording_var.get() is True
+        assert app._unsaved_dictation() is True
+        assert app.panels_touched == []
+        assert app.saved_config == 0
+
+    def test_saved_text_needs_no_question(self):
+        app = _DictationToggleHarness(text="shalom", saved="shalom")
+        with patch.object(app_mod.messagebox, "askyesno",
+                          side_effect=AssertionError("nothing is at risk")):
+            app._update_recording_visibility()
+        assert ("pack_forget", "recording") in app.panels_touched
+
+    def test_an_empty_pane_needs_no_question(self):
+        app = _DictationToggleHarness(text="")
+        with patch.object(app_mod.messagebox, "askyesno",
+                          side_effect=AssertionError("nothing is at risk")):
+            app._update_recording_visibility()
+        assert app.saved_config == 1
+
+    def test_turning_it_on_takes_nothing_away(self):
+        app = _DictationToggleHarness(text="shalom", enabled=True)
+        with patch.object(app_mod.messagebox, "askyesno",
+                          side_effect=AssertionError("nothing is being taken away")):
+            app._update_recording_visibility()
+        assert app.saved_config == 1
+
+
+# ---------------------------------------------------------------------------
+# Quitting
+# ---------------------------------------------------------------------------
+
+class _FakeInhibitor:
+    def __init__(self):
+        self.released = 0
+
+    def release(self):
+        self.released += 1
+
+
+class _ClosingRecorder:
+    def __init__(self):
+        self.stopped = []
+
+    def stop(self, wait=True):
+        self.stopped.append(wait)
+
+
+class _QuitHarness:
+    """Carries only what _on_close reads on its way out."""
+
+    _on_close = TranscriberApp._on_close
+    _unsaved_dictation = TranscriberApp._unsaved_dictation
+    _show_recording_panel = TranscriberApp._show_recording_panel
+
+    def __init__(self, running=False, text="", saved=""):
+        self.worker_thread = _LiveThread() if running else _DeadThread()
+        self._rec_text = _FakeText(text)
+        self._rec_saved_text = saved
+        self._recorder = None
+        self.panels_touched = []
+        self.widened = 0
+        self.destroyed = False
+        self.saved_config = 0
+        self._idle_panel = _FakePanel(self, "idle", mapped=False)
+        self._run_details_frame = _FakePanel(self, "run_details", mapped=True)
+        self._recording_panel = _FakePanel(self, "recording", mapped=False)
+        self._sleep_inhibitor = _FakeInhibitor()
+
+    def _run_active(self):
+        return self.worker_thread.is_alive()
+
+    def _widen_for_recording(self):
+        self.widened += 1
+
+    def save_config_from_ui(self):
+        self.saved_config += 1
+
+    def destroy(self):
+        self.destroyed = True
+
+
+class TestQuittingConfirmsWhatItWouldDestroy:
+    """_on_close is the one way out of the app, and both things worth a
+    prompt are read there: a transcription in flight, and dictated text with
+    no file behind it."""
+
+    def test_a_quiet_quit_asks_nothing(self):
+        app = _QuitHarness()
+        with patch.object(app_mod.messagebox, "askyesno",
+                          side_effect=AssertionError("nothing would be lost")):
+            app._on_close()
+        assert app.destroyed is True
+        assert app.saved_config == 1
+
+    def test_unsaved_dictation_is_put_back_on_screen_before_it_is_named(self):
+        app = _QuitHarness(text="shalom")
+        with patch.object(app_mod.messagebox, "askyesno",
+                          return_value=True) as ask:
+            app._on_close()
+        assert ("pack", "recording") in app.panels_touched
+        # The split is deliberately left alone: the pane remembers one to put
+        # back when a run follows, and widening again would drop it.
+        assert app.widened == 0
+        assert ask.call_count == 1
+        assert app.destroyed is True
+
+    def test_the_pane_is_not_dragged_over_a_running_transcription(self):
+        app = _QuitHarness(running=True, text="shalom")
+        with patch.object(app_mod.messagebox, "askyesno", return_value=True):
+            app._on_close()
+        assert ("pack", "recording") not in app.panels_touched
+        assert app.widened == 0
+        assert app.destroyed is True
+
+    def test_declining_the_dictation_prompt_keeps_the_window(self):
+        app = _QuitHarness(text="shalom")
+        app._recorder = _ClosingRecorder()
+        with patch.object(app_mod.messagebox, "askyesno", return_value=False):
+            app._on_close()
+        assert app.destroyed is False
+        assert app._recorder is not None
+        assert app.saved_config == 0
+
+    def test_declining_the_run_prompt_never_reaches_the_dictation_one(self):
+        app = _QuitHarness(running=True, text="shalom")
+        with patch.object(app_mod.messagebox, "askyesno",
+                          return_value=False) as ask:
+            app._on_close()
+        assert ask.call_count == 1
+        assert app.destroyed is False
+
+    def test_saved_dictation_is_not_called_a_loss(self):
+        app = _QuitHarness(text="shalom", saved="shalom")
+        with patch.object(app_mod.messagebox, "askyesno",
+                          side_effect=AssertionError("the text is on disk")):
+            app._on_close()
+        assert app.destroyed is True
+
+    def test_the_recorder_is_released_without_a_join(self):
+        app = _QuitHarness()
+        app._recorder = recorder = _ClosingRecorder()
+        app._on_close()
+        assert recorder.stopped == [False]
+        assert app._recorder is None
+
+    def test_a_config_save_that_fails_still_lets_the_app_close(self):
+        app = _QuitHarness()
+        app.save_config_from_ui = lambda: (_ for _ in ()).throw(OSError("disk full"))
+        app._on_close()
+        assert app.destroyed is True
+        assert app._sleep_inhibitor.released == 1
+
+
+class _RecTextHarness:
+    """Carries only what the rec_text branch of _handle_event reads."""
+
+    _handle_event = TranscriberApp._handle_event
+    _bidi_display = staticmethod(TranscriberApp._bidi_display)
+
+    def __init__(self, enabled=True):
+        self._experimental_recording_var = _FakeVar(enabled)
+        self._rec_text = _FakeInsertText()
+
+
+class _FakeInsertText:
+    def __init__(self):
+        self.inserted = []
+
+    def insert(self, index, text, tag=None):
+        self.inserted.append(text)
+
+    def see(self, index):
+        pass
+
+
+class TestLateDictationTextHasNowhereToGo:
+    """A sentence still being transcribed at Stop arrives a moment later. If
+    live recording has been switched off by then, the pane it belongs in has
+    gone with the feature."""
+
+    def test_text_arriving_after_the_feature_is_off_is_dropped(self):
+        app = _RecTextHarness(enabled=False)
+        app._handle_event("rec_text", {"text": "shalom", "language": "he"})
+        assert app._rec_text.inserted == []
+
+    def test_text_arriving_while_it_is_on_still_lands(self):
+        app = _RecTextHarness(enabled=True)
+        app._handle_event("rec_text", {"text": "shalom", "language": "he"})
+        assert len(app._rec_text.inserted) == 1
+        assert "shalom" in app._rec_text.inserted[0]

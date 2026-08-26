@@ -675,6 +675,44 @@ class TestConfirmFirstDownload:
         assert host.asked[0][2] == []
 
 
+class TestConfirmAGivenModel:
+    """Dictation names the model it is about to load, and the answer comes
+    from the disk: the list on screen can be describing another engine\'s copy
+    of the same model."""
+
+    OPENAI_LABEL = "large [local] \u2014 Multilingual \u00b7 3.1 GB"
+    LARGE_V3 = "Systran/faster-whisper-large-v3"
+
+    def test_a_model_not_on_disk_is_announced_whatever_the_label_says(self):
+        host = _DownloadHost(self.OPENAI_LABEL, "large")
+        with patch("hebrewscribe.app.cached_model_dir", return_value=None):
+            assert host._confirm_first_download(self.LARGE_V3) is True
+        friendly, size_str, _superseded = host.asked[0]
+        assert friendly == "whisper large-v3"
+        assert size_str == "3.1 GB"
+        assert host.config_data["download_confirmed_models"] == [self.LARGE_V3]
+
+    def test_a_model_already_in_the_cache_is_never_announced(self):
+        host = _DownloadHost(self.OPENAI_LABEL, "large")
+        cached = Path("/cache/models--Systran--faster-whisper-large-v3")
+        with patch("hebrewscribe.app.cached_model_dir", return_value=cached):
+            assert host._confirm_first_download(self.LARGE_V3) is True
+        assert host.asked == []
+
+    def test_a_folder_the_user_keeps_is_never_announced(self, tmp_path):
+        folder = tmp_path / "whisper-large-v3-turbo-ct2"
+        folder.mkdir()
+        host = _DownloadHost("ivrit-ai turbo v3 [local]", str(folder))
+        with patch("hebrewscribe.app.cached_model_dir", return_value=None):
+            assert host._confirm_first_download(str(folder)) is True
+        assert host.asked == []
+
+    def test_a_batch_run_still_answers_from_the_label(self):
+        host = _DownloadHost(self.OPENAI_LABEL, "large")
+        assert host._confirm_first_download() is True
+        assert host.asked == []
+
+
 class TestRemoveSuperseded:
     def _entry(self):
         return [{"spec": OLD_SPEC, "name": "ivrit-ai large-v3",
@@ -840,7 +878,8 @@ class TestNextFileClaimsWhatItHandsOut:
         host = _NextFileHost()
         assert TranscriberApp.next_file(host) == "b.mp3"
         TranscriberApp._release_claim(host, "b.mp3")
-        # Released while still Queued — a retry after model recovery.
+        # The status map is the authority: a claim dropped while the row
+        # still reads Queued leaves the file free to be handed out again.
         assert TranscriberApp.next_file(host) == "b.mp3"
 
     def test_a_released_claim_defers_to_the_status_map(self):
@@ -857,3 +896,108 @@ class TestNextFileClaimsWhatItHandsOut:
         TranscriberApp._release_claim(host, None)
         TranscriberApp._release_claim(host, "never-claimed.mp3")
         assert TranscriberApp.next_file(host) == "b.mp3"
+
+
+# ---------------------------------------------------------------------------
+# file_started is where the claim is handed back
+# ---------------------------------------------------------------------------
+
+
+class _FileStartedHost:
+    """The state _handle_event's file_started branch reaches for.
+
+    set_tree_row and _release_claim are the real methods, so what these tests
+    observe is the order the handler puts them in.
+    """
+
+    def __init__(self, paths=("a.mp3", "b.mp3")):
+        self.file_paths = list(paths)
+        self._queue_lock = threading.Lock()
+        self._claimed_paths = set()
+        self.file_status = {}
+        self.file_items = {}
+        self.file_tree = MockTreeview()
+        for idx, path in enumerate(paths):
+            item_id = self.file_tree.insert(
+                "", "end",
+                values=(idx + 1, "Queued", "", "", Path(path).name, path),
+                tags=("queued",))
+            self.file_items[path] = item_id
+            self.file_status[path] = "Queued"
+        self._tree_progress = {}
+        self._file_wall_starts = {}
+        self._file_paused_starts = {}
+        self._run_started_paths = set()
+        self._paused_total = 0.0
+        self._pause_started_at = None
+        self._current_file_path = None
+        self._log_current_file = None
+        self._log_current_phase = ""
+        self._batch_audio_total = 0.0
+        self._batch_audio_done_current = 0.0
+        self._current_file_pct = 0.0
+        self._current_file_idx = 0
+        self._current_file_total = 0
+        self._last_file_speed = None
+        self._last_file_eta = None
+        self._last_file_elapsed_s = 0.0
+        self._segments_done = 0
+        self._words_transcribed = 0
+        self.current_file_var = _FakeVar()
+        self.current_phase_var = _FakeVar()
+        self.current_progress = _FakeProgress()
+        # What the status map read each time a claim was handed back.
+        self.status_when_released = []
+
+    def _release_claim(self, path_str):
+        self.status_when_released.append(self.file_status.get(path_str))
+        TranscriberApp._release_claim(self, path_str)
+
+    # Scenery: the rest of the branch paints the run card and the log.
+    def _ensure_determinate_progress(self): pass
+
+    def _activity_on_file_started(self, path_str, name): pass
+
+    def _cancel_progress_anim(self, bar): pass
+
+    def _reset_preview(self): pass
+
+    def _apply_app_state(self, state, **kwargs): pass
+
+    def _refresh_breathing_lines(self): pass
+
+    def _redraw_tree_progress(self): pass
+
+
+_FileStartedHost._handle_event = TranscriberApp._handle_event
+_FileStartedHost.set_tree_row = TranscriberApp.set_tree_row
+_FileStartedHost._status_tag = staticmethod(TranscriberApp._status_tag)
+_FileStartedHost.next_file = TranscriberApp.next_file
+_FileStartedHost._paused_now = TranscriberApp._paused_now
+
+
+def _drain_file_started(host, path="a.mp3"):
+    """What the GUI does with the event the worker posts for *path*."""
+    host._handle_event("file_started", {"path": path, "name": path,
+                                        "idx": 1, "total": 2, "duration": 12.0})
+
+
+class TestFileStartedHandsTheClaimBack:
+    """A claim covers one file from the moment the worker takes it until its
+    row carries the answer instead. file_started is the handler that makes
+    that swap, and it has to finish the row before it lets the claim go."""
+
+    def test_the_handler_gives_the_claim_back(self):
+        host = _FileStartedHost()
+        assert TranscriberApp.next_file(host) == "a.mp3"
+        _drain_file_started(host)
+        assert host._claimed_paths == set(), "the claim outlived its purpose"
+        assert TranscriberApp.next_file(host) == "b.mp3"
+
+    def test_the_claim_is_held_until_the_row_says_running(self):
+        host = _FileStartedHost()
+        TranscriberApp.next_file(host)
+        _drain_file_started(host)
+        assert host.status_when_released == ["Running"], (
+            "the claim was let go while the row still read Queued, leaving "
+            "the file free to be handed out twice")

@@ -81,6 +81,35 @@ class _ResilientRotatingFileHandler(logging.handlers.RotatingFileHandler):
                 self.stream = self._open()
 
 
+_null_stream = None
+
+
+def _install_null_streams() -> None:
+    """Give the process somewhere to write when it has no console.
+
+    A window-only launch - ``pythonw.exe``, a double-clicked ``.pyw``, an
+    application bundle built without a console - leaves ``sys.stdout`` and
+    ``sys.stderr`` set to ``None``. A library that writes to them, such as a
+    download progress bar drawing to the terminal, then fails on the missing
+    ``write``. Pointing the missing stream at the null device makes those
+    writes harmless wherever they come from, including libraries that offer no
+    way to redirect them. A stream that already exists is left alone, so a
+    launch from a terminal keeps its output.
+    """
+    global _null_stream
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    if _null_stream is None:
+        try:
+            _null_stream = open(os.devnull, "w", encoding="utf-8")
+        except OSError:
+            return
+    if sys.stdout is None:
+        sys.stdout = _null_stream
+    if sys.stderr is None:
+        sys.stderr = _null_stream
+
+
 def setup_logging() -> None:
     """Configure the HebrewScribe logger with console + rotating file handlers.
 
@@ -89,6 +118,10 @@ def setup_logging() -> None:
 
     Safe to call multiple times — skips if handlers are already attached.
     """
+    # Before the console handler is built, so it is given a stream it can
+    # write to on a launch that has no console of its own.
+    _install_null_streams()
+
     root_logger = logging.getLogger("HebrewScribe")
     # Avoid duplicating handlers on repeated calls
     if any(isinstance(h, logging.handlers.RotatingFileHandler) for h in root_logger.handlers):

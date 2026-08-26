@@ -703,6 +703,9 @@ class _ValidateHarness:
     def _recording_active(self):
         return False
 
+    def _selftest_active(self):
+        return False
+
     def _check_readiness(self):
         pass
 
@@ -738,3 +741,37 @@ class TestTheOutputFolderIsSettledBeforeTheRun:
         assert (app_mod.TranscriberApp.validate_before_run(harness)
                 is harness.opts)
         assert list(out.iterdir()) == []
+
+class TestAFallbackThatFailsKeepsTheTextSomewhere:
+    """Writing straight to the destination is the last resort, and it opens
+    that file for writing before it knows the write will succeed. If it
+    cannot finish, the temporary file is the only complete copy left."""
+
+    @staticmethod
+    def _refuse_everything(monkeypatch):
+        from hebrewscribe import outputs
+
+        def _denied_replace(src, dst):
+            raise PermissionError(5, "Access is denied")
+
+        real_open = outputs.open if hasattr(outputs, "open") else open
+
+        def _denied_open(path, mode="r", *args, **kwargs):
+            if "w" in mode and not str(path).endswith(".part"):
+                raise OSError(28, "No space left on device")
+            return real_open(path, mode, *args, **kwargs)
+
+        monkeypatch.setattr(outputs.os, "replace", _denied_replace)
+        monkeypatch.setattr(outputs.time, "sleep", lambda s: None)
+        monkeypatch.setattr(outputs, "open", _denied_open, raising=False)
+
+    def test_the_temporary_copy_is_left_holding_the_text(self, tmp_path,
+                                                         monkeypatch):
+        from hebrewscribe import outputs
+        out = tmp_path / "interview.txt"
+        self._refuse_everything(monkeypatch)
+        with pytest.raises(OSError):
+            outputs.write_atomic(out, "the whole transcript\n")
+        parts = list(tmp_path.glob("*.part"))
+        assert parts, "the only complete copy was deleted"
+        assert parts[0].read_text(encoding="utf-8") == "the whole transcript\n"

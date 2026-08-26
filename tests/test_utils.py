@@ -13,8 +13,10 @@ from hebrewscribe.utils import (
     format_timestamp, format_hms, safe_stem, unique_stem,
     load_json, save_json, AUDIO_EXTENSIONS, plural, shorten,
     ffprobe_available, probe_duration_seconds, get_log_dir, download_percent,
+    setup_logging,
     run_command,
 )
+from hebrewscribe import utils as utils_mod
 from hebrewscribe.outputs import write_txt, write_srt
 
 
@@ -504,6 +506,47 @@ class TestDownloadPercent(unittest.TestCase):
 
     def test_a_negative_amount_stops_at_zero(self):
         self.assertEqual(download_percent(-5, 100), 0.0)
+
+
+class TestNullStreams(unittest.TestCase):
+    """A window-only launch has no console, and libraries still write to one.
+
+    ``pythonw.exe``, a double-clicked ``.pyw`` and an application bundle built
+    without a console all leave ``sys.stdout`` and ``sys.stderr`` set to None.
+    """
+
+    def setUp(self):
+        self._saved = (sys.stdout, sys.stderr)
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        sys.stdout, sys.stderr = self._saved
+
+    def test_a_missing_console_is_given_the_null_device(self):
+        sys.stdout = None
+        sys.stderr = None
+        utils_mod._install_null_streams()
+        self.assertIsNotNone(sys.stdout)
+        self.assertIsNotNone(sys.stderr)
+        sys.stderr.write("a progress bar draws into nothing\n")
+        sys.stderr.flush()
+
+    def test_a_console_that_exists_is_left_alone(self):
+        marker = self._saved[0]
+        sys.stdout = marker
+        sys.stderr = marker
+        utils_mod._install_null_streams()
+        self.assertIs(sys.stdout, marker)
+        self.assertIs(sys.stderr, marker)
+
+    def test_logging_setup_provides_the_streams_first(self):
+        """The console handler is built from sys.stderr, so the stream has to
+        exist before it."""
+        called = []
+        with patch.object(utils_mod, "_install_null_streams",
+                          lambda: called.append(True)):
+            setup_logging()
+        self.assertEqual(called, [True])
 
 
 if __name__ == "__main__":

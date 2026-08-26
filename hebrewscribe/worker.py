@@ -689,6 +689,12 @@ def _purge_and_reload(host: WorkerHost, opts: RunOptions):
 # Model loading
 # ---------------------------------------------------------------------------
 
+# How long a download's byte total must stand still before a percentage
+# taken against it is reported. Long enough for every file in a snapshot to
+# be counted, short enough to be invisible against a multi-gigabyte transfer.
+_TOTAL_SETTLE_SECONDS = 1.0
+
+
 def make_progress_tqdm(on_progress):
     """Build the progress class every model download must be given.
 
@@ -723,6 +729,11 @@ def make_progress_tqdm(on_progress):
             self.pos = kwargs.get("position", 0)
             self.disable = kwargs.get("disable", False)
             self._last_post = 0.0
+            # A total handed over at construction is the whole download. One
+            # that grows afterwards is still being counted, and is tracked here
+            # so update() can withhold a figure taken against a fraction of it.
+            self._settled_total = self.total
+            self._total_changed_at = None
 
         # --- Class-level lock API required by tqdm.contrib.concurrent ---
         @classmethod
@@ -739,6 +750,21 @@ def make_progress_tqdm(on_progress):
                 return
             self.n += n
             now = time.monotonic()
+            # huggingface_hub shares one byte bar across the files of a
+            # snapshot and adds each file's size to the total as that file's
+            # metadata arrives. Until every file has been counted the total is
+            # a fraction of the download, and a percentage taken against it
+            # reads far too high - a small file that registers first can finish
+            # and report the whole model as complete. So the figure is held
+            # back until the total has stood still for a moment, which is why
+            # the first report arrives shortly after the transfer starts.
+            if self.total != self._settled_total:
+                self._settled_total = self.total
+                self._total_changed_at = now
+                return
+            if (self._total_changed_at is not None
+                    and now - self._total_changed_at < _TOTAL_SETTLE_SECONDS):
+                return
             if now - self._last_post < 0.25 and self.n < self.total:
                 return
             self._last_post = now

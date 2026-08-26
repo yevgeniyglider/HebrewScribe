@@ -2,6 +2,7 @@
 
 import os
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -13,8 +14,9 @@ from hebrewscribe.models import (
     detect_faster_whisper_local_models, dir_size_bytes, format_gb,
     friendly_label, get_cache_dirs, model_lang, superseded_by,
     FASTER_WHISPER_MODELS, KNOWN_MODELS, MODEL_SIZES, RECOMMENDED_MODEL,
-    SUPERSEDED_MODELS,
+    SUPERSEDED_MODELS, faster_whisper_repo, OPENAI_MODELS,
 )
+from hebrewscribe.utils import is_package_available
 
 
 HEBREW_MODEL = "ivrit-ai/whisper-large-v3-turbo-ct2"
@@ -329,6 +331,46 @@ class TestGetCacheDirs(unittest.TestCase):
                 result = _find_hf_cache_dir(str(snap))
             self.assertIsNotNone(result)
             self.assertEqual(result.name, "models--org--name")
+
+
+class TestFasterWhisperRepo(unittest.TestCase):
+    """Dictation transcribes with faster-whisper whichever engine the model
+    list was built for, so a short size name has to be resolved to the
+    repository faster-whisper fetches before anything can say what will be
+    downloaded, or whether it is already here."""
+
+    def _table(self, mapping):
+        stub = types.ModuleType("faster_whisper.utils")
+        stub._MODELS = mapping
+        return patch.dict("sys.modules", {"faster_whisper.utils": stub})
+
+    def test_a_short_size_name_resolves_to_a_repository(self):
+        with self._table({"large": "Systran/faster-whisper-large-v3"}):
+            self.assertEqual(faster_whisper_repo("large"),
+                             "Systran/faster-whisper-large-v3")
+
+    def test_a_repository_id_is_left_alone(self):
+        with self._table({"large": "Systran/faster-whisper-large-v3"}):
+            self.assertEqual(faster_whisper_repo(HEBREW_MODEL), HEBREW_MODEL)
+
+    def test_a_folder_is_left_alone(self):
+        folder = os.path.join("models", "whisper-large-v3-turbo-ct2")
+        with self._table({}):
+            self.assertEqual(faster_whisper_repo(folder), folder)
+
+    def test_a_name_faster_whisper_does_not_know_is_left_alone(self):
+        with self._table({}):
+            self.assertEqual(faster_whisper_repo("no-such-model"),
+                             "no-such-model")
+
+    @unittest.skipUnless(is_package_available("faster_whisper"),
+                         "faster-whisper is an optional dependency")
+    def test_every_openai_name_names_a_repository(self):
+        """The openai-whisper engine offers exactly the size names
+        faster-whisper accepts, so dictation can resolve all of them."""
+        for name in OPENAI_MODELS:
+            with self.subTest(model=name):
+                self.assertIn("/", faster_whisper_repo(name))
 
 
 if __name__ == "__main__":

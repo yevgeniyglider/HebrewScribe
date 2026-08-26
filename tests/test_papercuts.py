@@ -932,12 +932,29 @@ class TestAFilesOwnClockIgnoresThePause(unittest.TestCase):
         self.assertIn("resumed", host.kinds())
 
     def test_stop_during_a_pause_still_reports_its_time(self):
+        """The figure Stop hands back is the time the worker really sat
+        blocked, so a run stopped from a pause still gets the pause back."""
         from hebrewscribe.worker import wait_if_paused
-        host = _PauseHost(paused=True, stop=True)
+
+        class _StopsOnceItHasWaited(_PauseHost):
+            """Asks to stop only after the worker has sat paused a while.
+
+            Stopping on the first notice returns before the loop has slept
+            at all, and a figure measured across no wait pins nothing.
+            """
+
+            def post_event(self, kind, **payload):
+                super().post_event(kind, **payload)
+                if self.kinds().count("paused") >= 2:
+                    self.stop_requested = True
+
+        host = _StopsOnceItHasWaited(paused=True)
         blocked = wait_if_paused(host)
-        self.assertGreaterEqual(blocked, 0.0)
-        # paused/resumed are posted as a pair, so the GUI clock stays balanced.
-        self.assertEqual(host.kinds().count("resumed"), 1)
+        # Two of the loop's 0.15 s waits went by before the stop was seen.
+        self.assertGreaterEqual(blocked, 0.25)
+        self.assertLess(blocked, 5.0)
+        self.assertIn("paused", host.kinds())
+        self.assertEqual(host.kinds()[-1], "resumed")
 
     def test_the_final_figure_leaves_the_pause_out(self):
         from hebrewscribe.worker import _completion_progress

@@ -214,6 +214,27 @@ def superseded_by(model_spec: str) -> List[str]:
     return [old for old, new in SUPERSEDED_MODELS.items() if new == model_spec]
 
 
+def faster_whisper_repo(model_spec: str) -> str:
+    """Return the repository faster-whisper loads *model_spec* from.
+
+    faster-whisper accepts short size names - ``large``, ``turbo`` - as well as
+    repository ids, and turns a short name into a repository of its own
+    choosing. Dictation always transcribes with faster-whisper, whichever
+    engine the model list on screen was built for, so a short name has to be
+    resolved before anything can say what will be fetched or whether it is
+    already here. Anything already naming a repository or a folder, and any
+    name faster-whisper does not recognise, is returned unchanged.
+    """
+    if "/" in model_spec or os.sep in model_spec:
+        return model_spec
+    try:
+        from faster_whisper.utils import _MODELS
+    except Exception:
+        logger.debug("faster-whisper model table unavailable", exc_info=True)
+        return model_spec
+    return _MODELS.get(model_spec, model_spec)
+
+
 def get_cache_dirs() -> List[Path]:
     """Return the model cache roots this application manages.
 
