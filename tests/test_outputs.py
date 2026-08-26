@@ -372,56 +372,61 @@ class TestReplacingATranscriptIsAllOrNothing:
     truncation before the first byte of the replacement landed — so a full
     disk or a dropped share turned "replace" into "lose"."""
 
+    OLD = "the transcript already there\n"
+
     def _existing(self, tmp_path, name="a.txt"):
-        p = tmp_path / name
-        p.write_text("the transcript already there\n", encoding="utf-8")
-        return p
+        f = tmp_path / name
+        f.write_text(self.OLD, encoding="utf-8")
+        return f
+
+    @staticmethod
+    def _fail_the_write(monkeypatch):
+        """Make the write itself fail, the way a full disk does."""
+        from hebrewscribe import outputs
+
+        def _boom(fd):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(outputs.os, "fsync", _boom)
 
     def test_a_failed_txt_write_leaves_the_old_one_intact(self, tmp_path, monkeypatch):
         from hebrewscribe import outputs
-        p = self._existing(tmp_path)
-
-        def _boom(src, dst):
-            raise OSError(28, "No space left on device")
-
-        monkeypatch.setattr(outputs.os, "replace", _boom)
+        f = self._existing(tmp_path)
+        self._fail_the_write(monkeypatch)
         with pytest.raises(OSError):
-            outputs.write_txt(p, "the new transcript")
-        assert p.read_text(encoding="utf-8") == "the transcript already there\n"
+            outputs.write_txt(f, "the new transcript")
+        assert f.read_text(encoding="utf-8") == self.OLD
 
     def test_a_failed_srt_write_leaves_the_old_one_intact(self, tmp_path, monkeypatch):
         from hebrewscribe import outputs
-        p = self._existing(tmp_path, "a.srt")
-        monkeypatch.setattr(outputs.os, "replace",
-                            lambda *a: (_ for _ in ()).throw(OSError("nope")))
+        f = self._existing(tmp_path, "a.srt")
+        self._fail_the_write(monkeypatch)
         with pytest.raises(OSError):
-            outputs.write_srt(p, [{"start": 0.0, "end": 1.0, "text": "hi"}])
-        assert p.read_text(encoding="utf-8") == "the transcript already there\n"
+            outputs.write_srt(f, [{"start": 0.0, "end": 1.0, "text": "hi"}])
+        assert f.read_text(encoding="utf-8") == self.OLD
 
     def test_a_failed_json_write_leaves_the_old_one_intact(self, tmp_path, monkeypatch):
         from hebrewscribe import outputs
-        p = self._existing(tmp_path, "a.json")
-        monkeypatch.setattr(outputs.os, "replace",
-                            lambda *a: (_ for _ in ()).throw(OSError("nope")))
+        f = self._existing(tmp_path, "a.json")
+        self._fail_the_write(monkeypatch)
         with pytest.raises(OSError):
-            outputs.write_json(p, "src.mp3", "faster-whisper", "m",
+            outputs.write_json(f, "src.mp3", "faster-whisper", "m",
                                {"text": "x", "segments": []})
-        assert p.read_text(encoding="utf-8") == "the transcript already there\n"
+        assert f.read_text(encoding="utf-8") == self.OLD
 
     def test_a_failed_write_leaves_no_part_file_behind(self, tmp_path, monkeypatch):
         from hebrewscribe import outputs
-        p = self._existing(tmp_path)
-        monkeypatch.setattr(outputs.os, "replace",
-                            lambda *a: (_ for _ in ()).throw(OSError("nope")))
+        f = self._existing(tmp_path)
+        self._fail_the_write(monkeypatch)
         with pytest.raises(OSError):
-            outputs.write_txt(p, "the new transcript")
+            outputs.write_txt(f, "the new transcript")
         assert list(tmp_path.glob("*.part")) == []
 
     def test_a_successful_write_still_replaces(self, tmp_path):
         from hebrewscribe import outputs
-        p = self._existing(tmp_path)
-        outputs.write_txt(p, "the new transcript")
-        assert p.read_text(encoding="utf-8") == "the new transcript\n"
+        f = self._existing(tmp_path)
+        outputs.write_txt(f, "the new transcript")
+        assert f.read_text(encoding="utf-8") == "the new transcript\n"
         assert list(tmp_path.glob("*.part")) == []
 
     def test_the_temporary_file_stays_in_the_destination_folder(self, tmp_path):
@@ -443,6 +448,68 @@ class TestReplacingATranscriptIsAllOrNothing:
         assert seen["dir"] == str(tmp_path)
 
 
+class TestADestinationHeldOpenIsStillWritten:
+    """Renaming over a file needs delete access to it, which a scanner, a
+    search indexer or a sync client can hold open without granting — while
+    still allowing the plain write this app used before. Failing the file
+    there would lose a whole transcription that used to succeed."""
+
+    @staticmethod
+    def _refuse_rename(monkeypatch, calls):
+        from hebrewscribe import outputs
+
+        def _denied(src, dst):
+            calls.append((src, dst))
+            raise PermissionError(5, "Access is denied")
+
+        monkeypatch.setattr(outputs.os, "replace", _denied)
+        monkeypatch.setattr(outputs.time, "sleep", lambda s: None)
+
+    def test_the_new_text_still_lands(self, tmp_path, monkeypatch):
+        from hebrewscribe import outputs
+        f = tmp_path / "held.txt"
+        f.write_text("old\n", encoding="utf-8")
+        self._refuse_rename(monkeypatch, [])
+        outputs.write_txt(f, "new")
+        assert f.read_text(encoding="utf-8") == "new\n"
+
+    def test_the_rename_is_retried_before_giving_up(self, tmp_path, monkeypatch):
+        from hebrewscribe import outputs
+        f = tmp_path / "held.txt"
+        f.write_text("old\n", encoding="utf-8")
+        calls = []
+        self._refuse_rename(monkeypatch, calls)
+        outputs.write_txt(f, "new")
+        assert len(calls) == outputs._REPLACE_ATTEMPTS
+
+    def test_a_holder_that_lets_go_needs_no_fallback(self, tmp_path, monkeypatch):
+        from hebrewscribe import outputs
+        f = tmp_path / "held.txt"
+        f.write_text("old\n", encoding="utf-8")
+        real_replace = outputs.os.replace
+        state = {"n": 0}
+
+        def _busy_once(src, dst):
+            state["n"] += 1
+            if state["n"] == 1:
+                raise PermissionError(5, "Access is denied")
+            return real_replace(src, dst)
+
+        monkeypatch.setattr(outputs.os, "replace", _busy_once)
+        monkeypatch.setattr(outputs.time, "sleep", lambda s: None)
+        outputs.write_txt(f, "new")
+        assert f.read_text(encoding="utf-8") == "new\n"
+        assert state["n"] == 2
+
+    def test_no_part_file_survives_the_fallback(self, tmp_path, monkeypatch):
+        from hebrewscribe import outputs
+        f = tmp_path / "held.txt"
+        f.write_text("old\n", encoding="utf-8")
+        self._refuse_rename(monkeypatch, [])
+        outputs.write_txt(f, "new")
+        assert list(tmp_path.glob("*.part")) == []
+
+
 class TestAtomicWritingChangesNoBytes:
     """Writing through a temporary file must be invisible in the file itself.
     Path.write_text applies the platform's newline translation; an explicit
@@ -452,11 +519,11 @@ class TestAtomicWritingChangesNoBytes:
     SAMPLE = "line one\nline two\n\nשורה בעברית\n"
 
     def test_the_bytes_match_the_previous_writer(self, tmp_path):
-        from hebrewscribe.outputs import _write_atomic
+        from hebrewscribe.outputs import write_atomic
         before = tmp_path / "before.txt"
         before.write_text(self.SAMPLE, encoding="utf-8")
         after = tmp_path / "after.txt"
-        _write_atomic(after, self.SAMPLE)
+        write_atomic(after, self.SAMPLE)
         assert after.read_bytes() == before.read_bytes()
 
     def test_srt_bytes_match_too(self, tmp_path):

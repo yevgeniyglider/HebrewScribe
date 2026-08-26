@@ -704,7 +704,15 @@ def make_progress_tqdm(on_progress):
     class _ProgressTqdm:
         _lock = progress_lock
 
-        def __init__(self, *args, **kwargs):
+        def __init__(self, iterable=None, *args, **kwargs):
+            # huggingface_hub hands this class two different jobs: a bar it
+            # only calls update() on, and a wrapper around the generator that
+            # collects the per-file downloads. The second one is the only
+            # thing that retrieves those downloads' results, so the iterable
+            # is kept and really iterated — short-circuiting it would let
+            # every per-file failure pass silently and leave a half-fetched
+            # model reported as complete.
+            self._iterable = iterable
             self.total = kwargs.get("total", 0) or 0
             self.desc = kwargs.get("desc", "")
             self.n = kwargs.get("initial", 0) or 0
@@ -765,10 +773,10 @@ def make_progress_tqdm(on_progress):
             self.close()
 
         def __iter__(self):
-            return self
-
-        def __next__(self):
-            raise StopIteration
+            # Deliberately no update() here: the byte-counting bar is the one
+            # that reports progress, and adding this bar's file counts to the
+            # same callback would interleave two different scales.
+            return iter(() if self._iterable is None else self._iterable)
 
     return _ProgressTqdm
 

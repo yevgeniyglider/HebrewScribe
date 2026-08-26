@@ -454,7 +454,7 @@ def diarize_waveform(pipeline, waveform: dict, host: "WorkerHost",
     from hebrewscribe.worker import wait_if_paused
 
     started = time.time()
-    state = {"last_post": 0.0}
+    state = {"last_post": 0.0, "paused": 0.0}
 
     def _hook(step_name, step_artifact=None, *, file=None, total=None,
               completed=None):
@@ -467,7 +467,7 @@ def diarize_waveform(pipeline, waveform: dict, host: "WorkerHost",
         # transcription's per-segment wait). A cancel while paused raises
         # CancelledByUser from inside wait_if_paused, which _diarize_turns
         # re-raises unchanged.
-        wait_if_paused(host)
+        state["paused"] += wait_if_paused(host)
         if completed is None or not total:
             return
         span = _HOOK_PHASE_RANGES.get(step_name)
@@ -489,7 +489,7 @@ def diarize_waveform(pipeline, waveform: dict, host: "WorkerHost",
             path=str(display_path),
             phase=phase,
             percent=percent,
-            elapsed=time.time() - started,
+            elapsed=max(0.0, time.time() - started - state["paused"]),
             eta=None,
             speed=None,
             row_status="Running",

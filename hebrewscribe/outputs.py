@@ -3,13 +3,19 @@
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 from typing import List, Optional
 
 from hebrewscribe.utils import format_timestamp
 
+# A rename over a file another program is holding open is retried briefly
+# before the writer gives up on it; those holders release in milliseconds.
+_REPLACE_ATTEMPTS = 5
+_REPLACE_RETRY_SECONDS = 0.05
 
-def _write_atomic(out_path: Path, text: str) -> None:
+
+def write_atomic(out_path: Path, text: str) -> None:
     """Write *text* to *out_path*, leaving the old file intact on failure.
 
     Writing straight to the destination empties it before the first byte of
@@ -31,13 +37,61 @@ def _write_atomic(out_path: Path, text: str) -> None:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, out_path)
+        _match_permissions(tmp, out_path)
+        _replace_or_overwrite(tmp, out_path, text)
     except BaseException:
         try:
             tmp.unlink()
         except OSError:
             pass
         raise
+
+
+def _match_permissions(tmp: Path, out_path: Path) -> None:
+    """Give *tmp* the permissions the finished file is meant to carry.
+
+    A temporary file is created readable by its owner alone, and the rename
+    carries that mode across to the transcript. On macOS and Linux a
+    transcript is an ordinary readable file, so the mode of the file being
+    replaced is reused, and 644 stands in when there is no such file.
+    """
+    try:
+        mode = os.stat(out_path).st_mode & 0o7777
+    except OSError:
+        mode = 0o644
+    try:
+        os.chmod(tmp, mode)
+    except OSError:
+        # A filesystem with no permission bits to set. The write itself is
+        # what the transcript needs.
+        pass
+
+
+def _replace_or_overwrite(tmp: Path, out_path: Path, text: str) -> None:
+    """Rename *tmp* over *out_path*, falling back to writing in place.
+
+    Renaming over a file needs delete access to it, which a scanner, a search
+    indexer or a sync client can hold open without granting — while allowing
+    the plain write this app used before. Those holders let go within
+    milliseconds, so the rename is retried briefly first; if it still cannot
+    be done, the text is written straight to the destination, exactly as it
+    was written before. That gives up the all-or-nothing guarantee for the
+    one case where the alternative is failing a file that used to succeed.
+    """
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            os.replace(tmp, out_path)
+            return
+        except OSError:
+            if attempt == _REPLACE_ATTEMPTS - 1:
+                break
+            time.sleep(_REPLACE_RETRY_SECONDS)
+    with open(out_path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
 
 
 def format_speaker_transcript(segments: List[dict], speakers: dict) -> str:
@@ -91,9 +145,9 @@ def write_txt(out_path: Path, text: str,
     format_speaker_transcript().
     """
     if not speakers or not segments:
-        _write_atomic(out_path, text.strip() + "\n")
+        write_atomic(out_path, text.strip() + "\n")
         return
-    _write_atomic(out_path,
+    write_atomic(out_path,
                   format_speaker_transcript(segments, speakers) + "\n")
 
 
@@ -116,7 +170,7 @@ def write_srt(out_path: Path, segments: List[dict],
         lines.append(f"{format_timestamp(seg['start'])} --> {format_timestamp(seg['end'])}")
         lines.append(text)
         lines.append("")
-    _write_atomic(out_path, "\n".join(lines).strip() + "\n")
+    write_atomic(out_path, "\n".join(lines).strip() + "\n")
 
 
 def write_json(out_path: Path, source_file: str, backend: str, model: str,
@@ -150,4 +204,4 @@ def write_json(out_path: Path, source_file: str, backend: str, model: str,
         "meta": {k: v for k, v in result.items()
                  if k not in {"text", "segments", "raw"}},
     }
-    _write_atomic(out_path, json.dumps(payload, ensure_ascii=False, indent=2))
+    write_atomic(out_path, json.dumps(payload, ensure_ascii=False, indent=2))

@@ -862,3 +862,236 @@ class TestAFilesOwnClockIgnoresThePause(unittest.TestCase):
         _completion_progress(host, Path("a.mp3"), time.time(), 60.0,
                              [{"start": 0.0, "end": 60.0, "text": "x"}], 99.0)
         self.assertGreaterEqual(host.events[-1][1]["elapsed"], 0.0)
+
+
+class TestBothScrollbarSyncCallSitesArePresent(unittest.TestCase):
+    """sync_queue_bars only fixes anything from the two places that call it,
+    and both live inside closures over real Tk widgets that a headless test
+    cannot drive. Without this, removing both calls leaves the whole suite
+    green while the bar goes back to outliving its rows."""
+
+    @staticmethod
+    def _tree():
+        import ast
+        from pathlib import Path
+
+        import hebrewscribe.app as app_mod
+        return ast.parse(Path(app_mod.__file__).read_text(encoding="utf-8")), ast
+
+    def _enclosing_functions(self, name):
+        """Names of the functions whose body contains a call to self.<name>."""
+        tree, ast = self._tree()
+        found = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for inner in ast.walk(node):
+                if (isinstance(inner, ast.Call)
+                        and isinstance(inner.func, ast.Attribute)
+                        and inner.func.attr == name
+                        and isinstance(inner.func.value, ast.Name)
+                        and inner.func.value.id == "self"):
+                    found.add(node.name)
+        return found
+
+    def test_the_row_rebuild_re_decides_the_bars(self):
+        # Emptying the queue moves no view fraction, so nothing else asks.
+        self.assertIn("refresh_file_tree",
+                      self._enclosing_functions("sync_queue_bars"))
+
+    def test_the_panel_resize_re_decides_them_too(self):
+        # A run narrows the panel around unchanged columns — also silent.
+        self.assertIn("_on_tree_resize",
+                      self._enclosing_functions("sync_queue_bars"))
+
+    def test_the_scroll_commands_still_pass_the_row_count(self):
+        # Without has_rows the bar reappears on the next scroll event.
+        import ast
+        from pathlib import Path
+
+        import hebrewscribe.app as app_mod
+        source = Path(app_mod.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        calls = [n for n in ast.walk(tree)
+                 if isinstance(n, ast.Call)
+                 and isinstance(n.func, ast.Name)
+                 and n.func.id == "sync_queue_scrollbar"]
+        self.assertGreaterEqual(len(calls), 4)
+        for call in calls:
+            self.assertIn("has_rows", [kw.arg for kw in call.keywords],
+                          f"line {call.lineno}: no has_rows")
+
+
+class _FakeLabel:
+    def __init__(self, foreground=""):
+        self._fg = foreground
+
+    def cget(self, option):
+        return self._fg
+
+    def configure(self, **kwargs):
+        if "foreground" in kwargs:
+            self._fg = kwargs["foreground"]
+
+
+class _FakeVar:
+    def __init__(self, value=""):
+        self._value = value
+
+    def get(self):
+        return self._value
+
+    def set(self, value):
+        self._value = value
+
+
+class _FakeLevelBar:
+    def place_configure(self, **kwargs):
+        pass
+
+
+class TestStopKeepsTheSentenceStillArriving(unittest.TestCase):
+    """The recorder says a sentence is still being transcribed, then reports
+    the session stopped. Both land on the same status label, so the second has
+    to yield to the first — the sentence is the news the user is waiting for.
+    """
+
+    @staticmethod
+    def _app(status_text, foreground):
+        from hebrewscribe.app import TranscriberApp
+
+        class _App:
+            _handle_event = TranscriberApp._handle_event
+            CLR_ERROR_FG = "#ff0000"
+            record_button = None
+
+            def _set_recording_locked(self, locked):
+                pass
+
+        app = _App()
+        app._recorder = object()
+        app._rec_status_var = _FakeVar(status_text)
+        app._rec_status_label = _FakeLabel(foreground)
+        app._rec_level_bar = _FakeLevelBar()
+        return app
+
+    def test_an_unfinished_stop_leaves_the_notice_up(self):
+        app = self._app("Still finishing the last sentence.", "#333333")
+        app._handle_event("rec_stopped", {"finished": False})
+        self.assertEqual(app._rec_status_var.get(),
+                         "Still finishing the last sentence.")
+
+    def test_a_finished_stop_says_so(self):
+        app = self._app("● Transcribing…", "#333333")
+        app._handle_event("rec_stopped", {"finished": True})
+        self.assertEqual(app._rec_status_var.get(), "Recording stopped")
+
+    def test_a_payload_without_the_flag_still_says_so(self):
+        app = self._app("● Transcribing…", "#333333")
+        app._handle_event("rec_stopped", {})
+        self.assertEqual(app._rec_status_var.get(), "Recording stopped")
+
+    def test_an_error_still_outranks_both(self):
+        app = self._app("Error: no microphone", "#ff0000")
+        app._handle_event("rec_stopped", {"finished": True})
+        self.assertEqual(app._rec_status_var.get(), "Error: no microphone")
+
+    def test_the_lock_is_released_either_way(self):
+        app = self._app("Still finishing the last sentence.", "#333333")
+        app._handle_event("rec_stopped", {"finished": False})
+        self.assertIsNone(app._recorder)
+
+
+class TestATranscriptKeepsItsPermissions(_TempDirCase):
+    """A transcript is an ordinary readable file. The temporary file the write
+    goes through is created readable by its owner alone, so the mode has to be
+    set before the rename carries it across."""
+
+    def test_a_replaced_file_keeps_the_mode_it_had(self):
+        from hebrewscribe.outputs import write_atomic
+
+        out = self._dir() / "interview.txt"
+        out.write_text("old", encoding="utf-8")
+        os.chmod(out, 0o644)
+        before = os.stat(out).st_mode & 0o7777
+        write_atomic(out, "new")
+        self.assertEqual(os.stat(out).st_mode & 0o7777, before)
+        self.assertEqual(out.read_text(encoding="utf-8"), "new")
+
+    @unittest.skipIf(sys.platform == "win32",
+                     "Windows has no group or other permission bits")
+    def test_a_new_file_is_readable_beyond_its_owner(self):
+        from hebrewscribe.outputs import write_atomic
+
+        out = self._dir() / "interview.txt"
+        write_atomic(out, "new")
+        self.assertTrue(os.stat(out).st_mode & 0o044,
+                        "transcript readable by its owner alone")
+
+
+class _RequeueTree:
+    def __init__(self, statuses):
+        self._statuses = dict(statuses)
+
+    def exists(self, item_id):
+        return item_id in self._statuses
+
+    def item(self, item_id, option):
+        return ("name", self._statuses[item_id])
+
+    def set_status(self, item_id, status):
+        self._statuses[item_id] = status
+
+
+class TestRetryRefreshesTheCountsItChanged(unittest.TestCase):
+    """Retry resets the rows to Queued and the run then loads a model, which
+    takes long enough that a summary waiting on the run's first event would sit
+    there contradicting the rows beside it."""
+
+    def _app(self, statuses):
+        from hebrewscribe.app import TranscriberApp
+
+        class _App:
+            _requeue_cancelled = TranscriberApp._requeue_cancelled
+
+            def __init__(self):
+                self.calls = []
+                self.file_errors = {}
+                self.file_items = {}
+                self.file_tree = None
+
+            def set_tree_row(self, path_str, **kwargs):
+                self.file_tree.set_status(self.file_items[path_str],
+                                          kwargs["status"])
+
+            def refresh_file_tree(self):
+                self.calls.append("refresh_file_tree")
+
+            def update_overall_summary(self):
+                self.calls.append("update_overall_summary")
+
+        app = _App()
+        app.file_items = {p: f"I{i}" for i, p in enumerate(statuses)}
+        app.file_tree = _RequeueTree(
+            {app.file_items[p]: s for p, s in statuses.items()})
+        app.file_errors = {p: "boom" for p, s in statuses.items()
+                           if s == "Failed"}
+        return app
+
+    def test_a_retry_refreshes_the_summary(self):
+        app = self._app({"a.mp3": "Failed", "b.mp3": "Done"})
+        app._requeue_cancelled(include_failed=True)
+        self.assertIn("update_overall_summary", app.calls)
+        self.assertEqual(app.file_errors, {})
+
+    def test_a_plain_start_refreshes_it_too(self):
+        app = self._app({"a.mp3": "Cancelled"})
+        app._requeue_cancelled()
+        self.assertIn("update_overall_summary", app.calls)
+
+    def test_a_failed_row_survives_a_plain_start(self):
+        # Only a retry folds failures back in; Start leaves the reason to read.
+        app = self._app({"a.mp3": "Failed"})
+        app._requeue_cancelled()
+        self.assertEqual(app.calls, [])
+        self.assertEqual(app.file_errors, {"a.mp3": "boom"})

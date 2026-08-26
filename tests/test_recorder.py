@@ -223,9 +223,10 @@ def test_progress_class_reports_bytes_without_a_console():
 # A microphone that stops delivering, and a Stop that outlasts its join
 # ---------------------------------------------------------------------------
 
-def test_a_stalled_microphone_is_reported_once():
-    """An unplugged device stops delivering without raising, and the panel
-    went on saying "speak now" over a stream that had gone quiet for good."""
+def test_a_stalled_microphone_keeps_saying_so():
+    """The transcription thread posts its own status on the same label, so a
+    stall said once can be painted over and the panel goes back to offering
+    to listen. It is repeated while it lasts, not announced once."""
     import time as _time
 
     from hebrewscribe import recorder as R
@@ -234,10 +235,65 @@ def test_a_stalled_microphone_is_reported_once():
     rec = _make_recorder(sink)
     rec._mic_last_chunk = _time.monotonic() - (R.MIC_STALL_SECONDS + 1)
     rec._check_for_stalled_mic()
-    rec._check_for_stalled_mic()          # still stalled: no second complaint
-    errors = [p["message"] for k, p in sink.events if k == "rec_error"]
-    assert len(errors) == 1, errors
-    assert "microphone" in errors[0].lower()
+    rec._check_for_stalled_mic()          # too soon: no nagging
+    assert len([k for k, _ in sink.events if k == "rec_error"]) == 1
+    assert rec._mic_stalled is True
+
+    # Once the repeat interval has passed, it reclaims the label.
+    rec._mic_stall_reported_at = _time.monotonic() - (R.MIC_STALL_REPEAT_SECONDS + 1)
+    rec._check_for_stalled_mic()
+    assert len([k for k, _ in sink.events if k == "rec_error"]) == 2
+
+
+def test_a_stalled_microphone_is_not_told_it_is_listening():
+    """The competing status from the transcription thread is what silently
+    undid the report."""
+    import numpy as _np
+
+    sink = _EventSink()
+    rec = _make_recorder(sink)
+    rec._load_transcription_model = lambda: setattr(rec, "_model", _FakeModel())
+    rec._recording = True
+    rec._mic_stalled = True
+    rec._transcribe_queue.put(_np.zeros(1600, dtype=_np.float32))
+    rec._transcribe_queue.put(None)
+    rec._transcribe_thread_func()
+    statuses = [p["message"] for k, p in sink.events if k == "rec_status"]
+    assert "Recording — speak now" not in statuses, statuses
+
+
+def test_a_microphone_that_comes_back_says_so():
+    sink = _EventSink()
+    rec = _make_recorder(sink)
+    rec._model_ready.set()
+    rec._mic_stalled = True
+    rec._mic_stall_reported_at = 1.0
+    rec._note_audio_arrived()
+    assert rec._mic_stalled is False
+    assert rec._mic_stall_reported_at is None
+    statuses = [p["message"] for k, p in sink.events if k == "rec_status"]
+    assert statuses == ["Recording — speak now"]
+
+
+def test_a_microphone_that_comes_back_before_the_model_is_loaded():
+    """The panel only offers to listen once the model is loaded, and a stall
+    can outlast a slow first load."""
+    sink = _EventSink()
+    rec = _make_recorder(sink)
+    rec._mic_stalled = True
+    rec._mic_stall_reported_at = 1.0
+    rec._note_audio_arrived()
+    statuses = [p["message"] for k, p in sink.events if k == "rec_status"]
+    assert statuses == ["Preparing model — audio is being captured…"]
+
+
+def test_an_ordinary_chunk_says_nothing():
+    sink = _EventSink()
+    rec = _make_recorder(sink)
+    rec._mic_last_chunk = 1.0
+    rec._note_audio_arrived()
+    assert sink.events == []
+    assert rec._mic_last_chunk > 1.0
 
 
 def test_a_stall_is_not_reported_before_the_stream_opens():
@@ -266,11 +322,9 @@ def test_a_recovered_microphone_can_be_reported_again():
     rec = _make_recorder(sink)
     rec._mic_last_chunk = _time.monotonic() - (R.MIC_STALL_SECONDS + 1)
     rec._check_for_stalled_mic()
-    # A chunk arrives: the VAD loop clears the flag and restarts the clock.
-    rec._mic_last_chunk = _time.monotonic()
-    rec._mic_stall_reported = False
+    rec._note_audio_arrived()             # the device came back
     rec._mic_last_chunk = _time.monotonic() - (R.MIC_STALL_SECONDS + 1)
-    rec._check_for_stalled_mic()
+    rec._check_for_stalled_mic()          # and went away again
     assert len([k for k, _ in sink.events if k == "rec_error"]) == 2
 
 
@@ -325,3 +379,61 @@ def test_the_permission_hint_names_this_platform():
         assert "Windows" in name
     elif _sys.platform == "darwin":
         assert "System Settings" in name
+
+
+def test_the_progress_class_lets_a_download_failure_through():
+    """huggingface_hub collects the per-file downloads by iterating this
+    class. A wrapper that reports itself empty retrieves none of their
+    results, so a failed transfer is never raised — the model comes back
+    half-fetched and reported as complete, and the batch answers by wiping
+    the model cache as if it were corrupt."""
+    from tqdm.contrib.concurrent import thread_map
+
+    from hebrewscribe.worker import make_progress_tqdm
+
+    def boom(x):
+        if x == 3:
+            raise OSError(28, "No space left on device")
+        return x
+
+    cls = make_progress_tqdm(lambda n, total, desc: None)
+    try:
+        thread_map(boom, [1, 2, 3, 4, 5], tqdm_class=cls, max_workers=3)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("the download failure was swallowed")
+
+
+def test_the_progress_class_still_returns_the_good_path():
+    from tqdm.contrib.concurrent import thread_map
+
+    from hebrewscribe.worker import make_progress_tqdm
+
+    cls = make_progress_tqdm(lambda n, total, desc: None)
+    assert thread_map(lambda x: x * 2, [1, 2, 3],
+                      tqdm_class=cls, max_workers=2) == [2, 4, 6]
+
+
+def test_the_progress_class_wraps_a_plain_iterable():
+    from hebrewscribe.worker import make_progress_tqdm
+    cls = make_progress_tqdm(lambda n, total, desc: None)
+    assert list(cls(["a", "b", "c"], total=3)) == ["a", "b", "c"]
+    assert list(cls(total=0)) == []
+
+
+def test_the_stop_sentinel_is_not_a_microphone_coming_back():
+    """The sentinel that ends the VAD loop is Stop, not audio. Counting it as
+    a live chunk announced a recovered microphone as the session ended."""
+    sink = _EventSink()
+    rec = _make_recorder(sink)
+    rec._load_vad = lambda: setattr(rec, "_vad_iterator", object())
+    rec._start_audio_stream = lambda: None
+    rec._mic_stalled = True
+    rec._mic_stall_reported_at = 1.0
+
+    rec._audio_queue.put(None)
+    rec._vad_thread_func()
+
+    assert rec._mic_stalled is True
+    assert rec._mic_last_chunk is None

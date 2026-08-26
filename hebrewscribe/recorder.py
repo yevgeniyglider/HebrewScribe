@@ -30,6 +30,9 @@ CHUNK_SAMPLES = 512  # 32ms at 16kHz — required by Silero VAD
 # to be listening. Chunks arrive every 32 ms, so this is a long silence by the
 # stream's own standards and never fires on an ordinary pause in speech.
 MIC_STALL_SECONDS = 4.0
+# How often the stall is repeated while it lasts. Long enough not to nag,
+# short enough to reclaim the label from a status posted over it.
+MIC_STALL_REPEAT_SECONDS = 10.0
 # How long Stop waits for each worker thread. Long enough for a segment
 # already being transcribed; a timeout is reported, never passed over.
 STOP_JOIN_SECONDS = 5.0
@@ -107,7 +110,8 @@ class LiveRecorder:
         # Watchdog state for a microphone that stops delivering. None until
         # the stream opens, so nothing is reported before it ever ran.
         self._mic_last_chunk: Optional[float] = None
-        self._mic_stall_reported = False
+        self._mic_stalled = False
+        self._mic_stall_reported_at: Optional[float] = None
 
         self._vad_thread: Optional[threading.Thread] = None
         self._transcribe_thread: Optional[threading.Thread] = None
@@ -231,23 +235,52 @@ class LiveRecorder:
         self._audio_queue.put(indata[:, 0].copy())
 
     def _check_for_stalled_mic(self) -> None:
-        """Say so when the microphone has stopped delivering audio.
+        """Say so while the microphone is delivering no audio.
 
-        Reported once per stall and withdrawn as soon as a chunk arrives, so
-        a device that comes back needs no restart. The session is left running
-        deliberately: the usual cause is a device unplugged for a moment, and
-        ending the session would throw away the text already dictated.
+        Repeated rather than said once: the transcription thread posts its own
+        status whenever a segment finishes, which lands on the same label, so
+        a single announcement can be painted over seconds later and the panel
+        goes back to offering to listen. Saying it again on an interval means
+        the last word belongs to whichever is still true.
+
+        The session is left running deliberately — the usual cause is a device
+        unplugged for a moment, and ending it would throw away the text
+        already dictated.
         """
-        if self._mic_last_chunk is None or self._mic_stall_reported:
+        if self._mic_last_chunk is None:
             return
         if time.monotonic() - self._mic_last_chunk < MIC_STALL_SECONDS:
             return
-        self._mic_stall_reported = True
-        logger.warning("No audio from the microphone for %.0f s",
-                       MIC_STALL_SECONDS)
+        now = time.monotonic()
+        if (self._mic_stall_reported_at is not None
+                and now - self._mic_stall_reported_at < MIC_STALL_REPEAT_SECONDS):
+            return
+        first = self._mic_stall_reported_at is None
+        self._mic_stall_reported_at = now
+        self._mic_stalled = True
+        if first:
+            logger.warning("No audio from the microphone for %.0f s",
+                           MIC_STALL_SECONDS)
         self._event(kind="rec_error",
                     message="The microphone has stopped sending audio. Check "
                             "that it is still connected, then speak again.")
+
+    def _note_audio_arrived(self) -> None:
+        """Record that the stream is alive, and say so if it had stopped.
+
+        The recovery line is the same one the start-up path chooses between:
+        "speak now" is only truthful once the transcription model is loaded,
+        and a stall can outlast a slow first load.
+        """
+        self._mic_last_chunk = time.monotonic()
+        if self._mic_stalled:
+            self._mic_stalled = False
+            self._mic_stall_reported_at = None
+            logger.info("The microphone is delivering audio again")
+            self._event(kind="rec_status",
+                        message="Recording — speak now"
+                        if self._model_ready.is_set()
+                        else "Preparing model — audio is being captured…")
 
     # ------------------------------------------------------------------
     # VAD thread: detect speech boundaries, accumulate speech buffer
@@ -301,11 +334,12 @@ class LiveRecorder:
                     self._check_for_stalled_mic()
                     continue
 
-                self._mic_last_chunk = time.monotonic()
-                self._mic_stall_reported = False
-
                 if chunk is None:
                     break
+
+                # Only real audio counts as the stream being alive; the
+                # sentinel above is Stop, not a microphone coming back.
+                self._note_audio_arrived()
 
                 # Compute RMS for level meter
                 rms = float(np.sqrt(np.mean(chunk ** 2)))
@@ -409,7 +443,8 @@ class LiveRecorder:
             # The watchdog clock starts with the stream, not with the session:
             # model loading can take a minute and delivers no audio.
             self._mic_last_chunk = time.monotonic()
-            self._mic_stall_reported = False
+            self._mic_stalled = False
+            self._mic_stall_reported_at = None
         except sd.PortAudioError as e:
             raise RuntimeError(
                 f"Could not open microphone: {e}\n\n"
@@ -474,8 +509,12 @@ class LiveRecorder:
                     self._event(kind="rec_error", message=f"Transcription error: {e}")
                 else:
                     # Only after a successful segment — an error status must
-                    # stay visible until the next segment succeeds.
-                    if self._recording and not self._stop_flag.is_set():
+                    # stay visible until the next segment succeeds. And never
+                    # while the microphone is delivering nothing: this lands
+                    # on the same label as the stall report, and offering to
+                    # listen over a dead stream is the thing being fixed.
+                    if (self._recording and not self._stop_flag.is_set()
+                            and not self._mic_stalled):
                         self._event(kind="rec_status", message="Recording — speak now")
 
         except Exception as e:

@@ -530,3 +530,45 @@ class TestLogEventLevelPassthrough:
         h = self._Harness()
         TranscriberApp._handle_event(h, "log", {"message": "m"})
         assert h.calls == [("m", "info")]
+
+
+class TestASavedSpeakerCountSurvives:
+    """An earlier version took this figure as free text and the pipeline
+    accepts any count, so a saved 12 is a real setting. What was wrong was
+    the menu ticking "Automatic" under a sentence that said twelve."""
+
+    @staticmethod
+    def _within(value):
+        from hebrewscribe.app import TranscriberApp
+        return TranscriberApp._speakers_within_menu(value)
+
+    def test_a_count_the_menu_lists_is_kept(self):
+        assert self._within(3) == "3"
+        assert self._within("3") == "3"
+
+    def test_a_count_above_the_menu_is_kept_too(self):
+        assert self._within(12) == "12"
+
+    def test_nonsense_becomes_automatic(self):
+        assert self._within("") == "0"
+        assert self._within("many") == "0"
+        assert self._within(None) == "0"
+
+    def test_a_negative_becomes_automatic(self):
+        assert self._within(-4) == "0"
+
+    def test_zero_stays_automatic(self):
+        assert self._within(0) == "0"
+
+    def test_the_sentence_and_the_value_agree_out_of_range(self):
+        from hebrewscribe.app import TranscriberApp
+
+        class _App:
+            _speakers_phrase = TranscriberApp._speakers_phrase
+
+            class num_speakers_var:
+                @staticmethod
+                def get():
+                    return "12"
+
+        assert "12" in _App()._speakers_phrase()

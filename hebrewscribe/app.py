@@ -20,6 +20,7 @@ from hebrewscribe.utils import (
     ffmpeg_available, probe_duration_seconds, _open_path, download_percent,
     format_hms, get_log_dir, setup_logging,
 )
+from hebrewscribe.outputs import write_atomic
 from hebrewscribe.models import (
     OPENAI_MODELS, FASTER_WHISPER_MODELS, RECOMMENDED_MODEL,
     KNOWN_MODELS, MODEL_POLICY_VERSION,
@@ -1491,8 +1492,11 @@ class TranscriberApp(tk.Tk):
         if self._unsaved_dictation():
             # Starting a transcription puts the run panel over the dictation
             # pane, so this warning could name text the user could not see.
-            # Show it again before asking, so "Cancel" leads somewhere.
-            self._show_recording_panel()
+            # Show it again before asking, so "Cancel" leads somewhere — but
+            # never over a live run: that panel carries the progress, the log
+            # and the activity list, and nothing re-packs it mid-run.
+            if not self._run_active():
+                self._show_recording_panel()
             if not messagebox.askyesno(
                 "Quit?",
                 "The dictated text has not been saved and will be lost. "
@@ -2512,9 +2516,10 @@ class TranscriberApp(tk.Tk):
                              lambda v=value: self._pick_from_menu(
                                  self._choose_translation, v)))
         elif key == "speakers":
+            # A count this menu does not list leaves every row unticked
+            # rather than ticking "Automatic": the sentence beside it says
+            # the real number, and the menu must not contradict it.
             current = str(self.num_speakers_var.get()).strip()
-            if current not in {v for v, *_ in self._SPEAKERS_MENU}:
-                current = "0"
             for value, label, desc, rec in self._SPEAKERS_MENU:
                 rows.append((label, desc, rec, value == current,
                              lambda v=value: self._pick_from_menu(
@@ -3239,24 +3244,21 @@ class TranscriberApp(tk.Tk):
 
     @classmethod
     def _speakers_within_menu(cls, value) -> str:
-        """A speaker count the chip menu can actually show, as a string.
+        """A saved speaker count, as a string this app can work with.
 
-        An earlier version took this figure as free text, so a saved config
-        can carry a number this menu does not offer. Left alone, the sentence
-        read it, the menu fell back to "Automatic", and the run used a third
-        answer. Anything out of range comes back as automatic counting, which
-        is the setting that always works.
+        Only a value that means nothing — not a number, or negative — comes
+        back as automatic counting. A number above what the menu lists is
+        kept: an earlier version took this as free text, the pipeline accepts
+        any count, and someone who set 12 for a twelve-person meeting meant
+        it. What was wrong was the menu claiming "Automatic" underneath a
+        sentence that said twelve; _fill_chip_menu now ticks nothing when the
+        value is not one of its own.
         """
-        offered = {v for v, *_ in cls._SPEAKERS_MENU}
         try:
             n = int(str(value).strip())
         except (ValueError, TypeError):
             return "0"
-        if str(n) not in offered:
-            logger.info("Speaker count %s is outside the offered range; "
-                        "counting speakers automatically instead", n)
-            return "0"
-        return str(n)
+        return str(n) if n > 0 else "0"
 
     def _speakers_phrase(self) -> str:
         """The speaker-count choice as the sentence says it."""
@@ -4974,6 +4976,9 @@ class TranscriberApp(tk.Tk):
         # on screen after a later run in which nothing failed.
         for path_str in selected_paths:
             self.file_errors.pop(path_str, None)
+        # The bar is driven by file_errors, which may have just emptied.
+        if not self._run_active():
+            self._show_done_controls(bool(self.file_errors))
         self.refresh_file_tree()
         self._refresh_run_total()
         self.update_overall_summary()
@@ -5278,6 +5283,10 @@ class TranscriberApp(tk.Tk):
                 changed = True
         if changed:
             self.refresh_file_tree()
+            # The rows now say Queued, and the summary counts the same files.
+            # Loading the model takes long enough that a summary left to the
+            # run's first event would sit there contradicting them.
+            self.update_overall_summary()
 
     def start_transcription(self, retry_failed: bool = False) -> None:
         opts = self.validate_before_run()
@@ -5762,8 +5771,10 @@ class TranscriberApp(tk.Tk):
         )
         if path:
             try:
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write(text)
+                # The same all-or-nothing write the transcripts get: picking
+                # an existing file here used to empty it before the first
+                # byte of the replacement landed.
+                write_atomic(Path(path), text)
             except OSError as e:
                 messagebox.showerror("Save failed", str(e), parent=self)
                 return
@@ -6552,7 +6563,12 @@ class TranscriberApp(tk.Tk):
             # every transient phrase, and miss any added later.
             showing_error = (str(self._rec_status_label.cget("foreground"))
                              == str(self.CLR_ERROR_FG))
-            if not showing_error:
+            # finished=False means a sentence is still being transcribed and
+            # the line above already says so. That line outranks "Recording
+            # stopped", which would otherwise arrive on top of it and hide
+            # the one piece of news the user is waiting for.
+            finished = bool(payload.get("finished", True))
+            if not showing_error and finished:
                 self._rec_status_var.set("Recording stopped")
                 self._rec_status_label.configure(foreground=C.TEXT_SECONDARY)
             self._rec_level_bar.place_configure(width=0)

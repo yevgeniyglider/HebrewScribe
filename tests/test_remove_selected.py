@@ -81,6 +81,7 @@ class RemoveHarness:
         self._last_banner_state = "idle"
         self.start_button = _FakeBtn()
         self._taskbar = _FakeTaskbar()
+        self.done_controls_shown = None
 
         # Session stats
         self._session_audio_total = 0.0
@@ -143,6 +144,9 @@ class RemoveHarness:
 
     def _update_contextual_banner(self):
         pass
+
+    def _show_done_controls(self, has_failures=False):
+        self.done_controls_shown = bool(has_failures)
 
     def _update_queue_button_state(self):
         pass
@@ -670,3 +674,30 @@ def test_removing_a_clean_row_leaves_other_errors_alone():
     TranscriberApp.remove_selected_files(h)
 
     assert h.file_errors == {"a.wav": "no audio stream"}
+
+
+def test_removing_the_last_failed_row_takes_the_retry_bar_with_it():
+    """The bar is driven by file_errors. Emptying that map without asking the
+    bar again left "Retry failed" on screen with nothing to retry."""
+    from hebrewscribe.app import TranscriberApp
+
+    h = RemoveHarness(["a.wav"], statuses={"a.wav": "Failed"})
+    h.file_errors["a.wav"] = "no audio stream"
+    h.file_tree.selection_set(h.file_items["a.wav"])
+
+    TranscriberApp.remove_selected_files(h)
+
+    assert h.done_controls_shown is False
+
+
+def test_removing_one_of_two_failures_keeps_the_bar():
+    from hebrewscribe.app import TranscriberApp
+
+    h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "Failed",
+                                                    "b.wav": "Failed"})
+    h.file_errors.update({"a.wav": "x", "b.wav": "y"})
+    h.file_tree.selection_set(h.file_items["a.wav"])
+
+    TranscriberApp.remove_selected_files(h)
+
+    assert h.done_controls_shown is True
