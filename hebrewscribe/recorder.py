@@ -18,6 +18,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from hebrewscribe.utils import download_percent
 from hebrewscribe.worker import cuda_available
 
 logger = logging.getLogger("HebrewScribe")
@@ -110,11 +111,22 @@ class LiveRecorder:
         # Watchdog state for a microphone that stops delivering. None until
         # the stream opens, so nothing is reported before it ever ran.
         self._mic_last_chunk: Optional[float] = None
-        self._mic_stalled = False
+        # When the stall was last announced, and the only record that there
+        # is one: back to None the moment audio arrives.
         self._mic_stall_reported_at: Optional[float] = None
 
         self._vad_thread: Optional[threading.Thread] = None
         self._transcribe_thread: Optional[threading.Thread] = None
+
+    @property
+    def _mic_stalled(self) -> bool:
+        """Whether the microphone is in a stall that has been reported.
+
+        Derived from the one field rather than kept beside it: the watchdog,
+        the capture loop and the transcribe thread all read this, and two
+        fields holding one fact can disagree.
+        """
+        return self._mic_stall_reported_at is not None
 
     def is_recording(self) -> bool:
         return self._recording
@@ -249,15 +261,14 @@ class LiveRecorder:
         """
         if self._mic_last_chunk is None:
             return
-        if time.monotonic() - self._mic_last_chunk < MIC_STALL_SECONDS:
-            return
         now = time.monotonic()
+        if now - self._mic_last_chunk < MIC_STALL_SECONDS:
+            return
         if (self._mic_stall_reported_at is not None
                 and now - self._mic_stall_reported_at < MIC_STALL_REPEAT_SECONDS):
             return
         first = self._mic_stall_reported_at is None
         self._mic_stall_reported_at = now
-        self._mic_stalled = True
         if first:
             logger.warning("No audio from the microphone for %.0f s",
                            MIC_STALL_SECONDS)
@@ -274,7 +285,6 @@ class LiveRecorder:
         """
         self._mic_last_chunk = time.monotonic()
         if self._mic_stalled:
-            self._mic_stalled = False
             self._mic_stall_reported_at = None
             logger.info("The microphone is delivering audio again")
             self._event(kind="rec_status",
@@ -443,7 +453,6 @@ class LiveRecorder:
             # The watchdog clock starts with the stream, not with the session:
             # model loading can take a minute and delivers no audio.
             self._mic_last_chunk = time.monotonic()
-            self._mic_stalled = False
             self._mic_stall_reported_at = None
         except sd.PortAudioError as e:
             raise RuntimeError(
@@ -552,11 +561,13 @@ class LiveRecorder:
 
             def _report(downloaded, total, _desc):
                 # Percent rather than bytes: this is a one-line status label,
-                # not the batch panel's progress bar.
-                if total:
-                    pct = min(100, int(downloaded * 100 / total))
+                # not the batch panel's progress bar. The figure comes from
+                # the shared helper, so every download in the app rounds the
+                # same way and refuses the same unknowable totals.
+                pct = download_percent(downloaded, total)
+                if pct is not None:
                     self._event(kind="rec_status",
-                                message=f"Downloading model: {pct}%…")
+                                message=f"Downloading model: {pct:.0f}%…")
 
             # tqdm_class is required, not cosmetic: huggingface_hub's own bar
             # writes to sys.stderr, which the packaged app does not have.

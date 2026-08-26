@@ -188,6 +188,7 @@ class _SentenceHarness:
     _formats_phrase = TranscriberApp._formats_phrase
     _translation_phrase = TranscriberApp._translation_phrase
     _speakers_phrase = TranscriberApp._speakers_phrase
+    _speakers_within_menu = TranscriberApp._speakers_within_menu
     _overwrite_phrase = TranscriberApp._overwrite_phrase
     _sentence1_segments = TranscriberApp._sentence1_segments
     _sentence2_segments = TranscriberApp._sentence2_segments

@@ -254,7 +254,7 @@ def test_a_stalled_microphone_is_not_told_it_is_listening():
     rec = _make_recorder(sink)
     rec._load_transcription_model = lambda: setattr(rec, "_model", _FakeModel())
     rec._recording = True
-    rec._mic_stalled = True
+    rec._mic_stall_reported_at = 1.0
     rec._transcribe_queue.put(_np.zeros(1600, dtype=_np.float32))
     rec._transcribe_queue.put(None)
     rec._transcribe_thread_func()
@@ -266,7 +266,6 @@ def test_a_microphone_that_comes_back_says_so():
     sink = _EventSink()
     rec = _make_recorder(sink)
     rec._model_ready.set()
-    rec._mic_stalled = True
     rec._mic_stall_reported_at = 1.0
     rec._note_audio_arrived()
     assert rec._mic_stalled is False
@@ -280,7 +279,6 @@ def test_a_microphone_that_comes_back_before_the_model_is_loaded():
     can outlast a slow first load."""
     sink = _EventSink()
     rec = _make_recorder(sink)
-    rec._mic_stalled = True
     rec._mic_stall_reported_at = 1.0
     rec._note_audio_arrived()
     statuses = [p["message"] for k, p in sink.events if k == "rec_status"]
@@ -429,7 +427,6 @@ def test_the_stop_sentinel_is_not_a_microphone_coming_back():
     rec = _make_recorder(sink)
     rec._load_vad = lambda: setattr(rec, "_vad_iterator", object())
     rec._start_audio_stream = lambda: None
-    rec._mic_stalled = True
     rec._mic_stall_reported_at = 1.0
 
     rec._audio_queue.put(None)

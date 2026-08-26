@@ -59,11 +59,11 @@ class _EscapeHarness:
 
 
 _EscapeHarness._on_escape = TranscriberApp._on_escape
+_EscapeHarness._from_main_window = TranscriberApp._from_main_window
 
 
 class TestEscapeConfirms:
-    """Escape is bound with bind_all, so it arrives from any widget in any
-    window. The confirmation stands between a stray keypress and a running
+    """The confirmation stands between a stray keypress and a running
     batch."""
 
     def test_a_confirmed_escape_cancels(self):
@@ -99,6 +99,90 @@ class TestEscapeConfirms:
                           side_effect=_answer_yes_then_finish):
             app._on_escape()
         assert app.cancelled is False
+
+
+class _InWindow:
+    """A widget, reporting the window its keypress was typed into."""
+
+    def __init__(self, toplevel):
+        self._toplevel = toplevel
+
+    def winfo_toplevel(self):
+        return self._toplevel
+
+
+class _Key:
+    """The slice of a Tk key event the shortcut guard reads."""
+
+    def __init__(self, widget):
+        self.widget = widget
+
+
+class _CtrlEnterHarness:
+    def __init__(self):
+        self.started = 0
+        self.readiness_var = _ReadyVar()
+
+    def _run_active(self):
+        return False
+
+    def start_transcription(self):
+        self.started += 1
+
+
+class _ReadyVar:
+    @staticmethod
+    def get():
+        return ""
+
+
+_CtrlEnterHarness._on_ctrl_enter = TranscriberApp._on_ctrl_enter
+_CtrlEnterHarness._from_main_window = TranscriberApp._from_main_window
+
+
+class TestShortcutsStayInTheirWindow:
+    """The shortcuts are bound with bind_all, whose bindtag sits behind every
+    widget in every window. A dialog that binds Escape for itself returns
+    "break" and never gets here; one that has no reason to think about the
+    key would otherwise pass it to the run going on behind it."""
+
+    def test_escape_in_a_dialog_leaves_the_run_alone(self):
+        app = _EscapeHarness()
+        with patch.object(app_mod.messagebox, "askyesno",
+                          return_value=True) as ask:
+            app._on_escape(_Key(_InWindow(object())))
+        assert ask.call_count == 0
+        assert app.cancelled is False
+
+    def test_escape_in_the_main_window_still_offers_to_cancel(self):
+        app = _EscapeHarness()
+        with patch.object(app_mod.messagebox, "askyesno", return_value=True):
+            app._on_escape(_Key(_InWindow(app)))
+        assert app.cancelled is True
+
+    def test_a_key_the_app_sends_itself_counts_as_the_main_window(self):
+        app = _EscapeHarness()
+        with patch.object(app_mod.messagebox, "askyesno", return_value=True):
+            app._on_escape()
+        assert app.cancelled is True
+
+    def test_a_widget_that_names_no_window_is_not_the_main_one(self):
+        app = _EscapeHarness()
+        with patch.object(app_mod.messagebox, "askyesno",
+                          return_value=True) as ask:
+            app._on_escape(_Key(object()))
+        assert ask.call_count == 0
+        assert app.cancelled is False
+
+    def test_ctrl_enter_in_a_dialog_starts_nothing(self):
+        app = _CtrlEnterHarness()
+        app._on_ctrl_enter(_Key(_InWindow(object())))
+        assert app.started == 0
+
+    def test_ctrl_enter_in_the_main_window_still_starts(self):
+        app = _CtrlEnterHarness()
+        app._on_ctrl_enter(_Key(_InWindow(app)))
+        assert app.started == 1
 
 
 # ---------------------------------------------------------------------------

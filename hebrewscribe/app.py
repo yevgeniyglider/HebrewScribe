@@ -1027,7 +1027,7 @@ class TranscriberApp(tk.Tk):
         def _on_tree_xscroll(first, last):
             sync_queue_scrollbar(tree_hsb, first, last,
                                  self.file_tree.winfo_width(),
-                                 has_rows=bool(self.file_tree.get_children()))
+                                 has_rows=bool(self.file_paths))
         self.file_tree.configure(xscrollcommand=_on_tree_xscroll)
 
         # Headings anchored to match their cells; fixed-vocabulary columns
@@ -1082,7 +1082,7 @@ class TranscriberApp(tk.Tk):
         def _on_tree_scroll(first, last):
             sync_queue_scrollbar(tree_vsb, first, last,
                                  self.file_tree.winfo_height(),
-                                 has_rows=bool(self.file_tree.get_children()))
+                                 has_rows=bool(self.file_paths))
             self._redraw_tree_progress()
         self.file_tree.configure(yscrollcommand=_on_tree_scroll)
 
@@ -1437,8 +1437,29 @@ class TranscriberApp(tk.Tk):
 
     # --- Keyboard shortcuts ---
 
+    def _from_main_window(self, event) -> bool:
+        """Whether *event* was typed into the main window.
+
+        The application shortcuts are bound with bind_all, whose bindtag sits
+        behind every widget in every window, so without this a shortcut typed
+        into a dialog reaches the main window behind it. A dialog that wants
+        one of these keys binds it and returns "break"; this covers the ones
+        that have no reason to think about it. A call with no event is the
+        app invoking the shortcut itself, which is always the main window.
+        """
+        if event is None:
+            return True
+        try:
+            return event.widget.winfo_toplevel() is self
+        except (AttributeError, tk.TclError):
+            # A widget with no Python wrapper, or one already destroyed.
+            # Every main-window widget has both, so this is neither.
+            return False
+
     def _on_ctrl_enter(self, event=None) -> None:
         """Ctrl+Enter: start transcription (if ready and not running)."""
+        if not self._from_main_window(event):
+            return
         if not self._run_active():
             if not self.readiness_var.get():  # no issues blocking start
                 self.start_transcription()
@@ -1446,9 +1467,11 @@ class TranscriberApp(tk.Tk):
     def _on_escape(self, event=None) -> None:
         """Escape: confirm, then cancel a running transcription.
 
-        The binding is ``bind_all``, so Escape arrives here from any widget in
-        any window.
+        Escape closes a dialog everywhere else in the app, so it must not
+        reach the run behind one either - see _from_main_window.
         """
+        if not self._from_main_window(event):
+            return
         if not (self.worker_thread and self.worker_thread.is_alive()):
             return
         if not messagebox.askyesno(
@@ -3261,11 +3284,13 @@ class TranscriberApp(tk.Tk):
         return str(n) if n > 0 else "0"
 
     def _speakers_phrase(self) -> str:
-        """The speaker-count choice as the sentence says it."""
-        try:
-            n = int(str(self.num_speakers_var.get()).strip())
-        except (ValueError, TypeError):
-            n = 0
+        """The speaker-count choice as the sentence says it.
+
+        Reads the count through _speakers_within_menu so the sentence and the
+        menu beside it can only agree: one rule for what a saved value means,
+        applied in both places.
+        """
+        n = int(self._speakers_within_menu(self.num_speakers_var.get()))
         return plural(n, "speaker") if n > 0 else (
             "speakers counted automatically")
 
@@ -5157,11 +5182,7 @@ class TranscriberApp(tk.Tk):
             self._notify_run_busy("another one can't start.")
             return None
         if self._recording_active():
-            messagebox.showinfo(
-                "Dictation in progress",
-                "Dictation is running, so a transcription can't start. "
-                "Stop the dictation first.",
-                parent=self)
+            self._notify_recording_busy("a transcription can't start.")
             return None
 
         # Re-run readiness check (defensive — button should already be disabled if issues exist)

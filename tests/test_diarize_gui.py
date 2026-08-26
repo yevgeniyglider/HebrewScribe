@@ -565,6 +565,7 @@ class TestASavedSpeakerCountSurvives:
 
         class _App:
             _speakers_phrase = TranscriberApp._speakers_phrase
+            _speakers_within_menu = TranscriberApp._speakers_within_menu
 
             class num_speakers_var:
                 @staticmethod

@@ -782,19 +782,14 @@ class TestQueueBarsAreReDecidedTogether(unittest.TestCase):
         TranscriberApp.sync_queue_bars(_App())   # must not raise
 
 
-class _PauseHost:
-    """A WorkerHost slice: a pause_event a test can hold down."""
+class _PauseHost(MockApp):
+    """The shared host with its pause_event held down."""
 
     def __init__(self, paused=False, stop=False):
-        self.pause_event = threading.Event()
-        if not paused:
-            self.pause_event.set()
-        self.cancel_requested = False
+        super().__init__()
+        if paused:
+            self.pause_event.clear()
         self.stop_requested = stop
-        self.events = []
-
-    def post_event(self, kind, **payload):
-        self.events.append((kind, payload))
 
     def kinds(self):
         return [k for k, _ in self.events]

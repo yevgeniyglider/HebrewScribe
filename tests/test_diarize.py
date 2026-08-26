@@ -10,7 +10,6 @@ import importlib.util
 import io
 import os
 import tarfile
-import threading
 import wave as wave_mod
 from pathlib import Path
 
@@ -505,6 +504,7 @@ def _write_wav(path, rate=16000, channels=1, seconds=0.25):
             struct.pack("<" + "h" * channels, *([1000] * channels))
             for _ in range(n))
         wf.writeframes(frames)
+    return path
 
 
 @pytest.mark.skipif(not _HAS_TORCH, reason="torch not installed")
@@ -617,19 +617,9 @@ class TestLoadWaveformStopsEarly:
     favour of ffmpeg, and nothing between there and the pipeline hook
     answered Cancel."""
 
-    @staticmethod
-    def _wav(path, rate, seconds=1, nch=1):
-        import wave as _wave
-        with _wave.open(str(path), "wb") as wf:
-            wf.setnchannels(nch)
-            wf.setsampwidth(2)
-            wf.setframerate(rate)
-            wf.writeframes(b"\0\0" * rate * seconds * nch)
-        return path
-
     def test_the_wrong_rate_is_refused_before_the_frames_are_read(self, tmp_path):
         from hebrewscribe import diarize as dz
-        p = self._wav(tmp_path / "a.wav", 44100)
+        p = _write_wav(tmp_path / "a.wav", rate=44100, seconds=1)
         read = []
         real_open = dz.wave.open
 
@@ -658,7 +648,7 @@ class TestLoadWaveformStopsEarly:
 
     def test_the_right_rate_is_still_read(self, tmp_path):
         from hebrewscribe import diarize as dz
-        p = self._wav(tmp_path / "b.wav", 16000)
+        p = _write_wav(tmp_path / "b.wav", rate=16000, seconds=1)
         arr, rate = dz._read_wave_file(p)
         assert rate == 16000
         assert len(arr) == 16000
@@ -666,18 +656,10 @@ class TestLoadWaveformStopsEarly:
     def test_a_cancel_is_answered_before_the_conversion(self, tmp_path):
         from hebrewscribe import diarize as dz
         from hebrewscribe.worker import CancelledByUser
-        p = self._wav(tmp_path / "c.wav", 44100)
+        p = _write_wav(tmp_path / "c.wav", rate=44100, seconds=1)
 
-        class _Host:
-            cancel_requested = True
-            stop_requested = False
-            pause_event = threading.Event()
-
-            def post_event(self, kind, **payload):
-                pass
-
-        host = _Host()
-        host.pause_event.set()
+        host = MockApp()
+        host.cancel_requested = True
         ran = []
         real_run = dz.subprocess.run
         dz.subprocess.run = lambda *a, **k: ran.append(True)
@@ -691,6 +673,6 @@ class TestLoadWaveformStopsEarly:
     def test_without_a_host_it_still_converts(self, tmp_path):
         # The pure-loading callers pass no host and must be unaffected.
         from hebrewscribe import diarize as dz
-        p = self._wav(tmp_path / "d.wav", 16000)
+        p = _write_wav(tmp_path / "d.wav", rate=16000, seconds=1)
         out = dz.load_waveform(p)
         assert out["sample_rate"] == 16000

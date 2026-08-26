@@ -419,10 +419,9 @@ def load_waveform(path: Path, host: Optional["WorkerHost"] = None) -> dict:
                 raise DiarizationUnavailable(
                     f"ffmpeg could not convert {path.name} for speaker "
                     "identification" + (f": {reason}" if reason else ""))
-            arr, rate = _read_wave_file(Path(tmp.name))
-            if rate != 16000:
-                raise DiarizationUnavailable(
-                    f"Converted audio for {path.name} has unexpected rate {rate}")
+            # A rate other than 16 kHz leaves _read_wave_file as a
+            # ValueError, which the handler below names in full.
+            arr, _rate = _read_wave_file(Path(tmp.name))
         except (OSError, subprocess.SubprocessError, wave.Error, ValueError,
                 EOFError) as exc:
             raise DiarizationUnavailable(
