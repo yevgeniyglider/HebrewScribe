@@ -86,7 +86,8 @@ class _ReadinessHarness:
         self._run_locked = False
         self.file_paths = ["/a/x.wav"]
         self.model_var = _FakeVar("Tiny")
-        self.model_map = {"Tiny": "tiny"}
+        # The save persists the spec behind the selected label.
+        self.model_map = {"Tiny": "Systran/faster-whisper-tiny"}
         self.output_dir_var = _FakeVar("/tmp/out")
         self.format_vars = {"txt": _FakeVar(True)}
         self.beam_size_var = _FakeVar("5")
@@ -185,6 +186,8 @@ class _ConfigHarness:
         self.backend_var = _FakeVar("faster-whisper")
         self.language_var = _FakeVar("he")
         self.model_var = _FakeVar("Tiny")
+        # The save persists the spec behind the selected label.
+        self.model_map = {"Tiny": "Systran/faster-whisper-tiny"}
         self.task_var = _FakeVar("transcribe")
         self.device_var = _FakeVar("auto")
         self.compute_type_var = _FakeVar("auto")

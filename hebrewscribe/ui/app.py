@@ -3431,11 +3431,20 @@ class TranscriberApp(tk.Tk):
         if not labels:
             return
 
-        # 1. Saved per-language preference
+        # 1. Saved per-language preference — a model spec, matched against
+        # what the offered labels resolve to. Paths are compared normalised,
+        # so a spec written by the dialog on one launch still matches the
+        # detection on the next.
         saved = self.config_data.get(f"last_model_{lang}", "")
-        if saved and saved in labels:
-            self.model_var.set(saved)
-            return
+        if saved:
+            saved_norm = str(Path(saved)) if (
+                "/" in saved or "\\" in saved) else saved
+            for label, spec in self.model_map.items():
+                spec_norm = str(Path(spec)) if (
+                    "/" in spec or "\\" in spec) else spec
+                if spec_norm == saved_norm:
+                    self.model_var.set(label)
+                    return
 
         # 2. Recommended model for this language
         recommended_substr = RECOMMENDED_MODEL.get(lang, "")
@@ -7167,10 +7176,14 @@ class TranscriberApp(tk.Tk):
         self.config_data["last_output_dir"] = self.output_dir_var.get().strip()
         self.config_data["last_backend"] = self.backend_var.get().strip()
         self.config_data["last_language"] = self.language_var.get().strip()
-        # Persist per-language model choice for smart restoration
+        # Persist per-language model choice for smart restoration. The spec
+        # behind the label is what is stored — a repository id or path stays
+        # valid however the display later renames things. A label the map
+        # does not know (mid-refresh) keeps the previously saved value.
         lang = self.language_var.get().strip()
-        if lang and self.model_var.get():
-            self.config_data[f"last_model_{lang}"] = self.model_var.get()
+        model_spec = self.model_map.get(self.model_var.get())
+        if lang and model_spec:
+            self.config_data[f"last_model_{lang}"] = model_spec
         self.config_data["last_task"] = self.task_var.get().strip()
         self.config_data["last_device"] = self.device_var.get().strip()
         self.config_data["last_compute_type"] = self.compute_type_var.get().strip()

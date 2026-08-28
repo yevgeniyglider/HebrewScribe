@@ -32,10 +32,11 @@ SUPERSEDED_MODELS: Dict[str, str] = {
     "ivrit-ai/whisper-large-v2-ct2": "ivrit-ai/whisper-large-v3-turbo-ct2",
 }
 
-# Bumped whenever the model chosen for a language changes. The GUI stores its
-# own pick per language as a display label, which is not a stable identifier,
-# so those cached labels are discarded when this number moves.
-MODEL_POLICY_VERSION = 1
+# Bumped whenever the model policy moves. Version 1 discarded the cached
+# per-language display labels the recommendation change had made stale;
+# version 2 converts what remains to model specs — repository ids and paths —
+# which stay valid however the display later renames things.
+MODEL_POLICY_VERSION = 2
 
 # ---------------------------------------------------------------------------
 # Language affinity: which language each known model is best for.

@@ -115,15 +115,15 @@ class TestMigrateModelPolicy:
         assert not [k for k in config if k.startswith("last_model_")]
 
     def test_keeps_a_pick_the_policy_says_nothing_about(self):
-        """openai-whisper model names are outside this policy.
+        """openai-whisper model names are outside the clearing policy.
 
-        Its labels name none of the models the policy governs, and no
-        recommendation resolves to one, so clearing the pick would silently
-        downgrade the run to whichever model happens to sort first.
+        Its labels name none of the models version 1 governs, so the pick
+        survives — and version 2 then stores it as its spec, the same model
+        under its stable name.
         """
         config = {"last_model_he": "large [local] — Multilingual · 3.1 GB"}
         assert self._migrate(config) is True
-        assert config["last_model_he"] == "large [local] — Multilingual · 3.1 GB"
+        assert config["last_model_he"] == "large"
 
     def test_is_idempotent(self):
         config = {"last_model_he": "★ ivrit-ai large-v3 [local] — Hebrew · 3.1 GB"}
@@ -167,3 +167,72 @@ class TestMigrateModelPolicy:
         assert len(picked) == 1
         assert KNOWN_MODELS["ivrit-ai/whisper-large-v3-turbo-ct2"][
             "friendly"] in picked[0]
+
+
+class TestLabelToSpecMigration:
+    """Version 2: cached labels become model specs."""
+
+    def _migrate(self, config):
+        return migrate_model_policy(config)
+
+    def test_a_hub_label_becomes_its_repository_id(self):
+        from hebrewscribe.core.models import friendly_label
+        label = friendly_label("Systran/faster-distil-whisper-large-v3", "hub")
+        config = {"model_policy_version": 1, "last_model_en": label}
+        assert self._migrate(config) is True
+        assert config["last_model_en"] == "Systran/faster-distil-whisper-large-v3"
+        assert config["model_policy_version"] == 2
+
+    def test_a_local_label_of_a_curated_model_keeps_the_repository_id(self):
+        """A curated model detected locally converts to its repository id,
+        which stays loadable wherever the cache moves."""
+        config = {"model_policy_version": 1,
+                  "last_model_he": "★ ivrit-ai turbo v3 [local] — Hebrew · 1.6 GB"}
+        assert self._migrate(config) is True
+        assert config["last_model_he"] == "ivrit-ai/whisper-large-v3-turbo-ct2"
+
+    def test_a_detected_extra_root_label_becomes_its_path(self, tmp_path):
+        """A model living in a user-added folder converts to that folder's
+        path — the fixture is a real CT2-shaped directory, because detection
+        checks the layout, not the name."""
+        model_dir = tmp_path / "my-custom-model"
+        model_dir.mkdir()
+        (model_dir / "model.bin").write_bytes(b"x" * 1024)
+        (model_dir / "config.json").write_text("{}", encoding="utf-8")
+        from hebrewscribe.core.models import detect_faster_whisper_local_models
+        detected = dict(detect_faster_whisper_local_models([str(tmp_path)]))
+        label = next((l for l in detected if "my-custom-model" in l), None)
+        assert label, detected
+        config = {"model_policy_version": 1,
+                  "extra_model_roots": [str(tmp_path)],
+                  "last_model_he": label}
+        assert self._migrate(config) is True
+        assert config["last_model_he"] == detected[label]
+
+    def test_an_unresolvable_label_is_left_in_place(self):
+        """The selection ladder falls through to the recommendation for a
+        value it cannot interpret — leaving it is the safe conversion."""
+        config = {"model_policy_version": 1,
+                  "last_model_he": "some model from a version yet to come"}
+        assert self._migrate(config) is True
+        assert config["last_model_he"] ==             "some model from a version yet to come"
+        assert config["model_policy_version"] == 2
+
+    def test_a_spec_value_is_already_final(self):
+        config = {"model_policy_version": 1,
+                  "last_model_he": "ivrit-ai/whisper-large-v3-turbo-ct2"}
+        self._migrate(config)
+        assert config["last_model_he"] == "ivrit-ai/whisper-large-v3-turbo-ct2"
+        before = dict(config)
+        assert self._migrate(config) is False
+        assert config == before
+
+    def test_a_version_zero_config_passes_through_both_stages(self):
+        """v0 -> the governed label is cleared by stage one, and what stage
+        one keeps is converted by stage two — one call, stamped once."""
+        config = {"last_model_he": "★ ivrit-ai large-v3 [local] — Hebrew · 3.1 GB",
+                  "last_model_ru": "large [local] — Multilingual · 3.1 GB"}
+        assert self._migrate(config) is True
+        assert "last_model_he" not in config       # governed: cleared
+        assert config["last_model_ru"] == "large"  # openai: converted
+        assert config["model_policy_version"] == 2

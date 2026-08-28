@@ -62,35 +62,81 @@ def _migrate_old_filename() -> None:
 
 
 def migrate_model_policy(config_data: dict) -> bool:
-    """Discard cached per-language model picks when the model policy moves.
+    """Bring the per-language model picks up to the current policy.
 
-    ``last_model_<lang>`` holds the display label of the model the app itself
-    chose last time, and that label outranks the current recommendation on the
-    next launch. A label is not a stable identifier, so when
-    ``MODEL_POLICY_VERSION`` advances the cached labels are dropped and each
-    language is resolved again from the models module.
+    ``last_model_<lang>`` outranks the current recommendation on the next
+    launch, so a policy change has to reach into what is cached there. The
+    stages run in order and each config passes through only the ones it has
+    not seen; returns True if anything changed, so the caller can persist.
 
-    Every governed language is cleared, not just the one whose model changed: a
-    language whose model stayed put resolves straight back to the same one. A
-    label is cleared only when it names a model this policy governs, so a pick
-    made under another backend — whose models the policy says nothing about, and
-    for which no recommendation would replace it — is left as the user left it.
-    Returns True if anything changed, so the caller can persist the result.
+    Version 1 discarded the cached display labels a model-recommendation
+    change had made stale. Every governed language was cleared, not just the
+    one whose model changed: a language whose model stayed put resolves
+    straight back to the same one. A label is cleared only when it names a
+    model this policy governs, so a pick made under another backend — whose
+    models the policy says nothing about, and for which no recommendation
+    would replace it — is left as the user left it.
+
+    Version 2 converts the remaining display labels to model specs —
+    repository ids and paths, the identifiers the engine actually loads —
+    by reverse lookup over the known and locally detected models. A label
+    nothing resolves is left in place: the selection ladder falls through
+    to the recommendation, which is the safe answer for a pick that cannot
+    be interpreted.
     """
-    if config_data.get("model_policy_version", 0) >= MODEL_POLICY_VERSION:
+    version = config_data.get("model_policy_version", 0)
+    if version >= MODEL_POLICY_VERSION:
         return False
-    governed = {info["friendly"] for info in KNOWN_MODELS.values()}
-    stale = [key for key, label in config_data.items()
-             if key.startswith("last_model_")
-             and any(name in str(label) for name in governed)]
-    for key in stale:
-        del config_data[key]
+    if version < 1:
+        governed = {info["friendly"] for info in KNOWN_MODELS.values()}
+        stale = [key for key, label in config_data.items()
+                 if key.startswith("last_model_")
+                 and any(name in str(label) for name in governed)]
+        for key in stale:
+            del config_data[key]
+        if stale:
+            logger.info("Model policy: re-resolving models for: %s",
+                        ", ".join(k[len("last_model_"):] for k in stale))
+    if version < 2:
+        _labels_to_specs(config_data)
     config_data["model_policy_version"] = MODEL_POLICY_VERSION
-    if stale:
-        logger.info("Model policy advanced to %d; re-resolving models for: %s",
-                    MODEL_POLICY_VERSION,
-                    ", ".join(k[len("last_model_"):] for k in stale))
     return True
+
+
+def _labels_to_specs(config_data: dict) -> None:
+    """Convert cached display labels to the specs they were composed from."""
+    # Imported here: local-model detection walks the filesystem, which
+    # belongs at migration time, never at module import.
+    from hebrewscribe.core.models import (
+        FASTER_WHISPER_MODELS, OPENAI_MODELS,
+        detect_faster_whisper_local_models, friendly_label,
+    )
+    label_to_spec = {}
+    for spec in list(FASTER_WHISPER_MODELS) + list(OPENAI_MODELS):
+        for tag in ("hub", "local"):
+            label_to_spec[friendly_label(spec, tag)] = spec
+    try:
+        detected = detect_faster_whisper_local_models(
+            config_data.get("extra_model_roots", []))
+    except Exception:
+        logger.debug("Local model detection failed during migration",
+                     exc_info=True)
+        detected = []
+    for label, actual in detected:
+        # A curated repository id wins over a detected copy of the same
+        # model: the id stays loadable wherever the cache moves.
+        label_to_spec.setdefault(label, actual)
+    converted = []
+    for key, value in list(config_data.items()):
+        if not key.startswith("last_model_") or not isinstance(value, str):
+            continue
+        spec = label_to_spec.get(value)
+        if spec and spec != value:
+            config_data[key] = spec
+            converted.append(key)
+    if converted:
+        logger.info("Model policy: cached picks now stored as specs for: %s",
+                    ", ".join(k[len("last_model_"):] for k in converted))
 
 
 def load_config() -> dict:
