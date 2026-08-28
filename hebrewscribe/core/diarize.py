@@ -39,15 +39,14 @@ import wave
 from bisect import bisect_right
 from collections import OrderedDict
 from pathlib import Path
-from typing import TYPE_CHECKING, List, Optional
+from typing import List, Optional
 
+from hebrewscribe.core.hosts import (ProgressHost, check_for_cancel,
+                                     wait_if_paused)
 from hebrewscribe.core.utils import (PHASE_GROUPING_SPEAKERS,
                                 PHASE_IDENTIFYING_SPEAKERS, _bundled_bin,
                                 get_models_dir, is_package_available,
                                 run_command)
-
-if TYPE_CHECKING:  # pragma: no cover - typing only
-    from hebrewscribe.core.worker import WorkerHost
 
 logger = logging.getLogger("HebrewScribe")
 
@@ -204,7 +203,7 @@ def _safe_extract_tar(tar_path: Path, dest: Path) -> None:
             tf.extractall(dest)
 
 
-def download_weights(host: "WorkerHost", dest_dir: Path) -> Path:
+def download_weights(host: ProgressHost, dest_dir: Path) -> Path:
     """Download + verify + atomically install the weights tarball.
 
     Posts the app's standard download_start/download_progress/download_done
@@ -278,7 +277,7 @@ def download_weights(host: "WorkerHost", dest_dir: Path) -> Path:
     return dest_dir
 
 
-def ensure_weights(host: "WorkerHost") -> Path:
+def ensure_weights(host: ProgressHost) -> Path:
     """Return a complete local weights dir, downloading it on first use."""
     found = resolve_weights_dir()
     if found is not None:
@@ -291,7 +290,7 @@ def ensure_weights(host: "WorkerHost") -> Path:
 # Pipeline load & inference
 # ---------------------------------------------------------------------------
 
-def load_diarization_pipeline(host: "WorkerHost",
+def load_diarization_pipeline(host: ProgressHost,
                               device_preference: str = "auto"):
     """Load the community-1 pipeline from local weights, fully offline.
 
@@ -371,7 +370,7 @@ def _read_wave_file(path: Path):
     return arr, rate
 
 
-def load_waveform(path: Path, host: Optional["WorkerHost"] = None) -> dict:
+def load_waveform(path: Path, host: Optional[ProgressHost] = None) -> dict:
     """Load audio as {"waveform": (1, N) float32 tensor, "sample_rate": 16000}.
 
     Must self-guarantee 16 kHz mono float32: preconvert_audio() passes .wav
@@ -393,7 +392,6 @@ def load_waveform(path: Path, host: Optional["WorkerHost"] = None) -> dict:
     if arr is None:
         on_poll = None
         if host is not None:
-            from hebrewscribe.core.worker import check_for_cancel, wait_if_paused
             check_for_cancel(host)
             wait_if_paused(host)
 
@@ -447,7 +445,7 @@ def load_waveform(path: Path, host: Optional["WorkerHost"] = None) -> dict:
     return {"waveform": waveform, "sample_rate": 16000}
 
 
-def diarize_waveform(pipeline, waveform: dict, host: "WorkerHost",
+def diarize_waveform(pipeline, waveform: dict, host: ProgressHost,
                      display_path: Path, num_speakers: int = 0,
                      total_seconds: Optional[float] = None):
     """Run the pipeline with progress + cancel wired through the hook.
@@ -459,10 +457,6 @@ def diarize_waveform(pipeline, waveform: dict, host: "WorkerHost",
     "Running" and processed_seconds/total_seconds are OMITTED so the batch-ETA
     audio accounting isn't double-counted by the diarization pass.
     """
-    # Lazy import avoids a module-level cycle; worker is always loaded by the
-    # time a diarization run exists.
-    from hebrewscribe.core.worker import wait_if_paused
-
     started = time.time()
     state = {"last_post": 0.0, "paused": 0.0}
 

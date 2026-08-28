@@ -19,7 +19,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from hebrewscribe.core.utils import download_percent
-from hebrewscribe.core.worker import cuda_available
+from hebrewscribe.core.hw import cuda_available
 
 logger = logging.getLogger("HebrewScribe")
 

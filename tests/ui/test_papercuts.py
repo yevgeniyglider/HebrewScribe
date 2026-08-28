@@ -988,11 +988,11 @@ class TestAFilesOwnClockIgnoresThePause(unittest.TestCase):
         self.assertGreaterEqual(host.events[-1][1]["elapsed"], 0.0)
 
     def test_the_pause_is_measured_on_the_clock_it_is_subtracted_from(self):
-        from hebrewscribe.core import worker
+        from hebrewscribe.core import hosts
         clocks = _DivergentClocks()
         host = _ReleasedOnNoticeHost()
-        with patch.object(worker, "time", clocks):
-            blocked = worker.wait_if_paused(host)
+        with patch.object(hosts, "time", clocks):
+            blocked = hosts.wait_if_paused(host)
         self.assertAlmostEqual(
             blocked, _DivergentClocks.SUSPENDED, places=6,
             msg="the callers subtract this from a time.time() interval, so it "
@@ -1000,11 +1000,11 @@ class TestAFilesOwnClockIgnoresThePause(unittest.TestCase):
         self.assertEqual(host.kinds(), ["paused", "resumed"])
 
     def test_a_pause_that_ends_in_a_stop_is_measured_the_same_way(self):
-        from hebrewscribe.core import worker
+        from hebrewscribe.core import hosts
         clocks = _DivergentClocks()
         host = _StoppedOnNoticeHost()
-        with patch.object(worker, "time", clocks):
-            blocked = worker.wait_if_paused(host)
+        with patch.object(hosts, "time", clocks):
+            blocked = hosts.wait_if_paused(host)
         self.assertAlmostEqual(blocked, _DivergentClocks.SUSPENDED, places=6)
 
 

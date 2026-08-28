@@ -15,8 +15,12 @@ import time
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Protocol, runtime_checkable
+from typing import List, Optional
 
+from hebrewscribe.core.hosts import (
+    CancelledByUser, ProgressHost, QueueHost, check_for_cancel, wait_if_paused,
+)
+from hebrewscribe.core.hw import cuda_available, mps_available
 from hebrewscribe.core.utils import (
     _bundled_bin, _selftest_audio_path, bidi_name, ffmpeg_available,
     ffprobe_available, PHASE_IDENTIFYING_SPEAKERS, plural,
@@ -26,13 +30,8 @@ from hebrewscribe.core.outputs import write_txt, write_srt, write_json
 
 logger = logging.getLogger("HebrewScribe")
 
-
-# ---------------------------------------------------------------------------
-# Shared types
-# ---------------------------------------------------------------------------
-
-class CancelledByUser(Exception):
-    pass
+# The batch worker's signatures use the queue tier under its historical name.
+WorkerHost = QueueHost
 
 
 @dataclass
@@ -60,7 +59,7 @@ class RunOptions:
 
 
 # ---------------------------------------------------------------------------
-# WorkerHost protocol — what the worker needs from the GUI (or a test mock)
+# Option validation
 # ---------------------------------------------------------------------------
 
 _VALID_BACKENDS = {"openai-whisper", "faster-whisper"}
@@ -82,66 +81,6 @@ def _validate_opts(opts: RunOptions) -> None:
     out_dir = Path(opts.output_dir)
     if not out_dir.is_dir():
         raise ValueError(f"output_dir does not exist: {opts.output_dir}")
-
-
-@runtime_checkable
-class WorkerHost(Protocol):
-    cancel_requested: bool
-    stop_requested: bool
-    pause_event: threading.Event
-
-    def post_event(self, kind: str, **payload) -> None: ...
-    def next_file(self) -> Optional[str]: ...
-    # The queue can shrink under a running batch, so every "n of N" the run
-    # displays asks for the current figure rather than holding the one from
-    # the start.
-    def run_total(self) -> int: ...
-
-
-def check_for_cancel(host: WorkerHost) -> None:
-    if host.cancel_requested:
-        raise CancelledByUser("Cancelled by user.")
-
-
-def wait_if_paused(host: WorkerHost) -> float:
-    """Block until the host's pause_event is set. Check for cancel while waiting.
-
-    Returns the seconds spent blocked, so a caller timing its own work can
-    take the pause back out again. Speed and time-remaining divide work by
-    elapsed time, and a pause is not work.
-
-    Measured on time.time(), the clock every elapsed figure in the app is
-    measured on. Both ends of the subtraction then move together, so the
-    pause comes out exactly as long as the caller's own clock saw it.
-    """
-    blocked_from = None
-    while not host.pause_event.is_set():
-        if blocked_from is None:
-            blocked_from = time.time()
-        check_for_cancel(host)
-        # "Stop after current" must not be swallowed by the pause. The batch
-        # loop breaks on stop_requested right after this returns; the in-file
-        # call sites (per segment, diarization, output writing) instead carry
-        # on to finish the current file, which is exactly what the button
-        # promises. Without this a paused run that is then asked to stop waits
-        # forever, showing "Will stop after the current file." and a blinking
-        # [PAUSED] at the same time.
-        if host.stop_requested:
-            # Pair the "paused" already posted below: the GUI subtracts
-            # paused time from the elapsed clock and only "resumed" restarts
-            # it, so the two events are always posted as a pair.
-            host.post_event("resumed")
-            return time.time() - blocked_from
-        host.post_event("paused")
-        time.sleep(0.15)
-    # Cancel can land between the last in-loop check and the resume; without
-    # this, "Cancel" pressed while paused let the worker start (and
-    # preconvert) the next file before taking effect.
-    check_for_cancel(host)
-    # Posted on every call, paused or not: the GUI restarts its elapsed clock
-    # on "resumed" and nothing else, so this must never become conditional.
-    host.post_event("resumed")
-    return 0.0 if blocked_from is None else time.time() - blocked_from
 
 
 # ---------------------------------------------------------------------------
@@ -297,28 +236,6 @@ def _cleanup_preconvert_dir() -> None:
 
 
 atexit.register(_cleanup_preconvert_dir)
-
-
-# ---------------------------------------------------------------------------
-# GPU helpers
-# ---------------------------------------------------------------------------
-
-def cuda_available() -> bool:
-    try:
-        import torch
-        return bool(torch.cuda.is_available())
-    except Exception:
-        logger.debug("CUDA availability check failed", exc_info=True)
-        return False
-
-
-def mps_available() -> bool:
-    """Check if Apple Silicon MPS backend is available (macOS only)."""
-    try:
-        import torch
-        return bool(torch.backends.mps.is_available())
-    except Exception:
-        return False
 
 
 def _auto_batch_size(device_str: str) -> int:
@@ -1689,7 +1606,7 @@ class SelfTestResult:
     elapsed: float           # total wall-clock seconds
 
 
-def run_selftest(host: WorkerHost, backend: str, device: str,
+def run_selftest(host: ProgressHost, backend: str, device: str,
                  compute_type: str) -> SelfTestResult:
     """Run a quick self-test using the user's current engine settings.
 
