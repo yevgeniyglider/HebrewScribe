@@ -1,10 +1,10 @@
-"""Shared test configuration: stubs tkinter before any test imports hebrewscribe.app."""
+"""Shared test configuration: stubs tkinter before any test imports hebrewscribe.ui.app."""
 
 import sys
 import types
 
 # Prevent tkinter from launching a GUI during import.
-# Must run before any test module imports hebrewscribe.app.
+# Must run before any test module imports hebrewscribe.ui.app.
 if "tkinter" not in sys.modules:
     _tk_stub = types.ModuleType("tkinter")
     _tk_stub.Tk = type("Tk", (), {"__init__": lambda *a, **kw: None})

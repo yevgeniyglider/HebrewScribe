@@ -13,7 +13,7 @@ from unittest.mock import patch
 import pytest
 
 # Reuse the MockTreeview from reorder tests
-from tests.test_app_reorder import MockTreeview
+from tests.ui.test_app_reorder import MockTreeview
 
 
 # ---------------------------------------------------------------------------
@@ -203,7 +203,7 @@ class IncrementalHarness:
 # Bind real methods from app module for testing.
 # We bind them onto IncrementalHarness so self._count_by_status() works
 # when called internally by _update_contextual_banner.
-from hebrewscribe.app import TranscriberApp
+from hebrewscribe.ui.app import TranscriberApp
 
 IncrementalHarness._count_by_status = TranscriberApp._count_by_status
 IncrementalHarness._update_contextual_banner = TranscriberApp._update_contextual_banner
@@ -440,7 +440,7 @@ class _NextFileHost:
 
 
 def test_next_file_reads_status_map_not_tree():
-    from hebrewscribe.app import TranscriberApp
+    from hebrewscribe.ui.app import TranscriberApp
     host = _NextFileHost()
     assert TranscriberApp.next_file(host) == "b.mp3"
 
@@ -452,7 +452,7 @@ def test_next_file_reads_status_map_not_tree():
 
 
 def test_next_file_treats_unknown_path_as_queued():
-    from hebrewscribe.app import TranscriberApp
+    from hebrewscribe.ui.app import TranscriberApp
     host = _NextFileHost()
     host.file_paths.append("new.mp3")  # appended before refresh ran
     host.file_status.update({"b.mp3": "Done", "c.mp3": "Done"})
@@ -494,7 +494,7 @@ class _AppendHost:
 
 
 def test_append_files_blocked_mid_run():
-    from hebrewscribe.app import TranscriberApp
+    from hebrewscribe.ui.app import TranscriberApp
     _AppendHost._run_active = TranscriberApp._run_active
     host = _AppendHost()
     TranscriberApp._append_files(host, ["x.mp3"])
@@ -514,11 +514,11 @@ def test_append_files_blocked_mid_run():
 
 class TestMigrateModelPolicy:
     def _migrate(self, config):
-        from hebrewscribe.app import _migrate_model_policy
+        from hebrewscribe.ui.app import _migrate_model_policy
         return _migrate_model_policy(config)
 
     def test_clears_a_cached_pick_and_stamps_the_version(self):
-        from hebrewscribe.models import MODEL_POLICY_VERSION
+        from hebrewscribe.core.models import MODEL_POLICY_VERSION
         config = {"last_model_he": "★ ivrit-ai large-v3 [local] — Hebrew · 3.1 GB"}
         assert self._migrate(config) is True
         assert "last_model_he" not in config
@@ -574,7 +574,7 @@ class TestMigrateModelPolicy:
 
     def test_a_migrated_config_resolves_hebrew_to_the_current_model(self):
         """End to end: the stale label is gone, so the recommendation wins."""
-        from hebrewscribe.models import (FASTER_WHISPER_MODELS, KNOWN_MODELS,
+        from hebrewscribe.core.models import (FASTER_WHISPER_MODELS, KNOWN_MODELS,
                                          RECOMMENDED_MODEL, friendly_label)
         config = {"last_model_he": "★ ivrit-ai large-v3 [local] — Hebrew · 3.1 GB"}
         self._migrate(config)
@@ -612,7 +612,7 @@ class _DownloadHost:
 
 
 def _bind_download_methods():
-    from hebrewscribe.app import TranscriberApp
+    from hebrewscribe.ui.app import TranscriberApp
     for name in ("_confirm_first_download", "_superseded_on_disk",
                  "_remove_superseded", "_parse_model_label"):
         setattr(_DownloadHost, name, getattr(TranscriberApp, name))
@@ -633,7 +633,7 @@ class TestConfirmFirstDownload:
 
     def test_asks_once_per_model_then_stays_quiet(self):
         host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
-        with patch("hebrewscribe.app.cached_model_dir", return_value=None):
+        with patch("hebrewscribe.ui.app.cached_model_dir", return_value=None):
             assert host._confirm_first_download() is True
             assert host._confirm_first_download() is True
         assert len(host.asked) == 1
@@ -642,13 +642,13 @@ class TestConfirmFirstDownload:
     def test_declining_leaves_the_model_unconfirmed(self):
         host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
         host.answer = False
-        with patch("hebrewscribe.app.cached_model_dir", return_value=None):
+        with patch("hebrewscribe.ui.app.cached_model_dir", return_value=None):
             assert host._confirm_first_download() is False
         assert host.config_data["download_confirmed_models"] == []
 
     def test_passes_the_name_and_size_through(self):
         host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
-        with patch("hebrewscribe.app.cached_model_dir", return_value=None):
+        with patch("hebrewscribe.ui.app.cached_model_dir", return_value=None):
             host._confirm_first_download()
         friendly, size_str, superseded = host.asked[0]
         assert friendly == "ivrit-ai turbo v3"
@@ -658,9 +658,9 @@ class TestConfirmFirstDownload:
     def test_offers_a_superseded_model_for_removal(self):
         host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
         fake_dir = Path("/cache/models--ivrit-ai--whisper-large-v3-ct2")
-        with patch("hebrewscribe.app.cached_model_dir",
+        with patch("hebrewscribe.ui.app.cached_model_dir",
                    side_effect=lambda spec: fake_dir if spec == OLD_SPEC else None), \
-             patch("hebrewscribe.app.dir_size_bytes", return_value=3_087_280_000):
+             patch("hebrewscribe.ui.app.dir_size_bytes", return_value=3_087_280_000):
             host._confirm_first_download()
         superseded = host.asked[0][2]
         assert [e["spec"] for e in superseded] == [OLD_SPEC]
@@ -670,7 +670,7 @@ class TestConfirmFirstDownload:
     def test_a_user_managed_model_is_never_offered_for_removal(self):
         """cached_model_dir reports nothing outside a known cache root."""
         host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
-        with patch("hebrewscribe.app.cached_model_dir", return_value=None):
+        with patch("hebrewscribe.ui.app.cached_model_dir", return_value=None):
             host._confirm_first_download()
         assert host.asked[0][2] == []
 
@@ -685,7 +685,7 @@ class TestConfirmAGivenModel:
 
     def test_a_model_not_on_disk_is_announced_whatever_the_label_says(self):
         host = _DownloadHost(self.OPENAI_LABEL, "large")
-        with patch("hebrewscribe.app.cached_model_dir", return_value=None):
+        with patch("hebrewscribe.ui.app.cached_model_dir", return_value=None):
             assert host._confirm_first_download(self.LARGE_V3) is True
         friendly, size_str, _superseded = host.asked[0]
         assert friendly == "whisper large-v3"
@@ -695,7 +695,7 @@ class TestConfirmAGivenModel:
     def test_a_model_already_in_the_cache_is_never_announced(self):
         host = _DownloadHost(self.OPENAI_LABEL, "large")
         cached = Path("/cache/models--Systran--faster-whisper-large-v3")
-        with patch("hebrewscribe.app.cached_model_dir", return_value=cached):
+        with patch("hebrewscribe.ui.app.cached_model_dir", return_value=cached):
             assert host._confirm_first_download(self.LARGE_V3) is True
         assert host.asked == []
 
@@ -703,7 +703,7 @@ class TestConfirmAGivenModel:
         folder = tmp_path / "whisper-large-v3-turbo-ct2"
         folder.mkdir()
         host = _DownloadHost("ivrit-ai turbo v3 [local]", str(folder))
-        with patch("hebrewscribe.app.cached_model_dir", return_value=None):
+        with patch("hebrewscribe.ui.app.cached_model_dir", return_value=None):
             assert host._confirm_first_download(str(folder)) is True
         assert host.asked == []
 
@@ -720,7 +720,7 @@ class TestRemoveSuperseded:
 
     def test_reports_the_measured_space_freed(self):
         host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
-        with patch("hebrewscribe.app.delete_cached_model",
+        with patch("hebrewscribe.ui.app.delete_cached_model",
                    return_value=3_087_280_000):
             host._remove_superseded(self._entry())
         assert any("3.1 GB" in msg for _lvl, msg in host.logged)
@@ -729,7 +729,7 @@ class TestRemoveSuperseded:
     def test_confirms_a_removal_whose_size_is_unknown(self):
         """Say the model went, without naming a figure that was not measured."""
         host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
-        with patch("hebrewscribe.app.delete_cached_model", return_value=0):
+        with patch("hebrewscribe.ui.app.delete_cached_model", return_value=0):
             host._remove_superseded(self._entry())
         messages = [msg for _lvl, msg in host.logged]
         assert len(messages) == 1
@@ -740,7 +740,7 @@ class TestRemoveSuperseded:
     def test_claims_nothing_when_the_removal_fails(self):
         """A locked file is ordinary — say so, never report space not freed."""
         host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
-        with patch("hebrewscribe.app.delete_cached_model", return_value=None):
+        with patch("hebrewscribe.ui.app.delete_cached_model", return_value=None):
             host._remove_superseded(self._entry())
         assert not [msg for _l, msg in host.logged if "freeing" in msg]
         warnings = [msg for lvl, msg in host.logged if lvl == "warning"]
@@ -752,7 +752,7 @@ class TestRemoveSuperseded:
         entries = self._entry() + [{"spec": "ivrit-ai/whisper-large-v2-ct2",
                                     "name": "ivrit-ai large-v2",
                                     "bytes": 3_087_280_000}]
-        with patch("hebrewscribe.app.delete_cached_model",
+        with patch("hebrewscribe.ui.app.delete_cached_model",
                    side_effect=[3_087_280_000, None]):
             host._remove_superseded(entries)
         freed = [msg for _l, msg in host.logged if "freeing" in msg]
@@ -800,7 +800,7 @@ _OLD_LOCAL = ("ivrit-ai large-v3 [local] — Hebrew · 3.1 GB", "/c/old")
 
 class TestRefreshModelsReselection:
     def _refresh(self, host, local):
-        with patch("hebrewscribe.app.detect_faster_whisper_local_models",
+        with patch("hebrewscribe.ui.app.detect_faster_whisper_local_models",
                    return_value=list(local)):
             host.refresh_models()
         return host.model_var.get()
@@ -821,7 +821,7 @@ class TestRefreshModelsReselection:
         The old label is gone from the list, so a model has to be re-picked, and
         it must be the recommendation rather than whatever sorts first.
         """
-        from hebrewscribe.models import RECOMMENDED_MODEL
+        from hebrewscribe.core.models import RECOMMENDED_MODEL
         host = _RefreshHost(selected=TURBO_HUB_LABEL)
         picked = self._refresh(host, [_OLD_LOCAL, _TURBO_LOCAL])
         assert picked == _TURBO_LOCAL[0]
@@ -859,7 +859,7 @@ class TestNextFileClaimsWhatItHandsOut:
     so the same file was handed out and failed again, several times over."""
 
     def test_a_file_is_not_handed_out_twice_before_the_row_catches_up(self):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
         host = _NextFileHost()
         # No GUI drain between the two calls: file_status stays untouched.
         first = TranscriberApp.next_file(host)
@@ -868,13 +868,13 @@ class TestNextFileClaimsWhatItHandsOut:
         assert second == "c.mp3", "the same file was handed out twice"
 
     def test_the_queue_runs_out_rather_than_repeating(self):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
         host = _NextFileHost()
         handed = [TranscriberApp.next_file(host) for _ in range(4)]
         assert handed == ["b.mp3", "c.mp3", None, None]
 
     def test_releasing_a_claim_puts_a_still_queued_file_back(self):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
         host = _NextFileHost()
         assert TranscriberApp.next_file(host) == "b.mp3"
         TranscriberApp._release_claim(host, "b.mp3")
@@ -883,7 +883,7 @@ class TestNextFileClaimsWhatItHandsOut:
         assert TranscriberApp.next_file(host) == "b.mp3"
 
     def test_a_released_claim_defers_to_the_status_map(self):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
         host = _NextFileHost()
         assert TranscriberApp.next_file(host) == "b.mp3"
         host.file_status["b.mp3"] = "Running"
@@ -891,7 +891,7 @@ class TestNextFileClaimsWhatItHandsOut:
         assert TranscriberApp.next_file(host) == "c.mp3"
 
     def test_releasing_nothing_is_harmless(self):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
         host = _NextFileHost()
         TranscriberApp._release_claim(host, None)
         TranscriberApp._release_claim(host, "never-claimed.mp3")

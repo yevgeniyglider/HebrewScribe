@@ -17,12 +17,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Protocol, runtime_checkable
 
-from hebrewscribe.utils import (
+from hebrewscribe.core.utils import (
     _bundled_bin, _selftest_audio_path, bidi_name, ffmpeg_available,
     ffprobe_available, PHASE_IDENTIFYING_SPEAKERS, plural,
     probe_duration_seconds, safe_stem, unique_stem,
 )
-from hebrewscribe.outputs import write_txt, write_srt, write_json
+from hebrewscribe.core.outputs import write_txt, write_srt, write_json
 
 logger = logging.getLogger("HebrewScribe")
 
@@ -560,7 +560,7 @@ def _find_hf_cache_dir(model_spec: str) -> Optional[Path]:
     the user manages themselves resolves to ``None``, and the caller reports
     that the cache could not be located rather than removing anything.
     """
-    from hebrewscribe.models import get_cache_dirs
+    from hebrewscribe.core.models import get_cache_dirs
 
     spec = model_spec.strip()
     roots = get_cache_dirs()
@@ -622,7 +622,7 @@ def delete_cached_model(model_spec: str) -> Optional[int]:
     is gone but its size could not be measured, which is a removal and not a
     failure; ``None`` is reserved for a removal that did not happen.
     """
-    from hebrewscribe.models import dir_size_bytes
+    from hebrewscribe.core.models import dir_size_bytes
 
     cache_dir = cached_model_dir(model_spec)
     if cache_dir is None:
@@ -1232,7 +1232,7 @@ def _diarize_turns(host: WorkerHost, dia_pipeline, audio_path: Path,
     None, which transcribes the file without speaker labels; the batch
     continues. Cancellation propagates as CancelledByUser.
     """
-    from hebrewscribe import diarize as dz
+    from hebrewscribe.core import diarize as dz
 
     check_for_cancel(host)
     wait_if_paused(host)
@@ -1279,7 +1279,7 @@ def _apply_speakers(host: WorkerHost, result: dict, turns: List[dict],
     from. _SpeakerPreview renders the same turns onto the same segments as
     they stream, for display only; a test pins the two renderings equal.
     """
-    from hebrewscribe import diarize as dz
+    from hebrewscribe.core import diarize as dz
 
     segments = dz.assign_speakers_to_segments(result["segments"], turns)
     label_lang = _label_language(opts, result.get("language"))
@@ -1312,7 +1312,7 @@ class _SpeakerPreview:
 
     def __init__(self, host: WorkerHost, turns: List[dict],
                  opts: RunOptions) -> None:
-        from hebrewscribe import diarize as dz
+        from hebrewscribe.core import diarize as dz
 
         self._host = host
         self._turns = turns
@@ -1517,10 +1517,10 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
             host.post_event("job_status",
                             message="Loading speaker identification model…")
             try:
-                from hebrewscribe import diarize as _dz
+                from hebrewscribe.core import diarize as _dz
             except Exception:
                 _dz = None
-                logger.warning("hebrewscribe.diarize failed to import",
+                logger.warning("hebrewscribe.core.diarize failed to import",
                                exc_info=True)
             if _dz is not None:
                 try:
@@ -1798,7 +1798,7 @@ def run_selftest(host: WorkerHost, backend: str, device: str,
 
         # --- 7. Speaker identification (optional) ---
         try:
-            from hebrewscribe.diarize import (is_diarization_available,
+            from hebrewscribe.core.diarize import (is_diarization_available,
                                               load_diarization_pipeline,
                                               resolve_weights_dir)
             if not is_diarization_available():

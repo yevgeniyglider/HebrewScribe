@@ -1,4 +1,4 @@
-"""Tests for hebrewscribe.power.SleepInhibitor."""
+"""Tests for hebrewscribe.core.power.SleepInhibitor."""
 
 import os
 import subprocess
@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
-from hebrewscribe.power import SleepInhibitor, ES_CONTINUOUS, ES_SYSTEM_REQUIRED
+from hebrewscribe.core.power import SleepInhibitor, ES_CONTINUOUS, ES_SYSTEM_REQUIRED
 
 
 class TestSleepInhibitorIdempotency(unittest.TestCase):
@@ -54,7 +54,7 @@ class TestSleepInhibitorIdempotency(unittest.TestCase):
 class TestSleepInhibitorWindows(unittest.TestCase):
     """Test Windows codepath with mocked ctypes."""
 
-    @patch("hebrewscribe.power.sys")
+    @patch("hebrewscribe.core.power.sys")
     def test_acquire_calls_set_execution_state(self, mock_sys):
         mock_sys.platform = "win32"
         inhibitor = SleepInhibitor()
@@ -81,7 +81,7 @@ class TestSleepInhibitorMacOS(unittest.TestCase):
     def test_acquire_starts_caffeinate(self):
         inhibitor = SleepInhibitor()
         mock_proc = MagicMock()
-        with patch("hebrewscribe.power.subprocess.Popen", return_value=mock_proc) as mock_popen:
+        with patch("hebrewscribe.core.power.subprocess.Popen", return_value=mock_proc) as mock_popen:
             inhibitor._acquire_macos()
         mock_popen.assert_called_once_with(
             ["caffeinate", "-i", "-w", str(os.getpid())],
@@ -118,7 +118,7 @@ class TestSleepInhibitorLinux(unittest.TestCase):
     def test_acquire_starts_systemd_inhibit(self):
         inhibitor = SleepInhibitor()
         mock_proc = MagicMock()
-        with patch("hebrewscribe.power.subprocess.Popen", return_value=mock_proc) as mock_popen:
+        with patch("hebrewscribe.core.power.subprocess.Popen", return_value=mock_proc) as mock_popen:
             inhibitor._acquire_linux()
         mock_popen.assert_called_once()
         args = mock_popen.call_args[0][0]
@@ -127,7 +127,7 @@ class TestSleepInhibitorLinux(unittest.TestCase):
 
     def test_acquire_handles_missing_systemd_inhibit(self):
         inhibitor = SleepInhibitor()
-        with patch("hebrewscribe.power.subprocess.Popen", side_effect=FileNotFoundError):
+        with patch("hebrewscribe.core.power.subprocess.Popen", side_effect=FileNotFoundError):
             inhibitor._acquire_linux()  # should not raise
         self.assertIsNone(inhibitor._process)
 

@@ -1,3 +1,3 @@
-from hebrewscribe.app import main
+from hebrewscribe.ui.app import main
 
 main()

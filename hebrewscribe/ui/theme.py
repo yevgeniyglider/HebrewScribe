@@ -161,7 +161,7 @@ def install_modern_theme(dpi_scale: float = 1.0) -> None:
     # Import tkinter here so Colors can be imported without a display
     from tkinter import ttk
 
-    from hebrewscribe.utils import SYSTEM_FONT
+    from hebrewscribe.core.utils import SYSTEM_FONT
 
     def _s(px: int) -> int:
         return round(px * dpi_scale)

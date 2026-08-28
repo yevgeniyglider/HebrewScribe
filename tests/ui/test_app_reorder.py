@@ -171,12 +171,12 @@ class ReorderHarness:
         return self.file_tree.item(item_id, "values")[1] == "Queued"
 
     def _run_active(self):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
         return TranscriberApp._run_active(self)
 
     def _move_selected(self, direction):
         # Import the actual method logic — we bind it from the real class
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
         TranscriberApp._move_selected(self, direction)
 
 

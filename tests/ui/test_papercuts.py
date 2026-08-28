@@ -15,12 +15,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from hebrewscribe.utils import unique_stem
-from hebrewscribe.models import get_cache_dirs
-from hebrewscribe.icons import _SCALES
+from hebrewscribe.core.utils import unique_stem
+from hebrewscribe.core.models import get_cache_dirs
+from hebrewscribe.ui.icons import _SCALES
 from tests.helpers import MockApp, fake_cuda_torch
-from tests.test_recorder import _make_recorder
-from tests.test_worker import _make_fake_audio, _make_opts, _patch_worker
+from tests.core.test_recorder import _make_recorder
+from tests.core.test_worker import _make_fake_audio, _make_opts, _patch_worker
 
 
 class _TempDirCase(unittest.TestCase):
@@ -98,7 +98,7 @@ class TestPreconvertCleanup(_TempDirCase):
     """Converted WAVs are discarded once their source is finished with."""
 
     def test_discard_removes_the_converted_copy(self):
-        from hebrewscribe import worker
+        from hebrewscribe.core import worker
         tmpdir = self._dir()
         source = Path("/audio/lecture.mp3")
         with patch.object(worker, "_PRECONVERT_DIR", str(tmpdir)):
@@ -109,7 +109,7 @@ class TestPreconvertCleanup(_TempDirCase):
 
     def test_discard_leaves_a_wav_source_alone(self):
         # A .wav source is never converted; its path IS the input file.
-        from hebrewscribe import worker
+        from hebrewscribe.core import worker
         tmpdir = self._dir()
         source = tmpdir / "already.wav"
         source.write_bytes(b"RIFF")
@@ -118,7 +118,7 @@ class TestPreconvertCleanup(_TempDirCase):
         self.assertTrue(source.exists())
 
     def test_a_missing_converted_file_is_not_an_error(self):
-        from hebrewscribe import worker
+        from hebrewscribe.core import worker
         tmpdir = self._dir()
         with patch.object(worker, "_PRECONVERT_DIR", str(tmpdir)):
             worker.discard_preconverted(Path("/audio/never-converted.mp3"))
@@ -135,7 +135,7 @@ class TestBatchLoopDiscardsConvertedFiles(_TempDirCase):
     def _run(self, names, **overrides):
         """Run a batch over *names*, recording what got discarded."""
         from unittest.mock import MagicMock
-        from hebrewscribe import worker
+        from hebrewscribe.core import worker
         out_dir = self._dir()
         files = []
         for name in names:
@@ -238,8 +238,8 @@ class TestRecorderLeavesSpeechModeOnForceFlush(unittest.TestCase):
 
     def test_silence_after_a_force_flush_is_not_transcribed_again(self):
         import numpy as np
-        from hebrewscribe import recorder
-        from hebrewscribe.recorder import (
+        from hebrewscribe.core import recorder
+        from hebrewscribe.core.recorder import (
             LiveRecorder, CHUNK_SAMPLES, MAX_SPEECH_SECONDS, SAMPLE_RATE)
 
         rec = LiveRecorder(event_callback=lambda kind, **p: None, language="he",
@@ -289,7 +289,7 @@ class TestPausedTimeIsNotCountedAsWork(unittest.TestCase):
     """
 
     def _harness(self):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
         h = _ElapsedHarness()
         h._paused_now = TranscriberApp._paused_now.__get__(h)
         h._elapsed = TranscriberApp._elapsed.__get__(h)
@@ -350,7 +350,7 @@ class TestRunTotalFollowsTheQueue(unittest.TestCase):
     """
 
     def _total(self, harness):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
         return TranscriberApp.run_total(harness)
 
     def test_at_the_start_it_is_the_queued_count(self):
@@ -398,7 +398,7 @@ class TestRunBusyMessagesAreOneVoice(unittest.TestCase):
     """One state, one title, one sentence — across all six controls."""
 
     def test_every_refusal_uses_the_shared_title(self):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
         shown = []
 
         class _App:
@@ -406,7 +406,7 @@ class TestRunBusyMessagesAreOneVoice(unittest.TestCase):
             _run_busy_message = TranscriberApp._run_busy_message
 
         app = _App()
-        with patch("hebrewscribe.app.messagebox.showinfo",
+        with patch("hebrewscribe.ui.app.messagebox.showinfo",
                    side_effect=lambda t, m, **k: shown.append((t, m))):
             TranscriberApp._notify_run_busy(app, "the self-test can't start.")
             TranscriberApp._notify_run_busy(app, "another one can't start.")
@@ -418,7 +418,7 @@ class TestRunBusyMessagesAreOneVoice(unittest.TestCase):
     def test_the_refusal_names_its_parent_window(self):
         # Without a parent, Tk places the dialog on the screen rather than
         # over the window, and on macOS it can fall behind it.
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
         seen = {}
 
         class _App:
@@ -426,7 +426,7 @@ class TestRunBusyMessagesAreOneVoice(unittest.TestCase):
             _run_busy_message = TranscriberApp._run_busy_message
 
         app = _App()
-        with patch("hebrewscribe.app.messagebox.showinfo",
+        with patch("hebrewscribe.ui.app.messagebox.showinfo",
                    side_effect=lambda t, m, **k: seen.update(k)):
             TranscriberApp._notify_run_busy(app, "nothing can happen.")
         self.assertIs(seen.get("parent"), app)
@@ -439,7 +439,7 @@ class TestEveryDialogNamesItsParent(unittest.TestCase):
 
     def test_no_messagebox_call_omits_parent(self):
         import ast
-        source = Path(__file__).resolve().parent.parent / "hebrewscribe" / "app.py"
+        source = Path(__file__).resolve().parent.parent.parent / "hebrewscribe" / "ui" / "app.py"
         tree = ast.parse(source.read_text(encoding="utf-8"))
         offenders = [
             f"app.py:{node.lineno} {node.func.attr}"
@@ -470,7 +470,7 @@ class TestPauseEventsAlwaysPair(unittest.TestCase):
                 self.stop_requested = True
 
     def test_stopping_while_paused_still_reports_resumed(self):
-        from hebrewscribe.worker import wait_if_paused
+        from hebrewscribe.core.worker import wait_if_paused
         host = self._Host()
         wait_if_paused(host)
         self.assertIn("paused", host.kinds)
@@ -478,7 +478,7 @@ class TestPauseEventsAlwaysPair(unittest.TestCase):
                          "an unpaired 'paused' leaves the GUI clock stopped")
 
     def test_the_ordinary_path_reports_resumed_too(self):
-        from hebrewscribe.worker import wait_if_paused
+        from hebrewscribe.core.worker import wait_if_paused
         host = self._Host()
         host.pause_event.set()
         wait_if_paused(host)
@@ -489,7 +489,7 @@ class TestQueueColumnsFitTheirPanel(unittest.TestCase):
     """The queue's columns are budgeted to the width the panel gives them."""
 
     def test_the_fixed_columns_leave_the_file_column_its_minimum(self):
-        from hebrewscribe.app import QUEUE_COLUMNS, QUEUE_COLUMN_BUDGET_PX
+        from hebrewscribe.ui.app import QUEUE_COLUMNS, QUEUE_COLUMN_BUDGET_PX
         fixed = sum(width for key, (width, _min) in QUEUE_COLUMNS.items()
                     if key != "file")
         floor = QUEUE_COLUMNS["file"][1]
@@ -498,7 +498,7 @@ class TestQueueColumnsFitTheirPanel(unittest.TestCase):
             "the queue row must fit the panel at the default window size")
 
     def test_the_file_column_is_the_only_one_that_stretches(self):
-        from hebrewscribe.app import QUEUE_COLUMNS
+        from hebrewscribe.ui.app import QUEUE_COLUMNS
         self.assertIn("file", QUEUE_COLUMNS)
         self.assertEqual(len(QUEUE_COLUMNS), 6)
 
@@ -507,33 +507,33 @@ class TestQueueOverflowIsMeasuredInPixels(unittest.TestCase):
     """The horizontal scrollbar answers to hidden content, not to rounding."""
 
     def test_a_fully_visible_row_hides_nothing(self):
-        from hebrewscribe.app import hidden_scroll_px
+        from hebrewscribe.ui.app import hidden_scroll_px
         self.assertEqual(hidden_scroll_px(0.0, 1.0, 716), 0.0)
 
     def test_a_cut_off_column_is_reported_in_pixels(self):
-        from hebrewscribe.app import hidden_scroll_px
+        from hebrewscribe.ui.app import hidden_scroll_px
         # 716 px of an 843 px row on screen leaves 127 px past the edge.
         self.assertAlmostEqual(hidden_scroll_px(0.0, 0.85, 716), 126.4, places=1)
 
     def test_an_unmapped_tree_reports_nothing(self):
-        from hebrewscribe.app import hidden_scroll_px
+        from hebrewscribe.ui.app import hidden_scroll_px
         self.assertEqual(hidden_scroll_px(0.0, 0.0, 716), 0.0)
         self.assertEqual(hidden_scroll_px(0.0, 1.0, 0), 0.0)
 
     def test_a_row_that_misses_the_edge_by_a_few_pixels_does_not_overflow(self):
-        from hebrewscribe.app import queue_overflows
+        from hebrewscribe.ui.app import queue_overflows
         self.assertFalse(queue_overflows(0.0, 0.9916, 716))
 
     def test_a_cut_off_column_does_overflow(self):
-        from hebrewscribe.app import queue_overflows
+        from hebrewscribe.ui.app import queue_overflows
         self.assertTrue(queue_overflows(0.0, 0.85, 716))
 
     def test_a_row_with_nothing_past_the_edge_does_not_overflow(self):
-        from hebrewscribe.app import queue_overflows
+        from hebrewscribe.ui.app import queue_overflows
         self.assertFalse(queue_overflows(0.0, 1.0, 716))
 
     def test_a_queued_file_below_the_fold_overflows_downward(self):
-        from hebrewscribe.app import queue_overflows
+        from hebrewscribe.ui.app import queue_overflows
         # A 500 px list showing 95% of itself hides ~26 px — one row.
         self.assertTrue(queue_overflows(0.0, 0.95, 500))
 
@@ -559,19 +559,19 @@ class TestQueueScrollbarsFollowTheirContent(unittest.TestCase):
     """Both queue scrollbars appear only while content sits out of view."""
 
     def test_a_full_view_leaves_the_bar_hidden(self):
-        from hebrewscribe.app import sync_queue_scrollbar
+        from hebrewscribe.ui.app import sync_queue_scrollbar
         bar = _FakeBar()
         self.assertFalse(sync_queue_scrollbar(bar, 0.0, 1.0, 716))
         self.assertIs(bar.shown, False)
 
     def test_content_out_of_view_shows_the_bar(self):
-        from hebrewscribe.app import sync_queue_scrollbar
+        from hebrewscribe.ui.app import sync_queue_scrollbar
         bar = _FakeBar()
         self.assertTrue(sync_queue_scrollbar(bar, 0.0, 0.85, 716))
         self.assertIs(bar.shown, True)
 
     def test_the_thumb_tracks_the_view_even_while_the_bar_is_hidden(self):
-        from hebrewscribe.app import sync_queue_scrollbar
+        from hebrewscribe.ui.app import sync_queue_scrollbar
         bar = _FakeBar()
         sync_queue_scrollbar(bar, 0.0, 1.0, 716)
         self.assertEqual(bar.fractions, (0.0, 1.0))
@@ -598,7 +598,7 @@ class TestEscapeNeverReachesTheRunCancel(unittest.TestCase):
         import ast
         from pathlib import Path
 
-        import hebrewscribe.app as app_mod
+        import hebrewscribe.ui.app as app_mod
         source = Path(app_mod.__file__).read_text(encoding="utf-8")
         return ast.parse(source), ast
 
@@ -720,7 +720,7 @@ class TestEscapeNeverReachesTheRunCancel(unittest.TestCase):
         self.assertFalse(self._breaks(found, ast))
 
     def test_the_shared_dismiss_helper_stops_the_event(self):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
 
         class _Dlg:
             def __init__(self):
@@ -775,26 +775,26 @@ class TestAnEmptyQueueCarriesNoScrollbar(unittest.TestCase):
     """
 
     def test_overflow_with_rows_still_shows_the_bar(self):
-        from hebrewscribe.app import sync_queue_scrollbar
+        from hebrewscribe.ui.app import sync_queue_scrollbar
         bar = _FakeBar()
         self.assertTrue(sync_queue_scrollbar(bar, 0.0, 0.9149, 606, has_rows=True))
         self.assertIs(bar.shown, True)
 
     def test_the_same_overflow_with_no_rows_does_not(self):
-        from hebrewscribe.app import sync_queue_scrollbar
+        from hebrewscribe.ui.app import sync_queue_scrollbar
         bar = _FakeBar()
         self.assertFalse(sync_queue_scrollbar(bar, 0.0, 0.9149, 606, has_rows=False))
         self.assertIs(bar.shown, False)
 
     def test_the_thumb_is_still_set_when_the_bar_is_hidden(self):
         # A bar that comes back must already sit in the right place.
-        from hebrewscribe.app import sync_queue_scrollbar
+        from hebrewscribe.ui.app import sync_queue_scrollbar
         bar = _FakeBar()
         sync_queue_scrollbar(bar, 0.0, 0.9149, 606, has_rows=False)
         self.assertEqual(bar.fractions, (0.0, 0.9149))
 
     def test_has_rows_defaults_to_true(self):
-        from hebrewscribe.app import sync_queue_scrollbar
+        from hebrewscribe.ui.app import sync_queue_scrollbar
         bar = _FakeBar()
         self.assertTrue(sync_queue_scrollbar(bar, 0.0, 0.9149, 606))
 
@@ -805,7 +805,7 @@ class TestQueueBarsAreReDecidedTogether(unittest.TestCase):
 
     @staticmethod
     def _app(rows, xview=(0.0, 0.9149), yview=(0.0, 1.0), width=606, height=510):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
 
         class _App:
             sync_queue_bars = TranscriberApp.sync_queue_bars
@@ -835,7 +835,7 @@ class TestQueueBarsAreReDecidedTogether(unittest.TestCase):
         self.assertIs(app._queue_vsb.shown, True)
 
     def test_it_survives_being_called_before_the_tree_exists(self):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
 
         class _App:
             sync_queue_bars = TranscriberApp.sync_queue_bars
@@ -913,12 +913,12 @@ class TestAFilesOwnClockIgnoresThePause(unittest.TestCase):
     file it was on reporting a speed it never ran at."""
 
     def test_an_unpaused_wait_costs_nothing(self):
-        from hebrewscribe.worker import wait_if_paused
+        from hebrewscribe.core.worker import wait_if_paused
         host = _PauseHost(paused=False)
         self.assertEqual(wait_if_paused(host), 0.0)
 
     def test_a_pause_reports_how_long_it_blocked(self):
-        from hebrewscribe.worker import wait_if_paused
+        from hebrewscribe.core.worker import wait_if_paused
         host = _PauseHost(paused=True)
         release = threading.Timer(0.35, host.pause_event.set)
         release.start()
@@ -934,7 +934,7 @@ class TestAFilesOwnClockIgnoresThePause(unittest.TestCase):
     def test_stop_during_a_pause_still_reports_its_time(self):
         """The figure Stop hands back is the time the worker really sat
         blocked, so a run stopped from a pause still gets the pause back."""
-        from hebrewscribe.worker import wait_if_paused
+        from hebrewscribe.core.worker import wait_if_paused
 
         class _StopsOnceItHasWaited(_PauseHost):
             """Asks to stop only after the worker has sat paused a while.
@@ -957,7 +957,7 @@ class TestAFilesOwnClockIgnoresThePause(unittest.TestCase):
         self.assertEqual(host.kinds()[-1], "resumed")
 
     def test_the_final_figure_leaves_the_pause_out(self):
-        from hebrewscribe.worker import _completion_progress
+        from hebrewscribe.core.worker import _completion_progress
         from pathlib import Path
         segments = [{"start": 0.0, "end": 60.0, "text": "x"}]
 
@@ -980,7 +980,7 @@ class TestAFilesOwnClockIgnoresThePause(unittest.TestCase):
         self.assertAlmostEqual(held_speed, 2.0, places=1)
 
     def test_elapsed_never_goes_negative_on_a_clock_skew(self):
-        from hebrewscribe.worker import _completion_progress
+        from hebrewscribe.core.worker import _completion_progress
         from pathlib import Path
         host = _PauseHost()
         _completion_progress(host, Path("a.mp3"), time.time(), 60.0,
@@ -988,7 +988,7 @@ class TestAFilesOwnClockIgnoresThePause(unittest.TestCase):
         self.assertGreaterEqual(host.events[-1][1]["elapsed"], 0.0)
 
     def test_the_pause_is_measured_on_the_clock_it_is_subtracted_from(self):
-        from hebrewscribe import worker
+        from hebrewscribe.core import worker
         clocks = _DivergentClocks()
         host = _ReleasedOnNoticeHost()
         with patch.object(worker, "time", clocks):
@@ -1000,7 +1000,7 @@ class TestAFilesOwnClockIgnoresThePause(unittest.TestCase):
         self.assertEqual(host.kinds(), ["paused", "resumed"])
 
     def test_a_pause_that_ends_in_a_stop_is_measured_the_same_way(self):
-        from hebrewscribe import worker
+        from hebrewscribe.core import worker
         clocks = _DivergentClocks()
         host = _StoppedOnNoticeHost()
         with patch.object(worker, "time", clocks):
@@ -1019,7 +1019,7 @@ class TestBothScrollbarSyncCallSitesArePresent(unittest.TestCase):
         import ast
         from pathlib import Path
 
-        import hebrewscribe.app as app_mod
+        import hebrewscribe.ui.app as app_mod
         return ast.parse(Path(app_mod.__file__).read_text(encoding="utf-8")), ast
 
     def _enclosing_functions(self, name):
@@ -1053,7 +1053,7 @@ class TestBothScrollbarSyncCallSitesArePresent(unittest.TestCase):
         import ast
         from pathlib import Path
 
-        import hebrewscribe.app as app_mod
+        import hebrewscribe.ui.app as app_mod
         source = Path(app_mod.__file__).read_text(encoding="utf-8")
         tree = ast.parse(source)
         calls = [n for n in ast.walk(tree)
@@ -1102,7 +1102,7 @@ class TestStopKeepsTheSentenceStillArriving(unittest.TestCase):
 
     @staticmethod
     def _app(status_text, foreground):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
 
         class _App:
             _handle_event = TranscriberApp._handle_event
@@ -1152,7 +1152,7 @@ class TestATranscriptKeepsItsPermissions(_TempDirCase):
     set before the rename carries it across."""
 
     def test_a_replaced_file_keeps_the_mode_it_had(self):
-        from hebrewscribe.outputs import write_atomic
+        from hebrewscribe.core.outputs import write_atomic
 
         out = self._dir() / "interview.txt"
         out.write_text("old", encoding="utf-8")
@@ -1165,7 +1165,7 @@ class TestATranscriptKeepsItsPermissions(_TempDirCase):
     @unittest.skipIf(sys.platform == "win32",
                      "Windows has no group or other permission bits")
     def test_a_new_file_is_readable_beyond_its_owner(self):
-        from hebrewscribe.outputs import write_atomic
+        from hebrewscribe.core.outputs import write_atomic
 
         out = self._dir() / "interview.txt"
         write_atomic(out, "new")
@@ -1193,7 +1193,7 @@ class TestRetryRefreshesTheCountsItChanged(unittest.TestCase):
     there contradicting the rows beside it."""
 
     def _app(self, statuses):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
 
         class _App:
             _requeue_cancelled = TranscriberApp._requeue_cancelled
@@ -1247,7 +1247,7 @@ class _StartupSource(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import ast
-        source = Path(__file__).resolve().parent.parent / "hebrewscribe" / "app.py"
+        source = Path(__file__).resolve().parent.parent.parent / "hebrewscribe" / "ui" / "app.py"
         cls.tree = ast.parse(source.read_text(encoding="utf-8"))
         cls.ast = ast
         cls.init = cls._function(cls.tree, "TranscriberApp", "__init__")
@@ -1343,7 +1343,7 @@ class TestBackendListing(unittest.TestCase):
 
     @contextlib.contextmanager
     def _probe(self):
-        from hebrewscribe import app as app_module
+        from hebrewscribe.ui import app as app_module
         original = app_module.is_package_installed
         app_module.is_package_installed = lambda name: name in self._present
         try:
@@ -1352,7 +1352,7 @@ class TestBackendListing(unittest.TestCase):
             app_module.is_package_installed = original
 
     def _run(self, app):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
         with self._probe():
             TranscriberApp._populate_backends(app)
 
@@ -1381,7 +1381,7 @@ class TestTheDeviceIsReadOffTheMainThread(unittest.TestCase):
     """Naming the device imports torch, which the window must not wait for."""
 
     def test_the_probe_reports_back_on_the_event_queue(self):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
         app = types.SimpleNamespace(posted=[])
         app.post_event = lambda kind, **payload: app.posted.append(kind)
         started = []
@@ -1392,7 +1392,7 @@ class TestTheDeviceIsReadOffTheMainThread(unittest.TestCase):
             started.append(thread)
             return thread
 
-        with patch("hebrewscribe.app.threading.Thread", _record):
+        with patch("hebrewscribe.ui.app.threading.Thread", _record):
             TranscriberApp._start_device_detection(app)
         self.assertEqual(len(started), 1)
         self.assertTrue(started[0].daemon, "the probe would outlive the window")
@@ -1402,7 +1402,7 @@ class TestTheDeviceIsReadOffTheMainThread(unittest.TestCase):
 
     def test_the_answer_is_composed_when_that_event_arrives(self):
         import ast
-        source = Path(__file__).resolve().parent.parent / "hebrewscribe" / "app.py"
+        source = Path(__file__).resolve().parent.parent.parent / "hebrewscribe" / "ui" / "app.py"
         handler = _StartupSource._function(
             ast.parse(source.read_text(encoding="utf-8")),
             "TranscriberApp", "_handle_event")

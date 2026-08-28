@@ -8,8 +8,8 @@ Reset to recommended.
 
 import unittest
 
-from hebrewscribe.app import TranscriberApp
-from hebrewscribe.utils import OUTPUT_FORMATS
+from hebrewscribe.ui.app import TranscriberApp
+from hebrewscribe.core.utils import OUTPUT_FORMATS
 
 
 class _FakeVar:

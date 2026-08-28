@@ -7,9 +7,9 @@ TranscriberApp method reads (established pattern of test_app_incremental.py).
 
 import pytest
 
-import hebrewscribe.app as app_mod
-from hebrewscribe.app import TranscriberApp
-from hebrewscribe.utils import load_json, save_json
+import hebrewscribe.ui.app as app_mod
+from hebrewscribe.ui.app import TranscriberApp
+from hebrewscribe.core.utils import load_json, save_json
 
 
 class _FakeVar:
@@ -410,7 +410,7 @@ class TestStreamedPreviewHandler:
         back into spaces. Everything else — labels, turn order, blank-line
         separation — must match exactly.
         """
-        from hebrewscribe.outputs import format_speaker_transcript
+        from hebrewscribe.core.outputs import format_speaker_transcript
 
         segments = [
             {"start": 0.0, "end": 1.0, "text": "שלום", "speaker": "S0"},
@@ -539,7 +539,7 @@ class TestASavedSpeakerCountSurvives:
 
     @staticmethod
     def _within(value):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
         return TranscriberApp._speakers_within_menu(value)
 
     def test_a_count_the_menu_lists_is_kept(self):
@@ -561,7 +561,7 @@ class TestASavedSpeakerCountSurvives:
         assert self._within(0) == "0"
 
     def test_the_sentence_and_the_value_agree_out_of_range(self):
-        from hebrewscribe.app import TranscriberApp
+        from hebrewscribe.ui.app import TranscriberApp
 
         class _App:
             _speakers_phrase = TranscriberApp._speakers_phrase

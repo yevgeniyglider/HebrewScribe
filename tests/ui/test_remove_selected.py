@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.test_app_reorder import MockTreeview
+from tests.ui.test_app_reorder import MockTreeview
 
 
 # ---------------------------------------------------------------------------
@@ -182,7 +182,7 @@ class RemoveHarness:
 
 
 # Bind the real method
-from hebrewscribe.app import TranscriberApp
+from hebrewscribe.ui.app import TranscriberApp
 
 RemoveHarness.remove_selected_files = TranscriberApp.remove_selected_files
 RemoveHarness._count_by_status = TranscriberApp._count_by_status
@@ -543,7 +543,7 @@ def test_retry_failed_midrun_keeps_the_error_text():
     are destructive: re-queueing rewrites the status map the running worker
     reads, and clearing file_errors discards the failure text for good.
     """
-    from hebrewscribe.app import TranscriberApp
+    from hebrewscribe.ui.app import TranscriberApp
 
     h = RemoveHarness(["a.wav"], statuses={"a.wav": "Failed"})
     h.file_errors["a.wav"] = "no audio stream"
@@ -553,7 +553,7 @@ def test_retry_failed_midrun_keeps_the_error_text():
     shown = []
     h.start_transcription = lambda: shown.append("started")
 
-    with patch("hebrewscribe.app.messagebox.showinfo",
+    with patch("hebrewscribe.ui.app.messagebox.showinfo",
                side_effect=lambda t, m, **k: shown.append(t)):
         TranscriberApp._retry_failed(h)
 
@@ -563,7 +563,7 @@ def test_retry_failed_midrun_keeps_the_error_text():
 
 
 def test_retry_failed_when_idle_still_works():
-    from hebrewscribe.app import TranscriberApp
+    from hebrewscribe.ui.app import TranscriberApp
 
     h = RemoveHarness(["a.wav"], statuses={"a.wav": "Failed"})
     h.file_errors["a.wav"] = "boom"
@@ -571,7 +571,7 @@ def test_retry_failed_when_idle_still_works():
     h.start_transcription = lambda **kw: started.append(kw)
     h.set_tree_row = lambda path, **kw: None
 
-    with patch("hebrewscribe.app.messagebox.showinfo"):
+    with patch("hebrewscribe.ui.app.messagebox.showinfo"):
         TranscriberApp._retry_failed(h)
 
     assert started == [{"retry_failed": True}]
@@ -581,7 +581,7 @@ def test_retry_leaves_the_reason_readable_until_the_run_starts():
     """Retry asks the run to reset the rows, rather than resetting them
     itself. A Start that stops at the settings would otherwise already have
     thrown away the status and the message saying what went wrong."""
-    from hebrewscribe.app import TranscriberApp
+    from hebrewscribe.ui.app import TranscriberApp
 
     h = RemoveHarness(["a.wav"], statuses={"a.wav": "Failed"})
     h.file_errors["a.wav"] = "no audio stream"
@@ -589,7 +589,7 @@ def test_retry_leaves_the_reason_readable_until_the_run_starts():
     h.start_transcription = lambda **kw: None      # validation refused the run
     h.set_tree_row = lambda path, **kw: rows.append((path, kw))
 
-    with patch("hebrewscribe.app.messagebox.showinfo"):
+    with patch("hebrewscribe.ui.app.messagebox.showinfo"):
         TranscriberApp._retry_failed(h)
 
     assert h.file_errors["a.wav"] == "no audio stream"
@@ -609,7 +609,7 @@ def test_waiting_files_are_removable_mid_run():
     h = RemoveHarness(["a.wav", "b.wav", "c.wav"])
     _running_on(h, "a.wav")
     h.select(["b.wav", "c.wav"])
-    with patch("hebrewscribe.app.messagebox.showinfo"):
+    with patch("hebrewscribe.ui.app.messagebox.showinfo"):
         h.remove_selected_files()
     assert h.file_paths == ["a.wav"]
 
@@ -619,7 +619,7 @@ def test_the_active_row_alone_is_refused():
     _running_on(h, "a.wav")
     h.select(["a.wav"])
     shown = []
-    with patch("hebrewscribe.app.messagebox.showinfo",
+    with patch("hebrewscribe.ui.app.messagebox.showinfo",
                side_effect=lambda t, m, **k: shown.append((t, m))):
         h.remove_selected_files()
     assert h.file_paths == ["a.wav", "b.wav"], "the running file was removed"
@@ -631,7 +631,7 @@ def test_mixed_selection_removes_the_rest_and_keeps_the_active_row():
     h = RemoveHarness(["a.wav", "b.wav", "c.wav"])
     _running_on(h, "b.wav")
     h.select(["a.wav", "b.wav", "c.wav"])
-    with patch("hebrewscribe.app.messagebox.showinfo"):
+    with patch("hebrewscribe.ui.app.messagebox.showinfo"):
         h.remove_selected_files()
     assert h.file_paths == ["b.wav"]
     assert any("Kept" in m and "b.wav" in m for m in h._log_messages)
@@ -643,7 +643,7 @@ def test_no_row_is_protected_when_idle():
     h.worker_thread = None
     h._current_file_path = "a.wav"
     h.select(["a.wav"])
-    with patch("hebrewscribe.app.messagebox.showinfo"):
+    with patch("hebrewscribe.ui.app.messagebox.showinfo"):
         h.remove_selected_files()
     assert h.file_paths == ["b.wav"]
 
@@ -652,7 +652,7 @@ def test_removing_a_failed_row_takes_its_error_with_it():
     """file_errors drives the "Retry failed" bar. An entry left behind by a
     removed row kept that bar on screen after a later run in which nothing
     failed."""
-    from hebrewscribe.app import TranscriberApp
+    from hebrewscribe.ui.app import TranscriberApp
 
     h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "Failed",
                                                     "b.wav": "Done"})
@@ -666,7 +666,7 @@ def test_removing_a_failed_row_takes_its_error_with_it():
 
 
 def test_removing_a_clean_row_leaves_other_errors_alone():
-    from hebrewscribe.app import TranscriberApp
+    from hebrewscribe.ui.app import TranscriberApp
 
     h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "Failed",
                                                     "b.wav": "Done"})
@@ -681,7 +681,7 @@ def test_removing_a_clean_row_leaves_other_errors_alone():
 def test_removing_the_last_failed_row_takes_the_retry_bar_with_it():
     """The bar is driven by file_errors. Emptying that map without asking the
     bar again left "Retry failed" on screen with nothing to retry."""
-    from hebrewscribe.app import TranscriberApp
+    from hebrewscribe.ui.app import TranscriberApp
 
     h = RemoveHarness(["a.wav"], statuses={"a.wav": "Failed"})
     h.file_errors["a.wav"] = "no audio stream"
@@ -693,7 +693,7 @@ def test_removing_the_last_failed_row_takes_the_retry_bar_with_it():
 
 
 def test_removing_one_of_two_failures_keeps_the_bar():
-    from hebrewscribe.app import TranscriberApp
+    from hebrewscribe.ui.app import TranscriberApp
 
     h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "Failed",
                                                     "b.wav": "Failed"})
@@ -725,7 +725,7 @@ def test_a_file_the_worker_has_taken_is_refused_before_its_row_catches_up():
     _handed_to_the_worker(h, "a.wav")
     h.select(["a.wav"])
     shown = []
-    with patch("hebrewscribe.app.messagebox.showinfo",
+    with patch("hebrewscribe.ui.app.messagebox.showinfo",
                side_effect=lambda t, m, **k: shown.append((t, m))):
         h.remove_selected_files()
     assert h.file_paths == ["a.wav", "b.wav"], "the claimed file was removed"
@@ -741,7 +741,7 @@ def test_the_next_file_is_refused_while_the_run_is_still_on_the_previous_one():
     h._current_file_path = "a.wav"
     assert TranscriberApp.next_file(h) == "b.wav"
     h.select(["b.wav"])
-    with patch("hebrewscribe.app.messagebox.showinfo"):
+    with patch("hebrewscribe.ui.app.messagebox.showinfo"):
         h.remove_selected_files()
     assert h.file_paths == ["a.wav", "b.wav", "c.wav"]
 
@@ -750,7 +750,7 @@ def test_waiting_files_stay_removable_while_another_is_claimed():
     h = RemoveHarness(["a.wav", "b.wav", "c.wav"])
     _handed_to_the_worker(h, "a.wav")
     h.select(["b.wav", "c.wav"])
-    with patch("hebrewscribe.app.messagebox.showinfo"):
+    with patch("hebrewscribe.ui.app.messagebox.showinfo"):
         h.remove_selected_files()
     assert h.file_paths == ["a.wav"]
 
@@ -763,7 +763,7 @@ def test_a_claimed_file_keeps_the_row_its_failure_will_need():
     h = RemoveHarness(["a.wav", "b.wav"])
     _handed_to_the_worker(h, "a.wav")
     h.select(["a.wav"])
-    with patch("hebrewscribe.app.messagebox.showinfo"):
+    with patch("hebrewscribe.ui.app.messagebox.showinfo"):
         h.remove_selected_files()
     # What the file_failed handler does when the worker reports the failure
     # of the file it was holding.
@@ -776,7 +776,7 @@ def test_removing_a_failed_row_takes_its_error_with_it():
     """file_errors drives the "Retry failed" bar. An entry left behind by a
     removed row kept that bar on screen after a later run in which nothing
     failed."""
-    from hebrewscribe.app import TranscriberApp
+    from hebrewscribe.ui.app import TranscriberApp
 
     h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "Failed",
                                                     "b.wav": "Done"})
@@ -790,7 +790,7 @@ def test_removing_a_failed_row_takes_its_error_with_it():
 
 
 def test_removing_a_clean_row_leaves_other_errors_alone():
-    from hebrewscribe.app import TranscriberApp
+    from hebrewscribe.ui.app import TranscriberApp
 
     h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "Failed",
                                                     "b.wav": "Done"})
@@ -805,7 +805,7 @@ def test_removing_a_clean_row_leaves_other_errors_alone():
 def test_removing_the_last_failed_row_takes_the_retry_bar_with_it():
     """The bar is driven by file_errors. Emptying that map without asking the
     bar again left "Retry failed" on screen with nothing to retry."""
-    from hebrewscribe.app import TranscriberApp
+    from hebrewscribe.ui.app import TranscriberApp
 
     h = RemoveHarness(["a.wav"], statuses={"a.wav": "Failed"})
     h.file_errors["a.wav"] = "no audio stream"
@@ -817,7 +817,7 @@ def test_removing_the_last_failed_row_takes_the_retry_bar_with_it():
 
 
 def test_removing_one_of_two_failures_keeps_the_bar():
-    from hebrewscribe.app import TranscriberApp
+    from hebrewscribe.ui.app import TranscriberApp
 
     h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "Failed",
                                                     "b.wav": "Failed"})

@@ -9,14 +9,14 @@ from unittest.mock import patch
 
 from tests.helpers import NEEDS_SYMLINKS, SYMLINKS_AVAILABLE
 
-from hebrewscribe.models import (
+from hebrewscribe.core.models import (
     _dir_size_gb, _looks_like_ct2_model_dir, detect_openai_cached_models,
     detect_faster_whisper_local_models, dir_size_bytes, format_gb,
     friendly_label, get_cache_dirs, model_lang, superseded_by,
     FASTER_WHISPER_MODELS, KNOWN_MODELS, MODEL_SIZES, RECOMMENDED_MODEL,
     SUPERSEDED_MODELS, faster_whisper_repo, OPENAI_MODELS,
 )
-from hebrewscribe.utils import is_package_available
+from hebrewscribe.core.utils import is_package_available
 
 
 HEBREW_MODEL = "ivrit-ai/whisper-large-v3-turbo-ct2"
@@ -323,7 +323,7 @@ class TestGetCacheDirs(unittest.TestCase):
 
     def test_hub_cache_root_restores_recovery_for_a_local_path(self):
         """A local path under HF_HUB_CACHE resolves to its repository directory."""
-        from hebrewscribe.worker import _find_hf_cache_dir
+        from hebrewscribe.core.worker import _find_hf_cache_dir
         with tempfile.TemporaryDirectory() as hub:
             snap = Path(hub) / "models--org--name" / "snapshots" / "abc123"
             snap.mkdir(parents=True)

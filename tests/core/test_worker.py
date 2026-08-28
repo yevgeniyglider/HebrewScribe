@@ -12,7 +12,7 @@ from tests.helpers import (
     MockApp, NEEDS_SYMLINKS, SYMLINKS_AVAILABLE, fake_cuda_torch,
 )
 
-from hebrewscribe.worker import (
+from hebrewscribe.core.worker import (
     RunOptions, run_transcription_worker,
     _validate_opts, _emit_progress, _normalize_segment,
     _completion_progress, _auto_batch_size, _get_batched_pipeline,
@@ -24,8 +24,8 @@ from hebrewscribe.worker import (
 )
 
 
-WORKER_MODULE = "hebrewscribe.worker"
-DIARIZE_MODULE = "hebrewscribe.diarize"
+WORKER_MODULE = "hebrewscribe.core.worker"
+DIARIZE_MODULE = "hebrewscribe.core.diarize"
 
 _FAKE_RESULT = {
     "text": "transcribed text",
@@ -975,10 +975,10 @@ class TestPurgeAndReloadRespectsLocks(unittest.TestCase):
             target = snap / "model.bin"
             host = MagicMock()
             with patch("builtins.open", _deny_open(target)), \
-                 patch("hebrewscribe.worker._find_hf_cache_dir",
+                 patch("hebrewscribe.core.worker._find_hf_cache_dir",
                        return_value=cache), \
-                 patch("hebrewscribe.worker.shutil.rmtree") as rmtree, \
-                 patch("hebrewscribe.worker.load_model") as fake_load:
+                 patch("hebrewscribe.core.worker.shutil.rmtree") as rmtree, \
+                 patch("hebrewscribe.core.worker.load_model") as fake_load:
                 with self.assertRaises(RuntimeError) as ctx:
                     _purge_and_reload(host, self._opts())
 
@@ -1013,10 +1013,10 @@ class TestPurgeAndReloadRespectsLocks(unittest.TestCase):
             target.write_bytes(b"x" * (11 * 1024 * 1024))
             host = MagicMock()
             with patch("builtins.open", _deny_open(target)), \
-                 patch("hebrewscribe.worker._find_hf_cache_dir",
+                 patch("hebrewscribe.core.worker._find_hf_cache_dir",
                        return_value=cache), \
-                 patch("hebrewscribe.worker.shutil.rmtree") as rmtree, \
-                 patch("hebrewscribe.worker.load_model") as fake_load:
+                 patch("hebrewscribe.core.worker.shutil.rmtree") as rmtree, \
+                 patch("hebrewscribe.core.worker.load_model") as fake_load:
                 with self.assertRaises(RuntimeError):
                     _purge_and_reload(host, self._opts())
 
@@ -1029,10 +1029,10 @@ class TestPurgeAndReloadRespectsLocks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             cache, _ = _make_hf_cache(tmpdir)
             host = MagicMock()
-            with patch("hebrewscribe.worker._find_hf_cache_dir",
+            with patch("hebrewscribe.core.worker._find_hf_cache_dir",
                        return_value=cache), \
-                 patch("hebrewscribe.worker.shutil.rmtree") as rmtree, \
-                 patch("hebrewscribe.worker.load_model",
+                 patch("hebrewscribe.core.worker.shutil.rmtree") as rmtree, \
+                 patch("hebrewscribe.core.worker.load_model",
                        return_value=("model", "cpu")) as fake_load:
                 model, device = _purge_and_reload(host, self._opts())
 
@@ -1055,9 +1055,9 @@ class TestPurgeAndReloadRespectsLocks(unittest.TestCase):
             stale_bin.write_bytes(b"x" * (11 * 1024 * 1024))
             host = MagicMock()
             with patch("builtins.open", _deny_open(stale_bin)), \
-                 patch("hebrewscribe.worker._find_hf_cache_dir",
+                 patch("hebrewscribe.core.worker._find_hf_cache_dir",
                        return_value=cache), \
-                 patch("hebrewscribe.worker.shutil.rmtree") as rmtree:
+                 patch("hebrewscribe.core.worker.shutil.rmtree") as rmtree:
                 with self.assertRaises(RuntimeError):
                     _purge_and_reload(host, self._opts())
             rmtree.assert_not_called()
@@ -1070,14 +1070,14 @@ class TestFindHfCacheDir(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             cache_dir = Path(tmpdir) / "models--ivrit-ai--whisper-large-v3-ct2"
             cache_dir.mkdir()
-            with patch("hebrewscribe.models.get_cache_dirs",
+            with patch("hebrewscribe.core.models.get_cache_dirs",
                        return_value=[Path(tmpdir)]):
                 result = _find_hf_cache_dir("ivrit-ai/whisper-large-v3-ct2")
             self.assertEqual(result, cache_dir)
 
     def test_hub_id_not_found(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            with patch("hebrewscribe.models.get_cache_dirs",
+            with patch("hebrewscribe.core.models.get_cache_dirs",
                        return_value=[Path(tmpdir)]):
                 result = _find_hf_cache_dir("ivrit-ai/whisper-large-v3-ct2")
             self.assertIsNone(result)
@@ -1087,7 +1087,7 @@ class TestFindHfCacheDir(unittest.TestCase):
             model_dir = (Path(tmpdir) / "models--org--name" /
                          "snapshots" / "abc123")
             model_dir.mkdir(parents=True)
-            with patch("hebrewscribe.models.get_cache_dirs",
+            with patch("hebrewscribe.core.models.get_cache_dirs",
                        return_value=[Path(tmpdir)]):
                 result = _find_hf_cache_dir(str(model_dir))
             self.assertIsNotNone(result)
@@ -1107,7 +1107,7 @@ class TestFindHfCacheDir(unittest.TestCase):
                 tempfile.TemporaryDirectory() as cache_root:
             model_dir = Path(tmpdir) / "models--archive" / "my-model"
             model_dir.mkdir(parents=True)
-            with patch("hebrewscribe.models.get_cache_dirs",
+            with patch("hebrewscribe.core.models.get_cache_dirs",
                        return_value=[Path(cache_root)]):
                 result = _find_hf_cache_dir(str(model_dir))
             self.assertIsNone(result)
@@ -1121,7 +1121,7 @@ class TestFindHfCacheDir(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             nested = Path(tmpdir) / "backups" / "models--org--name"
             nested.mkdir(parents=True)
-            with patch("hebrewscribe.models.get_cache_dirs",
+            with patch("hebrewscribe.core.models.get_cache_dirs",
                        return_value=[Path(tmpdir)]):
                 result = _find_hf_cache_dir(str(nested / "snapshots" / "abc"))
             self.assertIsNone(result)
@@ -1138,7 +1138,7 @@ class TestFindHfCacheDir(unittest.TestCase):
             cache, snap = _make_hf_cache(real_root, with_model_bin=False)
             link_root = Path(link_parent) / "hub"
             link_root.symlink_to(real_root, target_is_directory=True)
-            with patch("hebrewscribe.models.get_cache_dirs",
+            with patch("hebrewscribe.core.models.get_cache_dirs",
                        return_value=[link_root]):
                 result = _find_hf_cache_dir(str(snap))
             self.assertEqual(result, cache)
@@ -1151,7 +1151,7 @@ class TestCachedModelDir(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             cache_dir = Path(tmpdir) / "models--ivrit-ai--whisper-large-v3-ct2"
             cache_dir.mkdir()
-            with patch("hebrewscribe.models.get_cache_dirs",
+            with patch("hebrewscribe.core.models.get_cache_dirs",
                        return_value=[Path(tmpdir)]):
                 self.assertEqual(
                     cached_model_dir("ivrit-ai/whisper-large-v3-ct2"),
@@ -1159,7 +1159,7 @@ class TestCachedModelDir(unittest.TestCase):
 
     def test_reports_nothing_when_the_model_is_absent(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            with patch("hebrewscribe.models.get_cache_dirs",
+            with patch("hebrewscribe.core.models.get_cache_dirs",
                        return_value=[Path(tmpdir)]):
                 self.assertIsNone(
                     cached_model_dir("ivrit-ai/whisper-large-v3-ct2"))
@@ -1195,7 +1195,7 @@ class TestDeleteCachedModel(unittest.TestCase):
     def test_removes_the_repository_directory_and_reports_bytes(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             cache_dir, _snapshot = self._cache(tmpdir, 4096)
-            with patch("hebrewscribe.models.get_cache_dirs",
+            with patch("hebrewscribe.core.models.get_cache_dirs",
                        return_value=[Path(tmpdir)]):
                 freed = delete_cached_model("ivrit-ai/whisper-large-v3-ct2")
             self.assertEqual(freed, 4096)
@@ -1213,7 +1213,7 @@ class TestDeleteCachedModel(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             cache_dir, snapshot = self._cache(tmpdir, 8192, link=True)
             self.assertTrue((snapshot / "model.bin").is_symlink())
-            with patch("hebrewscribe.models.get_cache_dirs",
+            with patch("hebrewscribe.core.models.get_cache_dirs",
                        return_value=[Path(tmpdir)]):
                 freed = delete_cached_model("ivrit-ai/whisper-large-v3-ct2")
             self.assertEqual(freed, 8192)
@@ -1223,9 +1223,9 @@ class TestDeleteCachedModel(unittest.TestCase):
         """Zero bytes, not None: the removal happened, only the size is unknown."""
         with tempfile.TemporaryDirectory() as tmpdir:
             cache_dir, _snapshot = self._cache(tmpdir, 4096)
-            with patch("hebrewscribe.models.get_cache_dirs",
+            with patch("hebrewscribe.core.models.get_cache_dirs",
                        return_value=[Path(tmpdir)]), \
-                 patch("hebrewscribe.models.dir_size_bytes", return_value=None):
+                 patch("hebrewscribe.core.models.dir_size_bytes", return_value=None):
                 freed = delete_cached_model("ivrit-ai/whisper-large-v3-ct2")
             self.assertEqual(freed, 0)
             self.assertFalse(cache_dir.exists())
@@ -1234,7 +1234,7 @@ class TestDeleteCachedModel(unittest.TestCase):
         """A locked file is ordinary; the caller must not claim freed space."""
         with tempfile.TemporaryDirectory() as tmpdir:
             cache_dir, _snapshot = self._cache(tmpdir, 4096)
-            with patch("hebrewscribe.models.get_cache_dirs",
+            with patch("hebrewscribe.core.models.get_cache_dirs",
                        return_value=[Path(tmpdir)]), \
                  patch(f"{WORKER_MODULE}.shutil.rmtree"):
                 freed = delete_cached_model("ivrit-ai/whisper-large-v3-ct2")
@@ -1552,7 +1552,7 @@ class TestWorkerDiarization(unittest.TestCase):
     """Diarization integration: RunOptions, kwargs gating, flow, degrade paths."""
 
     def _diarize_patches(self, **overrides):
-        """Patches on hebrewscribe.diarize used by the worker's lazy imports."""
+        """Patches on hebrewscribe.core.diarize used by the worker's lazy imports."""
         from types import SimpleNamespace
         turns = [{"start": 0.0, "end": 1.0, "speaker": "SPEAKER_00"}]
         defaults = {
@@ -1607,7 +1607,7 @@ class TestWorkerDiarization(unittest.TestCase):
         self.assertNotIn("words", _normalize_segment(seg_no_words))
 
     def test_transcribe_faster_word_timestamps_only_when_diarizing(self):
-        from hebrewscribe.worker import transcribe_faster
+        from hebrewscribe.core.worker import transcribe_faster
         for diarize_on in (False, True):
             with tempfile.TemporaryDirectory() as tmpdir:
                 opts = _make_opts(tmpdir)
@@ -1690,7 +1690,7 @@ class TestWorkerDiarization(unittest.TestCase):
         """Cancel during the batch-start weights download must cancel the
         whole run (the DiarizationCancelled -> CancelledByUser conversion in
         the pipeline-load block), never degrade into a label-less batch."""
-        from hebrewscribe.diarize import DiarizationCancelled
+        from hebrewscribe.core.diarize import DiarizationCancelled
         with tempfile.TemporaryDirectory() as tmpdir:
             opts = _make_opts(tmpdir, formats=["txt"])
             opts.diarize = True
@@ -1751,7 +1751,7 @@ class TestWorkerDiarization(unittest.TestCase):
             self.assertEqual(done["failed_count"], 0)
 
     def test_cancel_mid_diarize(self):
-        from hebrewscribe.diarize import DiarizationCancelled
+        from hebrewscribe.core.diarize import DiarizationCancelled
         with tempfile.TemporaryDirectory() as tmpdir:
             opts = _make_opts(tmpdir, formats=["txt"])
             opts.diarize = True
@@ -1810,7 +1810,7 @@ class TestWorkerDiarization(unittest.TestCase):
     def test_diarize_progress_events_omit_audio_seconds(self):
         """Diarize-phase current_progress must not carry processed/total
         seconds (would double-count batch audio in the GUI's ETA)."""
-        from hebrewscribe.diarize import diarize_waveform
+        from hebrewscribe.core.diarize import diarize_waveform
 
         class _FakePipeline:
             def __call__(self, waveform, num_speakers=None, hook=None):
@@ -1831,7 +1831,7 @@ class TestWorkerDiarization(unittest.TestCase):
         self.assertEqual(prog[0]["row_status"], "Running")
 
     def test_diarize_num_speakers_zero_maps_to_none(self):
-        from hebrewscribe.diarize import diarize_waveform
+        from hebrewscribe.core.diarize import diarize_waveform
         seen = {}
 
         class _FakePipeline:
@@ -1871,7 +1871,7 @@ class TestStreamedSpeakerPreview(unittest.TestCase):
         ]
 
     def _transcribe(self, opts, app, preview=None):
-        from hebrewscribe.worker import transcribe_faster
+        from hebrewscribe.core.worker import transcribe_faster
 
         def fake_transcribe(path, **kwargs):
             info = types.SimpleNamespace(duration=4.0, language="he",
@@ -1904,7 +1904,7 @@ class TestStreamedSpeakerPreview(unittest.TestCase):
         return "\n\n".join(" ".join(par) for par in paragraphs)
 
     def _run_labeled(self):
-        from hebrewscribe.worker import _SpeakerPreview
+        from hebrewscribe.core.worker import _SpeakerPreview
 
         with tempfile.TemporaryDirectory() as tmpdir:
             opts = _make_opts(tmpdir)
@@ -1919,8 +1919,8 @@ class TestStreamedSpeakerPreview(unittest.TestCase):
         """The load-bearing guarantee: the preview events carry everything the
         .txt rendering needs, and rebuilding it from them alone reproduces what
         write_txt writes, character for character."""
-        from hebrewscribe.outputs import format_speaker_transcript
-        from hebrewscribe.worker import _apply_speakers
+        from hebrewscribe.core.outputs import format_speaker_transcript
+        from hebrewscribe.core.worker import _apply_speakers
 
         opts, app, result = self._run_labeled()
         _apply_speakers(MockApp(), result, self.TURNS, opts)
@@ -2008,7 +2008,7 @@ class TestStreamedSpeakerPreview(unittest.TestCase):
         number, or the pane would call speaker 2 "speaker 1" while the .txt
         disagrees.
         """
-        from hebrewscribe.worker import (_OPENAI_PREVIEW_SEGMENTS,
+        from hebrewscribe.core.worker import (_OPENAI_PREVIEW_SEGMENTS,
                                          _SpeakerPreview, transcribe_openai)
 
         # Two segments from the first speaker, then more than the preview
@@ -2049,7 +2049,7 @@ class TestStreamedSpeakerPreview(unittest.TestCase):
         screen still has to carry the label, or the pane reads as unlabelled
         text while the .txt for the same file is labelled.
         """
-        from hebrewscribe.worker import _SpeakerPreview
+        from hebrewscribe.core.worker import _SpeakerPreview
 
         opts = types.SimpleNamespace(language="he", task="transcribe",
                                      diarize=True, num_speakers=0)
@@ -2078,9 +2078,9 @@ class TestStreamedSpeakerPreview(unittest.TestCase):
         """build_speaker_map numbers a speaker's first appearance even on an
         empty segment, so the preview must too — otherwise the pane calls a
         speaker "דובר 1" while the file calls them "דובר 2"."""
-        from hebrewscribe.diarize import (assign_speakers_to_segments,
+        from hebrewscribe.core.diarize import (assign_speakers_to_segments,
                                           build_speaker_map)
-        from hebrewscribe.worker import _SpeakerPreview
+        from hebrewscribe.core.worker import _SpeakerPreview
 
         # The first turn's speaker appears first, but says nothing.
         segments = [
@@ -2109,7 +2109,7 @@ class TestStreamedSpeakerPreview(unittest.TestCase):
     def test_label_language_follows_the_detected_language(self):
         """A translate run produces English text and must not carry Hebrew
         labels, even though the audio language is Hebrew."""
-        from hebrewscribe.worker import _SpeakerPreview
+        from hebrewscribe.core.worker import _SpeakerPreview
 
         with tempfile.TemporaryDirectory() as tmpdir:
             opts = _make_opts(tmpdir)
@@ -2130,7 +2130,7 @@ class TestSelfTestDiarization(unittest.TestCase):
     def _run_selftest(self, dia_patches):
         from contextlib import ExitStack
 
-        from hebrewscribe.worker import run_selftest
+        from hebrewscribe.core.worker import run_selftest
         with ExitStack() as stack:
             # The backend-import check must pass regardless of what this
             # environment has installed; these tests exercise the speaker
@@ -2149,16 +2149,16 @@ class TestSelfTestDiarization(unittest.TestCase):
 
     def test_clean_skip_when_not_installed(self):
         result = self._run_selftest([
-            patch("hebrewscribe.diarize.is_diarization_available",
+            patch("hebrewscribe.core.diarize.is_diarization_available",
                   return_value=False)])
         self.assertTrue(result.passed)
         self.assertTrue(any("optional" in c for c in result.checks))
 
     def test_warn_when_weights_missing(self):
         result = self._run_selftest([
-            patch("hebrewscribe.diarize.is_diarization_available",
+            patch("hebrewscribe.core.diarize.is_diarization_available",
                   return_value=True),
-            patch("hebrewscribe.diarize.resolve_weights_dir",
+            patch("hebrewscribe.core.diarize.resolve_weights_dir",
                   return_value=None)])
         self.assertTrue(result.passed)
         self.assertTrue(any("download on first use" in c
@@ -2166,22 +2166,22 @@ class TestSelfTestDiarization(unittest.TestCase):
 
     def test_ok_when_weights_present_and_pipeline_loads(self):
         result = self._run_selftest([
-            patch("hebrewscribe.diarize.is_diarization_available",
+            patch("hebrewscribe.core.diarize.is_diarization_available",
                   return_value=True),
-            patch("hebrewscribe.diarize.resolve_weights_dir",
+            patch("hebrewscribe.core.diarize.resolve_weights_dir",
                   return_value=Path("/fake/weights")),
-            patch("hebrewscribe.diarize.load_diarization_pipeline",
+            patch("hebrewscribe.core.diarize.load_diarization_pipeline",
                   return_value=MagicMock())])
         self.assertTrue(result.passed)
         self.assertTrue(any("pipeline loads" in c for c in result.checks))
 
     def test_fail_when_pipeline_broken(self):
         result = self._run_selftest([
-            patch("hebrewscribe.diarize.is_diarization_available",
+            patch("hebrewscribe.core.diarize.is_diarization_available",
                   return_value=True),
-            patch("hebrewscribe.diarize.resolve_weights_dir",
+            patch("hebrewscribe.core.diarize.resolve_weights_dir",
                   return_value=Path("/fake/weights")),
-            patch("hebrewscribe.diarize.load_diarization_pipeline",
+            patch("hebrewscribe.core.diarize.load_diarization_pipeline",
                   side_effect=RuntimeError("broken install"))])
         self.assertFalse(result.passed)
         self.assertTrue(any("Speaker identification broken" in c
@@ -2204,7 +2204,7 @@ class TestWaitIfPausedCancel(unittest.TestCase):
     def test_pending_cancel_wins_over_resume(self):
         """A cancel requested while paused must take effect on resume,
         not after the next file has already started."""
-        from hebrewscribe.worker import wait_if_paused, CancelledByUser
+        from hebrewscribe.core.worker import wait_if_paused, CancelledByUser
         host = _PausedHost()
         with self.assertRaises(CancelledByUser):
             wait_if_paused(host)
@@ -2216,7 +2216,7 @@ class TestWaitIfPausedCancel(unittest.TestCase):
         Every caller breaks on stop_requested right after wait_if_paused
         returns, so swallowing the stop parks the run forever.
         """
-        from hebrewscribe.worker import wait_if_paused
+        from hebrewscribe.core.worker import wait_if_paused
         host = _PausedHost()
         host.cancel_requested = False
         host.pause_event.clear()      # paused
@@ -2238,7 +2238,7 @@ class TestValidateAudioFileGate(unittest.TestCase):
     """
 
     def _validate(self, tmpdir):
-        from hebrewscribe.worker import validate_audio_file
+        from hebrewscribe.core.worker import validate_audio_file
         path = Path(tmpdir) / "clip.mp3"
         path.write_bytes(b"x" * 4096)
         return validate_audio_file, path
@@ -2293,7 +2293,7 @@ class TestWordTimestampsFollowTheSpeakerTurns:
 
     @staticmethod
     def _opts(**kw):
-        from hebrewscribe.worker import RunOptions
+        from hebrewscribe.core.worker import RunOptions
         base = dict(backend="faster-whisper", model_spec="m", output_dir=".",
                     language="he", task="transcribe", device="cpu",
                     compute_type="int8", beam_size=1, vad_filter=False,
@@ -2314,7 +2314,7 @@ class TestWordTimestampsFollowTheSpeakerTurns:
 
     def _run(self, host, **call_kw):
         from pathlib import Path
-        from hebrewscribe.worker import transcribe_faster
+        from hebrewscribe.core.worker import transcribe_faster
         seen = {}
         transcribe_faster(host, self._Model(seen), Path("a.wav"),
                           self._opts(), **call_kw)

@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_app_reorder import MockTreeview
-from hebrewscribe.app import TranscriberApp
+from tests.ui.test_app_reorder import MockTreeview
+from hebrewscribe.ui.app import TranscriberApp
 
 
 # ---------------------------------------------------------------------------

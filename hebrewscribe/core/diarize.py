@@ -41,13 +41,13 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional
 
-from hebrewscribe.utils import (PHASE_GROUPING_SPEAKERS,
+from hebrewscribe.core.utils import (PHASE_GROUPING_SPEAKERS,
                                 PHASE_IDENTIFYING_SPEAKERS, _bundled_bin,
                                 get_models_dir, is_package_available,
                                 run_command)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from hebrewscribe.worker import WorkerHost
+    from hebrewscribe.core.worker import WorkerHost
 
 logger = logging.getLogger("HebrewScribe")
 
@@ -393,7 +393,7 @@ def load_waveform(path: Path, host: Optional["WorkerHost"] = None) -> dict:
     if arr is None:
         on_poll = None
         if host is not None:
-            from hebrewscribe.worker import check_for_cancel, wait_if_paused
+            from hebrewscribe.core.worker import check_for_cancel, wait_if_paused
             check_for_cancel(host)
             wait_if_paused(host)
 
@@ -461,7 +461,7 @@ def diarize_waveform(pipeline, waveform: dict, host: "WorkerHost",
     """
     # Lazy import avoids a module-level cycle; worker is always loaded by the
     # time a diarization run exists.
-    from hebrewscribe.worker import wait_if_paused
+    from hebrewscribe.core.worker import wait_if_paused
 
     started = time.time()
     state = {"last_post": 0.0, "paused": 0.0}

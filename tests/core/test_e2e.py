@@ -21,9 +21,9 @@ import pytest
 
 from tests.helpers import MockApp
 
-from hebrewscribe.worker import RunOptions, run_transcription_worker
+from hebrewscribe.core.worker import RunOptions, run_transcription_worker
 
-FIXTURE_DIR = Path(__file__).parent / "fixtures"
+FIXTURE_DIR = Path(__file__).parent.parent / "fixtures"
 SPEECH_WAV = FIXTURE_DIR / "speech_6s.wav"
 
 # The smallest available faster-whisper model (~75 MB).
@@ -177,7 +177,7 @@ class TestEndToEndDiarization(unittest.TestCase):
     """
 
     def test_diarized_single_speaker_outputs(self):
-        from hebrewscribe.diarize import resolve_weights_dir
+        from hebrewscribe.core.diarize import resolve_weights_dir
         if resolve_weights_dir() is None:
             self.skipTest("diarization weights not present locally")
 

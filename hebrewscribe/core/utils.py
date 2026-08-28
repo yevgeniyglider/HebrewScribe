@@ -222,8 +222,9 @@ def _selftest_audio_path() -> Optional[Path]:
             if p.exists():
                 return p
         return None
-    # Running from source
-    src_root = Path(__file__).parent.parent
+    # Running from source: this file sits at hebrewscribe/core/utils.py, so
+    # the repository root is three levels up.
+    src_root = Path(__file__).parent.parent.parent
     p = src_root / "tests" / "fixtures" / filename
     return p if p.exists() else None
 

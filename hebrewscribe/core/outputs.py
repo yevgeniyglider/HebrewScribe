@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from hebrewscribe.utils import format_timestamp
+from hebrewscribe.core.utils import format_timestamp
 
 # A rename over a file another program is holding open is retried briefly
 # before the writer gives up on it; those holders release in milliseconds.

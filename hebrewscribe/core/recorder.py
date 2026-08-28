@@ -18,8 +18,8 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from hebrewscribe.utils import download_percent
-from hebrewscribe.worker import cuda_available
+from hebrewscribe.core.utils import download_percent
+from hebrewscribe.core.worker import cuda_available
 
 logger = logging.getLogger("HebrewScribe")
 
@@ -620,7 +620,7 @@ class LiveRecorder:
         if _is_hub_id:
             from huggingface_hub import snapshot_download
 
-            from hebrewscribe.worker import make_progress_tqdm
+            from hebrewscribe.core.worker import make_progress_tqdm
 
             self._event(kind="rec_status", message=f"Downloading model: {_spec}…")
 

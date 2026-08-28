@@ -1,4 +1,4 @@
-"""Tests for hebrewscribe.diarize — pure assignment logic and IO layer.
+"""Tests for hebrewscribe.core.diarize — pure assignment logic and IO layer.
 
 The assignment core is tested with faked turns/annotations (deterministic;
 no pyannote needed). IO tests patch urllib/subprocess; torch-dependent
@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from hebrewscribe import diarize
-from hebrewscribe.diarize import (
+from hebrewscribe.core import diarize
+from hebrewscribe.core.diarize import (
     DiarizationCancelled,
     DiarizationUnavailable,
     annotation_to_turns,
@@ -27,7 +27,7 @@ from hebrewscribe.diarize import (
     resolve_weights_dir,
     weights_complete,
 )
-from hebrewscribe.utils import (PHASE_GROUPING_SPEAKERS,
+from hebrewscribe.core.utils import (PHASE_GROUPING_SPEAKERS,
                                 PHASE_IDENTIFYING_SPEAKERS)
 from tests.helpers import MockApp
 
@@ -455,7 +455,7 @@ class TestDiarizeHookPause:
         assert "resumed" in kinds
 
     def test_hook_cancel_while_paused_raises(self):
-        from hebrewscribe.worker import CancelledByUser
+        from hebrewscribe.core.worker import CancelledByUser
 
         class _FakePipeline:
             def __call__(self, waveform, num_speakers=None, hook=None):
@@ -619,7 +619,7 @@ class TestLoadWaveformStopsEarly:
     cancelled stops both before the ffmpeg conversion and during it."""
 
     def test_the_wrong_rate_is_refused_before_the_frames_are_read(self, tmp_path):
-        from hebrewscribe import diarize as dz
+        from hebrewscribe.core import diarize as dz
         p = _write_wav(tmp_path / "a.wav", rate=44100, seconds=1)
         read = []
         real_open = dz.wave.open
@@ -648,7 +648,7 @@ class TestLoadWaveformStopsEarly:
         assert read == [], "the frames were decoded before the rate was checked"
 
     def test_the_right_rate_is_still_read(self, tmp_path):
-        from hebrewscribe import diarize as dz
+        from hebrewscribe.core import diarize as dz
         p = _write_wav(tmp_path / "b.wav", rate=16000, seconds=1)
         arr, rate = dz._read_wave_file(p)
         assert rate == 16000
@@ -657,8 +657,8 @@ class TestLoadWaveformStopsEarly:
     @pytest.mark.skipif(not _HAS_TORCH, reason="torch not installed")
     def test_a_cancel_is_answered_before_the_conversion(self, tmp_path,
                                                         monkeypatch):
-        from hebrewscribe import diarize as dz
-        from hebrewscribe.worker import CancelledByUser
+        from hebrewscribe.core import diarize as dz
+        from hebrewscribe.core.worker import CancelledByUser
         p = _write_wav(tmp_path / "c.wav", rate=44100, seconds=1)
 
         host = MockApp()
@@ -675,8 +675,8 @@ class TestLoadWaveformStopsEarly:
                                                      monkeypatch):
         # Cancel pressed a second into a multi-hour conversion must land
         # there, not once ffmpeg has finished with the file.
-        from hebrewscribe import diarize as dz
-        from hebrewscribe.worker import CancelledByUser
+        from hebrewscribe.core import diarize as dz
+        from hebrewscribe.core.worker import CancelledByUser
         p = _write_wav(tmp_path / "e.wav", rate=44100, seconds=1)
 
         host = MockApp()
@@ -698,7 +698,7 @@ class TestLoadWaveformStopsEarly:
     def test_without_a_host_it_still_converts(self, tmp_path, monkeypatch):
         # The pure-loading callers pass no host; the conversion still runs for
         # them, with nothing to ask about Cancel.
-        from hebrewscribe import diarize as dz
+        from hebrewscribe.core import diarize as dz
         p = _write_wav(tmp_path / "d.wav", rate=44100, seconds=1)
         polls = []
 

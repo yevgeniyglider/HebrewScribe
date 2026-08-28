@@ -100,16 +100,16 @@ except Exception:
 all_datas = (
     faster_datas + ct2_datas + tkdnd_datas + onnx_datas + _diar_datas
     + [("LICENSE", "."), ("THIRD-PARTY-LICENSES.md", "."), ("tests/fixtures/speech_6s.wav", "."), ("icon.ico", ".")]
-    + [("hebrewscribe/icons/*.png", "hebrewscribe/icons"), ("hebrewscribe/icon-64.png", "hebrewscribe")]
+    + [("hebrewscribe/ui/icons/*.png", "hebrewscribe/ui/icons"), ("hebrewscribe/ui/icon-64.png", "hebrewscribe/ui")]
 )
 all_binaries = (faster_binaries + ct2_binaries + tkdnd_binaries
                 + onnx_binaries + _diar_binaries)
 all_hiddenimports = (
     faster_hiddens + ct2_hiddens + tkdnd_hiddens + onnx_hiddens + _diar_hiddens
-    + ["hebrewscribe", "hebrewscribe.app", "hebrewscribe.utils",
-       "hebrewscribe.models", "hebrewscribe.worker", "hebrewscribe.outputs",
-       "hebrewscribe.power", "hebrewscribe.theme", "hebrewscribe.widgets",
-       "hebrewscribe.icons", "hebrewscribe.diarize"]
+    + ["hebrewscribe", "hebrewscribe.ui.app", "hebrewscribe.core.utils",
+       "hebrewscribe.core.models", "hebrewscribe.core.worker", "hebrewscribe.core.outputs",
+       "hebrewscribe.core.power", "hebrewscribe.ui.theme", "hebrewscribe.ui.widgets",
+       "hebrewscribe.ui.icons", "hebrewscribe.core.diarize"]
     + ["pyannote.audio.pipelines.speaker_diarization",
        "pyannote.audio.models.segmentation",
        "pyannote.audio.models.embedding",

@@ -35,7 +35,7 @@ diarization = ["pyannote.audio>=4,<5", "torch>=2.8", "torchaudio>=2.8", "numpy"]
 dev = ["pytest", "numpy", "tqdm"]
 
 [project.scripts]
-hebrewscribe = "hebrewscribe.app:main"
+hebrewscribe = "hebrewscribe.ui.app:main"
 
 [project.urls]
 Homepage = "https://yevgeniyglider.com/hebrewscribe"
@@ -46,6 +46,10 @@ version = {attr = "hebrewscribe.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["hebrewscribe*"]
+
+[tool.setuptools.package-data]
+"hebrewscribe.ui" = ["icon-64.png"]
+"hebrewscribe.ui.icons" = ["*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

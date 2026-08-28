@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 import pytest
 
-import hebrewscribe.app as app_mod
-from hebrewscribe.app import TranscriberApp
+import hebrewscribe.ui.app as app_mod
+from hebrewscribe.ui.app import TranscriberApp
 
 
 class _FakeWidget:
@@ -677,7 +677,7 @@ class TestDictationConfirmsFirstDownload:
             def start(self):
                 built["started"] = True
 
-        import hebrewscribe.recorder as rec_mod
+        import hebrewscribe.core.recorder as rec_mod
         with patch.object(rec_mod, "LiveRecorder", _FakeRecorder):
             app._start_recording()
 
@@ -713,7 +713,7 @@ class TestDictationConfirmsFirstDownload:
             def start(self):
                 built["started"] = True
 
-        import hebrewscribe.recorder as rec_mod
+        import hebrewscribe.core.recorder as rec_mod
         with patch.object(app_mod, "faster_whisper_repo",
                           return_value="Systran/faster-whisper-large-v3"), \
                 patch.object(rec_mod, "LiveRecorder", _FakeRecorder):

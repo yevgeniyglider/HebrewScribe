@@ -44,7 +44,7 @@ class _FakeStream:
 
 
 def _make_recorder(sink):
-    from hebrewscribe.recorder import LiveRecorder
+    from hebrewscribe.core.recorder import LiveRecorder
     return LiveRecorder(event_callback=sink, language="en",
                         model_spec="dummy", device="cpu", compute_type="int8")
 
@@ -148,7 +148,7 @@ def test_dictation_download_passes_a_progress_class():
     bar cannot be allowed to draw. Every download call supplies tqdm_class."""
     import sys
 
-    from hebrewscribe import recorder as R
+    from hebrewscribe.core import recorder as R
 
     captured = {}
 
@@ -196,7 +196,7 @@ def test_progress_class_reports_bytes_without_a_console():
     uses and never touch a stream."""
     import sys
 
-    from hebrewscribe.worker import make_progress_tqdm
+    from hebrewscribe.core.worker import make_progress_tqdm
 
     seen = []
     cls = make_progress_tqdm(lambda n, total, desc: seen.append((n, total, desc)))
@@ -224,7 +224,7 @@ def test_a_growing_byte_total_holds_the_percentage_back():
     counts each file\'s size into the total as that file\'s metadata arrives. A
     small file that registers and finishes first would otherwise be reported as
     the whole download, and the figure would fall back afterwards."""
-    from hebrewscribe.worker import make_progress_tqdm
+    from hebrewscribe.core.worker import make_progress_tqdm
 
     seen = []
     cls = make_progress_tqdm(lambda n, total, desc: seen.append((n, total, desc)))
@@ -241,7 +241,7 @@ def test_a_growing_byte_total_holds_the_percentage_back():
 
 def test_a_settled_byte_total_reports_again(monkeypatch):
     """The figure waits for the total to stand still; it is not given up on."""
-    from hebrewscribe import worker as W
+    from hebrewscribe.core import worker as W
 
     monkeypatch.setattr(W, "_TOTAL_SETTLE_SECONDS", 0.0)
     seen = []
@@ -266,7 +266,7 @@ def test_a_stalled_microphone_keeps_saying_so():
     to listen. It is repeated while it lasts, not announced once."""
     import time as _time
 
-    from hebrewscribe import recorder as R
+    from hebrewscribe.core import recorder as R
 
     sink = _EventSink()
     rec = _make_recorder(sink)
@@ -351,7 +351,7 @@ def test_a_brief_gap_is_not_a_stall():
 def test_a_recovered_microphone_can_be_reported_again():
     import time as _time
 
-    from hebrewscribe import recorder as R
+    from hebrewscribe.core import recorder as R
 
     sink = _EventSink()
     rec = _make_recorder(sink)
@@ -521,7 +521,7 @@ def test_a_clean_stop_reports_itself_finished():
 def test_the_permission_hint_names_this_platform():
     import sys as _sys
 
-    from hebrewscribe.recorder import privacy_settings_name
+    from hebrewscribe.core.recorder import privacy_settings_name
 
     name = privacy_settings_name()
     assert name
@@ -540,7 +540,7 @@ def test_the_progress_class_lets_a_download_failure_through():
     the model cache as if it were corrupt."""
     from tqdm.contrib.concurrent import thread_map
 
-    from hebrewscribe.worker import make_progress_tqdm
+    from hebrewscribe.core.worker import make_progress_tqdm
 
     def boom(x):
         if x == 3:
@@ -559,7 +559,7 @@ def test_the_progress_class_lets_a_download_failure_through():
 def test_the_progress_class_still_returns_the_good_path():
     from tqdm.contrib.concurrent import thread_map
 
-    from hebrewscribe.worker import make_progress_tqdm
+    from hebrewscribe.core.worker import make_progress_tqdm
 
     cls = make_progress_tqdm(lambda n, total, desc: None)
     assert thread_map(lambda x: x * 2, [1, 2, 3],
@@ -567,7 +567,7 @@ def test_the_progress_class_still_returns_the_good_path():
 
 
 def test_the_progress_class_wraps_a_plain_iterable():
-    from hebrewscribe.worker import make_progress_tqdm
+    from hebrewscribe.core.worker import make_progress_tqdm
     cls = make_progress_tqdm(lambda n, total, desc: None)
     assert list(cls(["a", "b", "c"], total=3)) == ["a", "b", "c"]
     assert list(cls(total=0)) == []

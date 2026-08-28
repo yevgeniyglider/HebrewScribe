@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from hebrewscribe.worker import RunOptions, CancelledByUser, write_outputs
-from hebrewscribe.utils import safe_stem
+from hebrewscribe.core.worker import RunOptions, CancelledByUser, write_outputs
+from hebrewscribe.core.utils import safe_stem
 
 
 class TestWriteJson(unittest.TestCase):
@@ -249,14 +249,14 @@ class TestSpeakerAwareWriters(unittest.TestCase):
     SPEAKERS = {"SPEAKER_00": "דובר 1", "SPEAKER_01": "דובר 2"}
 
     def test_write_txt_byte_identical_without_speakers(self):
-        from hebrewscribe.outputs import write_txt
+        from hebrewscribe.core.outputs import write_txt
         with tempfile.TemporaryDirectory() as tmpdir:
             p = Path(tmpdir) / "t.txt"
             write_txt(p, "  Hello world  ")
             self.assertEqual(p.read_text(encoding="utf-8"), "Hello world\n")
 
     def test_write_txt_turn_grouped_hebrew(self):
-        from hebrewscribe.outputs import write_txt
+        from hebrewscribe.core.outputs import write_txt
         with tempfile.TemporaryDirectory() as tmpdir:
             p = Path(tmpdir) / "t.txt"
             write_txt(p, "ignored full text", segments=self.SEGS,
@@ -265,7 +265,7 @@ class TestSpeakerAwareWriters(unittest.TestCase):
             self.assertEqual(p.read_text(encoding="utf-8"), expected)
 
     def test_write_txt_none_speaker_unlabeled_paragraph(self):
-        from hebrewscribe.outputs import write_txt
+        from hebrewscribe.core.outputs import write_txt
         segs = [
             {"start": 0.0, "end": 1.0, "text": "labeled",
              "speaker": "SPEAKER_00"},
@@ -281,7 +281,7 @@ class TestSpeakerAwareWriters(unittest.TestCase):
             self.assertNotIn("None", content)
 
     def test_write_srt_prefix_no_voice_tags(self):
-        from hebrewscribe.outputs import write_srt
+        from hebrewscribe.core.outputs import write_srt
         with tempfile.TemporaryDirectory() as tmpdir:
             p = Path(tmpdir) / "t.srt"
             write_srt(p, self.SEGS, speakers=self.SPEAKERS)
@@ -291,7 +291,7 @@ class TestSpeakerAwareWriters(unittest.TestCase):
             self.assertNotIn("<v", content)
 
     def test_write_srt_unchanged_without_speakers(self):
-        from hebrewscribe.outputs import write_srt
+        from hebrewscribe.core.outputs import write_srt
         segs = [{"start": 0.0, "end": 1.0, "text": "hi",
                  "speaker": "SPEAKER_00"}]
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -302,7 +302,7 @@ class TestSpeakerAwareWriters(unittest.TestCase):
             self.assertNotIn("Speaker", content)
 
     def test_write_json_speaker_fields_and_meta_map(self):
-        from hebrewscribe.outputs import write_json
+        from hebrewscribe.core.outputs import write_json
         result = {
             "text": "שלום וברכה תודה",
             "segments": self.SEGS,
@@ -322,7 +322,7 @@ class TestSpeakerAwareWriters(unittest.TestCase):
     def test_format_speaker_transcript_matches_txt_output(self):
         """The shared renderer IS the txt content (minus trailing newline) —
         the preview refresh and the file must never diverge."""
-        from hebrewscribe.outputs import format_speaker_transcript, write_txt
+        from hebrewscribe.core.outputs import format_speaker_transcript, write_txt
         rendered = format_speaker_transcript(self.SEGS, self.SPEAKERS)
         self.assertEqual(rendered, "דובר 1:\nשלום וברכה\n\nדובר 2:\nתודה")
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -331,11 +331,11 @@ class TestSpeakerAwareWriters(unittest.TestCase):
             self.assertEqual(p.read_text(encoding="utf-8"), rendered + "\n")
 
     def test_format_speaker_transcript_empty_segments(self):
-        from hebrewscribe.outputs import format_speaker_transcript
+        from hebrewscribe.core.outputs import format_speaker_transcript
         self.assertEqual(format_speaker_transcript([], self.SPEAKERS), "")
 
     def test_write_json_off_path_has_no_new_keys(self):
-        from hebrewscribe.outputs import write_json
+        from hebrewscribe.core.outputs import write_json
         result = {
             "text": "hi",
             "segments": [{"id": 0, "start": 0.0, "end": 1.0, "text": "hi"}],
@@ -382,7 +382,7 @@ class TestReplacingATranscriptIsAllOrNothing:
     @staticmethod
     def _fail_the_write(monkeypatch):
         """Make the write itself fail, the way a full disk does."""
-        from hebrewscribe import outputs
+        from hebrewscribe.core import outputs
 
         def _boom(fd):
             raise OSError(28, "No space left on device")
@@ -390,7 +390,7 @@ class TestReplacingATranscriptIsAllOrNothing:
         monkeypatch.setattr(outputs.os, "fsync", _boom)
 
     def test_a_failed_txt_write_leaves_the_old_one_intact(self, tmp_path, monkeypatch):
-        from hebrewscribe import outputs
+        from hebrewscribe.core import outputs
         f = self._existing(tmp_path)
         self._fail_the_write(monkeypatch)
         with pytest.raises(OSError):
@@ -398,7 +398,7 @@ class TestReplacingATranscriptIsAllOrNothing:
         assert f.read_text(encoding="utf-8") == self.OLD
 
     def test_a_failed_srt_write_leaves_the_old_one_intact(self, tmp_path, monkeypatch):
-        from hebrewscribe import outputs
+        from hebrewscribe.core import outputs
         f = self._existing(tmp_path, "a.srt")
         self._fail_the_write(monkeypatch)
         with pytest.raises(OSError):
@@ -406,7 +406,7 @@ class TestReplacingATranscriptIsAllOrNothing:
         assert f.read_text(encoding="utf-8") == self.OLD
 
     def test_a_failed_json_write_leaves_the_old_one_intact(self, tmp_path, monkeypatch):
-        from hebrewscribe import outputs
+        from hebrewscribe.core import outputs
         f = self._existing(tmp_path, "a.json")
         self._fail_the_write(monkeypatch)
         with pytest.raises(OSError):
@@ -415,7 +415,7 @@ class TestReplacingATranscriptIsAllOrNothing:
         assert f.read_text(encoding="utf-8") == self.OLD
 
     def test_a_failed_write_leaves_no_part_file_behind(self, tmp_path, monkeypatch):
-        from hebrewscribe import outputs
+        from hebrewscribe.core import outputs
         f = self._existing(tmp_path)
         self._fail_the_write(monkeypatch)
         with pytest.raises(OSError):
@@ -423,7 +423,7 @@ class TestReplacingATranscriptIsAllOrNothing:
         assert list(tmp_path.glob("*.part")) == []
 
     def test_a_successful_write_still_replaces(self, tmp_path):
-        from hebrewscribe import outputs
+        from hebrewscribe.core import outputs
         f = self._existing(tmp_path)
         outputs.write_txt(f, "the new transcript")
         assert f.read_text(encoding="utf-8") == "the new transcript\n"
@@ -432,7 +432,7 @@ class TestReplacingATranscriptIsAllOrNothing:
     def test_the_temporary_file_stays_in_the_destination_folder(self, tmp_path):
         # A rename across volumes is not atomic, so the part file must be a
         # sibling of the target rather than in the system temp directory.
-        from hebrewscribe import outputs
+        from hebrewscribe.core import outputs
         seen = {}
         real_mkstemp = outputs.tempfile.mkstemp
 
@@ -456,7 +456,7 @@ class TestADestinationHeldOpenIsStillWritten:
 
     @staticmethod
     def _refuse_rename(monkeypatch, calls):
-        from hebrewscribe import outputs
+        from hebrewscribe.core import outputs
 
         def _denied(src, dst):
             calls.append((src, dst))
@@ -466,7 +466,7 @@ class TestADestinationHeldOpenIsStillWritten:
         monkeypatch.setattr(outputs.time, "sleep", lambda s: None)
 
     def test_the_new_text_still_lands(self, tmp_path, monkeypatch):
-        from hebrewscribe import outputs
+        from hebrewscribe.core import outputs
         f = tmp_path / "held.txt"
         f.write_text("old\n", encoding="utf-8")
         self._refuse_rename(monkeypatch, [])
@@ -474,7 +474,7 @@ class TestADestinationHeldOpenIsStillWritten:
         assert f.read_text(encoding="utf-8") == "new\n"
 
     def test_the_rename_is_retried_before_giving_up(self, tmp_path, monkeypatch):
-        from hebrewscribe import outputs
+        from hebrewscribe.core import outputs
         f = tmp_path / "held.txt"
         f.write_text("old\n", encoding="utf-8")
         calls = []
@@ -483,7 +483,7 @@ class TestADestinationHeldOpenIsStillWritten:
         assert len(calls) == outputs._REPLACE_ATTEMPTS
 
     def test_a_holder_that_lets_go_needs_no_fallback(self, tmp_path, monkeypatch):
-        from hebrewscribe import outputs
+        from hebrewscribe.core import outputs
         f = tmp_path / "held.txt"
         f.write_text("old\n", encoding="utf-8")
         real_replace = outputs.os.replace
@@ -502,7 +502,7 @@ class TestADestinationHeldOpenIsStillWritten:
         assert state["n"] == 2
 
     def test_no_part_file_survives_the_fallback(self, tmp_path, monkeypatch):
-        from hebrewscribe import outputs
+        from hebrewscribe.core import outputs
         f = tmp_path / "held.txt"
         f.write_text("old\n", encoding="utf-8")
         self._refuse_rename(monkeypatch, [])
@@ -519,7 +519,7 @@ class TestAtomicWritingChangesNoBytes:
     SAMPLE = "line one\nline two\n\nשורה בעברית\n"
 
     def test_the_bytes_match_the_previous_writer(self, tmp_path):
-        from hebrewscribe.outputs import write_atomic
+        from hebrewscribe.core.outputs import write_atomic
         before = tmp_path / "before.txt"
         before.write_text(self.SAMPLE, encoding="utf-8")
         after = tmp_path / "after.txt"
@@ -527,7 +527,7 @@ class TestAtomicWritingChangesNoBytes:
         assert after.read_bytes() == before.read_bytes()
 
     def test_srt_bytes_match_too(self, tmp_path):
-        from hebrewscribe import outputs
+        from hebrewscribe.core import outputs
         segs = [{"start": 0.0, "end": 1.5, "text": "שלום"},
                 {"start": 1.5, "end": 3.0, "text": "עולם"}]
         p = tmp_path / "a.srt"
@@ -548,7 +548,7 @@ def _grant_create_only(monkeypatch, folder):
     away or deleted again — the permissions a share gives someone who is
     meant to add to it and never take from it.
     """
-    from hebrewscribe import outputs
+    from hebrewscribe.core import outputs
     real_unlink = Path.unlink
 
     def _denied_unlink(self, missing_ok=False):
@@ -567,7 +567,7 @@ def _grant_create_only(monkeypatch, folder):
 @pytest.fixture
 def forget_folders():
     """A folder judged in one test is not remembered into the next."""
-    from hebrewscribe import outputs
+    from hebrewscribe.core import outputs
     outputs._KEEPS_EVERY_FILE.clear()
     yield
     outputs._KEEPS_EVERY_FILE.clear()
@@ -580,7 +580,7 @@ class TestTheOutputFolderProbe:
     read-only share and a folder whose ACLs deny the write."""
 
     def test_a_folder_that_refuses_the_write_is_reported(self, tmp_path, monkeypatch):
-        import hebrewscribe.app as app_mod
+        import hebrewscribe.ui.app as app_mod
 
         def _denied(*args, **kwargs):
             raise PermissionError(13, "Permission denied")
@@ -590,7 +590,7 @@ class TestTheOutputFolderProbe:
             app_mod._probe_output_dir(tmp_path)
 
     def test_the_probe_file_does_not_outlive_the_check(self, tmp_path):
-        import hebrewscribe.app as app_mod
+        import hebrewscribe.ui.app as app_mod
         app_mod._probe_output_dir(tmp_path)
         assert list(tmp_path.iterdir()) == []
 
@@ -599,7 +599,7 @@ class TestTheOutputFolderProbe:
         """A folder that keeps every file it is given keeps the probe. A name
         that varied by process would leave one more of them behind on every
         launch, in a folder whose owner cannot delete them either."""
-        import hebrewscribe.app as app_mod
+        import hebrewscribe.ui.app as app_mod
         _grant_create_only(monkeypatch, tmp_path)
         monkeypatch.setattr(app_mod.os, "getpid", lambda: 1111)
         app_mod._probe_output_dir(tmp_path)
@@ -617,13 +617,13 @@ class TestAFolderThatKeepsEveryFileItIsGiven:
     one and writes in place, which is what such a folder does allow."""
 
     def test_the_run_still_starts(self, tmp_path, monkeypatch):
-        import hebrewscribe.app as app_mod
+        import hebrewscribe.ui.app as app_mod
         _grant_create_only(monkeypatch, tmp_path)
         app_mod._probe_output_dir(tmp_path)
 
     def test_no_part_file_is_left_beside_the_transcript(self, tmp_path, monkeypatch):
-        import hebrewscribe.app as app_mod
-        from hebrewscribe import outputs
+        import hebrewscribe.ui.app as app_mod
+        from hebrewscribe.core import outputs
         _grant_create_only(monkeypatch, tmp_path)
         app_mod._probe_output_dir(tmp_path)
         outputs.write_txt(tmp_path / "a.txt", "hello")
@@ -631,8 +631,8 @@ class TestAFolderThatKeepsEveryFileItIsGiven:
         assert list(tmp_path.glob("*.part")) == []
 
     def test_the_rename_is_not_waited_out_once_per_file(self, tmp_path, monkeypatch):
-        import hebrewscribe.app as app_mod
-        from hebrewscribe import outputs
+        import hebrewscribe.ui.app as app_mod
+        from hebrewscribe.core import outputs
         _grant_create_only(monkeypatch, tmp_path)
         app_mod._probe_output_dir(tmp_path)
         attempts = []
@@ -644,8 +644,8 @@ class TestAFolderThatKeepsEveryFileItIsGiven:
 
     def test_a_folder_that_allows_removal_again_is_written_atomically(
             self, tmp_path, monkeypatch):
-        import hebrewscribe.app as app_mod
-        from hebrewscribe import outputs
+        import hebrewscribe.ui.app as app_mod
+        from hebrewscribe.core import outputs
         with monkeypatch.context() as create_only:
             _grant_create_only(create_only, tmp_path)
             app_mod._probe_output_dir(tmp_path)
@@ -680,7 +680,7 @@ class TestALongOutputNameIsStillWritten:
         return None
 
     def test_a_name_at_the_folder_limit_is_written(self, tmp_path):
-        from hebrewscribe import outputs
+        from hebrewscribe.core import outputs
         name = self._longest_name_here(tmp_path)
         assert name is not None, "this folder accepts no file name at all"
         out = tmp_path / name
@@ -735,7 +735,7 @@ class TestTheOutputFolderIsSettledBeforeTheRun:
 
     def test_a_folder_that_cannot_be_written_stops_the_run(self, tmp_path,
                                                            monkeypatch):
-        import hebrewscribe.app as app_mod
+        import hebrewscribe.ui.app as app_mod
         shown = []
         monkeypatch.setattr(app_mod.messagebox, "showerror",
                             lambda *a, **kw: shown.append(a))
@@ -749,7 +749,7 @@ class TestTheOutputFolderIsSettledBeforeTheRun:
         assert shown
 
     def test_a_writable_folder_lets_the_run_start(self, tmp_path):
-        import hebrewscribe.app as app_mod
+        import hebrewscribe.ui.app as app_mod
         out = tmp_path / "out"
         harness = _ValidateHarness(out)
         assert (app_mod.TranscriberApp.validate_before_run(harness)
@@ -763,7 +763,7 @@ class TestAFallbackThatFailsKeepsTheTextSomewhere:
 
     @staticmethod
     def _refuse_everything(monkeypatch):
-        from hebrewscribe import outputs
+        from hebrewscribe.core import outputs
 
         def _denied_replace(src, dst):
             raise PermissionError(5, "Access is denied")
@@ -781,7 +781,7 @@ class TestAFallbackThatFailsKeepsTheTextSomewhere:
 
     def test_the_temporary_copy_is_left_holding_the_text(self, tmp_path,
                                                          monkeypatch):
-        from hebrewscribe import outputs
+        from hebrewscribe.core import outputs
         out = tmp_path / "interview.txt"
         self._refuse_everything(monkeypatch)
         with pytest.raises(OSError):

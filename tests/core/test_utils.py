@@ -9,15 +9,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from hebrewscribe.utils import (
+from hebrewscribe.core.utils import (
     format_timestamp, format_hms, safe_stem, unique_stem,
     load_json, save_json, AUDIO_EXTENSIONS, plural, shorten,
     ffprobe_available, probe_duration_seconds, get_log_dir, download_percent,
     setup_logging,
     run_command,
 )
-from hebrewscribe import utils as utils_mod
-from hebrewscribe.outputs import write_txt, write_srt
+from hebrewscribe.core import utils as utils_mod
+from hebrewscribe.core.outputs import write_txt, write_srt
 
 
 class TestPlural(unittest.TestCase):
@@ -197,7 +197,7 @@ def test_resilient_rotation_survives_oserror(tmp_path, monkeypatch):
     the handler reopens its stream instead of silently going dark."""
     import logging
     import logging.handlers
-    from hebrewscribe.utils import _ResilientRotatingFileHandler
+    from hebrewscribe.core.utils import _ResilientRotatingFileHandler
 
     log_file = tmp_path / "test.log"
     handler = _ResilientRotatingFileHandler(str(log_file), maxBytes=50,
@@ -301,7 +301,7 @@ class TestRunCommand(unittest.TestCase):
             return child
 
         started = time.monotonic()
-        with patch("hebrewscribe.utils.subprocess.Popen", spy):
+        with patch("hebrewscribe.core.utils.subprocess.Popen", spy):
             with self.assertRaises(_Stop):
                 run_command(self._SLEEPER, timeout=600, on_poll=on_poll)
         self.assertLess(time.monotonic() - started, 10,
@@ -317,7 +317,7 @@ class TestRunCommand(unittest.TestCase):
         def on_poll():
             raise _Stop()
 
-        with patch("hebrewscribe.utils.subprocess.Popen", refuse):
+        with patch("hebrewscribe.core.utils.subprocess.Popen", refuse):
             with self.assertRaises(_Stop):
                 run_command(self._SLEEPER, timeout=600, on_poll=on_poll)
 
@@ -350,7 +350,7 @@ class TestRunCommand(unittest.TestCase):
             run_command(self._SLEEPER, timeout=1, on_poll=lambda: None)
 
     def test_without_a_poll_it_is_a_plain_run(self):
-        with patch("hebrewscribe.utils.subprocess.run",
+        with patch("hebrewscribe.core.utils.subprocess.run",
                    return_value=_Completed(0)) as run:
             run_command(["ffprobe"], timeout=5)
         self.assertEqual(run.call_count, 1)
@@ -361,7 +361,7 @@ class TestFfprobeAvailable(unittest.TestCase):
     """validate_audio_file gates on this, so it must ask for ffprobe itself."""
 
     def test_asks_for_ffprobe_not_ffmpeg(self):
-        with patch("hebrewscribe.utils.subprocess.run",
+        with patch("hebrewscribe.core.utils.subprocess.run",
                    return_value=_Completed(0)) as run:
             self.assertTrue(ffprobe_available())
         argv = run.call_args[0][0]
@@ -369,12 +369,12 @@ class TestFfprobeAvailable(unittest.TestCase):
         self.assertNotIn("ffmpeg", Path(argv[0]).name)
 
     def test_non_zero_exit_is_unavailable(self):
-        with patch("hebrewscribe.utils.subprocess.run",
+        with patch("hebrewscribe.core.utils.subprocess.run",
                    return_value=_Completed(1)):
             self.assertFalse(ffprobe_available())
 
     def test_missing_binary_is_unavailable(self):
-        with patch("hebrewscribe.utils.subprocess.run",
+        with patch("hebrewscribe.core.utils.subprocess.run",
                    side_effect=FileNotFoundError):
             self.assertFalse(ffprobe_available())
 
@@ -387,28 +387,28 @@ class TestProbeDurationSeconds(unittest.TestCase):
     """
 
     def test_prefers_the_audio_stream_over_the_container(self):
-        with patch("hebrewscribe.utils.subprocess.run",
+        with patch("hebrewscribe.core.utils.subprocess.run",
                    return_value=_Completed(0, "3.0\n12.0\n")):
             self.assertAlmostEqual(probe_duration_seconds(Path("clip.mov")), 3.0)
 
     def test_falls_back_to_the_container_when_the_stream_says_na(self):
-        with patch("hebrewscribe.utils.subprocess.run",
+        with patch("hebrewscribe.core.utils.subprocess.run",
                    return_value=_Completed(0, "N/A\n12.0\n")):
             self.assertAlmostEqual(probe_duration_seconds(Path("clip.mkv")), 12.0)
 
     def test_falls_back_to_the_container_when_there_is_no_stream_line(self):
-        with patch("hebrewscribe.utils.subprocess.run",
+        with patch("hebrewscribe.core.utils.subprocess.run",
                    return_value=_Completed(0, "42.5\n")):
             self.assertAlmostEqual(probe_duration_seconds(Path("a.mp3")), 42.5)
 
     def test_zero_and_negative_values_are_skipped(self):
-        with patch("hebrewscribe.utils.subprocess.run",
+        with patch("hebrewscribe.core.utils.subprocess.run",
                    return_value=_Completed(0, "0.0\n8.0\n")):
             self.assertAlmostEqual(probe_duration_seconds(Path("a.mp4")), 8.0)
 
     def test_asks_for_both_durations_in_one_call(self):
         # One call per file: the queue probes each file as it is added.
-        with patch("hebrewscribe.utils.subprocess.run",
+        with patch("hebrewscribe.core.utils.subprocess.run",
                    return_value=_Completed(0, "3.0\n12.0\n")) as run:
             probe_duration_seconds(Path("clip.mov"))
         self.assertEqual(run.call_count, 1)
@@ -426,12 +426,12 @@ class TestProbeDurationSeconds(unittest.TestCase):
                 wf.setsampwidth(2)
                 wf.setframerate(8000)
                 wf.writeframes(b"\x00\x00" * 16000)  # 2.0 s
-            with patch("hebrewscribe.utils.subprocess.run",
+            with patch("hebrewscribe.core.utils.subprocess.run",
                        side_effect=FileNotFoundError):
                 self.assertAlmostEqual(probe_duration_seconds(wav_path), 2.0)
 
     def test_returns_none_when_nothing_can_read_it(self):
-        with patch("hebrewscribe.utils.subprocess.run",
+        with patch("hebrewscribe.core.utils.subprocess.run",
                    return_value=_Completed(1, "")):
             self.assertIsNone(probe_duration_seconds(Path("broken.mp3")))
 
@@ -443,7 +443,7 @@ class TestLogDirIsPrivate(unittest.TestCase):
 
     def test_a_new_log_directory_is_owner_only(self):
         with tempfile.TemporaryDirectory() as home:
-            with patch("hebrewscribe.utils.Path.home", return_value=Path(home)):
+            with patch("hebrewscribe.core.utils.Path.home", return_value=Path(home)):
                 log_dir = get_log_dir()
             self.assertEqual(log_dir.stat().st_mode & 0o777, 0o700)
 
@@ -453,7 +453,7 @@ class TestLogDirIsPrivate(unittest.TestCase):
             parent = Path(home) / ".hebrewscribe"
             parent.mkdir()
             parent.chmod(0o755)
-            with patch("hebrewscribe.utils.Path.home", return_value=Path(home)):
+            with patch("hebrewscribe.core.utils.Path.home", return_value=Path(home)):
                 get_log_dir()
             self.assertEqual(parent.stat().st_mode & 0o777, 0o755)
 
@@ -463,15 +463,15 @@ class TestLogDirIsPrivate(unittest.TestCase):
             existing = Path(home) / ".hebrewscribe" / "logs"
             existing.mkdir(parents=True)
             existing.chmod(0o755)
-            with patch("hebrewscribe.utils.Path.home", return_value=Path(home)):
+            with patch("hebrewscribe.core.utils.Path.home", return_value=Path(home)):
                 log_dir = get_log_dir()
             self.assertEqual(log_dir.stat().st_mode & 0o777, 0o700)
 
     def test_a_directory_that_refuses_the_mode_is_still_returned(self):
         """Logging must not fail because permissions could not be set."""
         with tempfile.TemporaryDirectory() as home:
-            with patch("hebrewscribe.utils.Path.home", return_value=Path(home)), \
-                    patch("hebrewscribe.utils.Path.chmod",
+            with patch("hebrewscribe.core.utils.Path.home", return_value=Path(home)), \
+                    patch("hebrewscribe.core.utils.Path.chmod",
                           side_effect=OSError("read-only")):
                 log_dir = get_log_dir()
             self.assertTrue(log_dir.is_dir())
@@ -547,6 +547,17 @@ class TestNullStreams(unittest.TestCase):
                           lambda: called.append(True)):
             setup_logging()
         self.assertEqual(called, [True])
+
+
+class TestSelfTestAudioPath(unittest.TestCase):
+
+    def test_resolves_from_source(self):
+        """The self-test clip must resolve relative to the repository root,
+        wherever this module sits inside the package."""
+        p = utils_mod._selftest_audio_path()
+        self.assertIsNotNone(p, "self-test audio clip not found from source")
+        self.assertTrue(p.exists())
+        self.assertEqual(p.name, "speech_6s.wav")
 
 
 if __name__ == "__main__":

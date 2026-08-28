@@ -13,15 +13,15 @@ from typing import Dict, List, Optional
 import tkinter as tk
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 
-from hebrewscribe.utils import (
+from hebrewscribe.core.utils import (
     AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, LANGUAGE_DISPLAY, OUTPUT_FORMATS,
     PHASE_IDENTIFYING_SPEAKERS, SYSTEM_FONT, bidi_name, plural, shorten,
     load_json, save_json, is_package_installed,
     ffmpeg_available, probe_duration_seconds, _open_path, download_percent,
     format_hms, get_log_dir, setup_logging,
 )
-from hebrewscribe.outputs import clear_temp_file, write_atomic
-from hebrewscribe.models import (
+from hebrewscribe.core.outputs import clear_temp_file, write_atomic
+from hebrewscribe.core.models import (
     OPENAI_MODELS, FASTER_WHISPER_MODELS, RECOMMENDED_MODEL,
     KNOWN_MODELS, MODEL_POLICY_VERSION,
     detect_openai_cached_models,
@@ -29,16 +29,16 @@ from hebrewscribe.models import (
     dir_size_bytes, friendly_label, format_gb, model_lang, superseded_by,
     get_primary_model_cache_dir, faster_whisper_repo,
 )
-from hebrewscribe.worker import (
+from hebrewscribe.core.worker import (
     CancelledByUser, RunOptions, SelfTestResult, SELFTEST_CHECK_COUNT,
     cached_model_dir, delete_cached_model, run_selftest,
     run_transcription_worker,
 )
-from hebrewscribe import worker as _worker
-from hebrewscribe.power import SleepInhibitor
-from hebrewscribe.theme import install_modern_theme, Colors as C, _fs, PAD_CARD_INNER_X, PAD_CARD_INNER_Y, PAD_TOOLBAR_GAP, PAD_SECTION_BELOW
-from hebrewscribe.icons import load_icon
-from hebrewscribe.widgets import ToolTip, TaskbarProgress
+from hebrewscribe.core import worker as _worker
+from hebrewscribe.core.power import SleepInhibitor
+from hebrewscribe.ui.theme import install_modern_theme, Colors as C, _fs, PAD_CARD_INNER_X, PAD_CARD_INNER_Y, PAD_TOOLBAR_GAP, PAD_SECTION_BELOW
+from hebrewscribe.ui.icons import load_icon
+from hebrewscribe.ui.widgets import ToolTip, TaskbarProgress
 
 _HAS_SOUNDDEVICE = False
 try:
@@ -5788,7 +5788,7 @@ class TranscriberApp(tk.Tk):
             self._notify_selftest_busy("dictation can't start.")
             return
 
-        from hebrewscribe.recorder import LiveRecorder
+        from hebrewscribe.core.recorder import LiveRecorder
 
         # Resolve model spec from current language selection
         model_spec = self.get_selected_model_spec()
@@ -6763,7 +6763,7 @@ class TranscriberApp(tk.Tk):
             logger.warning("Unhandled worker event kind: %s", kind)
 
     # Worker methods (run_transcription_worker, load_model, transcribe_*,
-    # write_outputs, cuda_available) extracted to hebrewscribe.worker.
+    # write_outputs, cuda_available) extracted to hebrewscribe.core.worker.
     # TranscriberApp implements WorkerHost via: post_event, check_for_cancel,
     # wait_if_paused, cancel_requested, stop_requested, pause_event.
 
@@ -7207,7 +7207,7 @@ class TranscriberApp(tk.Tk):
         frame.pack(fill="both", expand=True)
         # App icon
         _icon_base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        _icon_png = os.path.join(_icon_base, 'hebrewscribe', 'icon-64.png')
+        _icon_png = os.path.join(_icon_base, 'hebrewscribe', 'ui', 'icon-64.png')
         if not os.path.isfile(_icon_png):
             _icon_png = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icon-64.png')
         if os.path.isfile(_icon_png):

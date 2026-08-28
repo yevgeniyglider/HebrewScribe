@@ -5,8 +5,8 @@ import sys
 import tkinter as tk
 from typing import Optional
 
-from hebrewscribe.theme import Colors as C, _fs
-from hebrewscribe.utils import SYSTEM_FONT
+from hebrewscribe.ui.theme import Colors as C, _fs
+from hebrewscribe.core.utils import SYSTEM_FONT
 
 logger = logging.getLogger("HebrewScribe")
 

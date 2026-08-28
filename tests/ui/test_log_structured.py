@@ -3,7 +3,7 @@
 import os
 import pytest
 
-from hebrewscribe.app import LogEntry, _classify_log_phase, TranscriberApp
+from hebrewscribe.ui.app import LogEntry, _classify_log_phase, TranscriberApp
 
 
 class TestLogEntry:
