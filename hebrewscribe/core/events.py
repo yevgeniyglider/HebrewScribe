@@ -31,6 +31,7 @@ PAUSED = "paused"                      # the worker is sitting in a pause
 RESUMED = "resumed"                    # the pause ended (always paired)
 DONE = "done"                          # the batch ended (however it ended)
 FAILED = "failed"                      # the whole run failed fatally
+FATAL_ERROR = "fatal_error"            # the worker thread itself crashed
 DOWNLOAD_START = "download_start"      # a model download began
 DOWNLOAD_PROGRESS = "download_progress"  # bytes moved so far
 DOWNLOAD_DONE = "download_done"        # the download completed
@@ -61,6 +62,7 @@ REQUIRED_KEYS: Dict[str, FrozenSet[str]] = {
     DONE: frozenset({"done_count", "failed_count", "cancelled", "stopped",
                      "message", "show_warning"}),
     FAILED: frozenset({"message"}),
+    FATAL_ERROR: frozenset({"message"}),
     DOWNLOAD_START: frozenset({"repo_id"}),
     DOWNLOAD_PROGRESS: frozenset({"downloaded", "total", "file_desc"}),
     DOWNLOAD_DONE: frozenset({"repo_id"}),

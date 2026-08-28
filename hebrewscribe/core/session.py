@@ -9,8 +9,12 @@ treats a path with no entry as "Queued", because a path is runnable from the
 moment it is added, before any display has recorded a status for it.
 """
 
+import logging
 import threading
-from typing import Dict, List, Optional
+import time
+from typing import Callable, Dict, List, Optional
+
+logger = logging.getLogger("HebrewScribe")
 
 QUEUED = "Queued"
 
@@ -176,3 +180,132 @@ class FileQueue:
         with self.lock:
             self.claimed.clear()
             self.run_started.clear()
+
+
+class TranscriptionSession:
+    """One batch run: the worker thread, the control flags, the pause clock.
+
+    Implements the QueueHost protocol by composing a :class:`FileQueue` and
+    forwarding every worker event to *on_event* — a callable the consumer
+    supplies, typically one that enqueues for its own thread to drain.
+
+    The pause clock is canonical here. ``paused`` / ``resumed`` pass through
+    :meth:`post_event` on their way out, so the accounting is updated by the
+    thread that knows, in the order it knew it; consumers read
+    :meth:`paused_now` and :meth:`elapsed` instead of keeping a second clock.
+    """
+
+    def __init__(self, queue: FileQueue,
+                 on_event: Callable[[str, dict], None]) -> None:
+        self.queue = queue
+        self._on_event = on_event
+        self.pause_event = threading.Event()
+        self.pause_event.set()
+        self.cancel_requested = False
+        self.stop_requested = False
+        self.thread: Optional[threading.Thread] = None
+        self._clock_lock = threading.Lock()
+        self._paused_total = 0.0
+        self._pause_started_at: Optional[float] = None
+
+    # -- QueueHost --------------------------------------------------------
+
+    def post_event(self, kind: str, **payload) -> None:
+        if kind == "paused":
+            with self._clock_lock:
+                if self._pause_started_at is None:
+                    self._pause_started_at = time.time()
+        elif kind == "resumed":
+            with self._clock_lock:
+                if self._pause_started_at is not None:
+                    self._paused_total += time.time() - self._pause_started_at
+                    self._pause_started_at = None
+        self._on_event(kind, payload)
+
+    def next_file(self) -> Optional[str]:
+        return self.queue.next_file()
+
+    def run_total(self) -> int:
+        return self.queue.run_total()
+
+    # -- lifecycle --------------------------------------------------------
+
+    def is_running(self) -> bool:
+        return bool(self.thread and self.thread.is_alive())
+
+    def start(self, opts, total: int) -> None:
+        """Reset the run state and start the worker on a daemon thread.
+
+        The thread is guarded: a crash in the worker is an event
+        (``fatal_error``), never a silent dead run — a consumer that locked
+        its controls at start needs something to release them.
+        """
+        if self.is_running():
+            raise RuntimeError("a transcription run is already going")
+        # Imported here rather than at module top so that importing the
+        # session (for the queue alone) stays independent of the worker.
+        from hebrewscribe.core.worker import run_transcription_worker
+        self.cancel_requested = False
+        self.stop_requested = False
+        self.pause_event.set()
+        with self._clock_lock:
+            self._paused_total = 0.0
+            self._pause_started_at = None
+        self.queue.reset_run()
+
+        def _guarded_worker():
+            try:
+                run_transcription_worker(self, opts, total)
+            except Exception:
+                logger.error("Worker thread crashed unexpectedly",
+                             exc_info=True)
+                self.post_event(
+                    "fatal_error",
+                    message="Unexpected internal error. "
+                            "Check the raw log for details.")
+
+        self.thread = threading.Thread(target=_guarded_worker, daemon=True)
+        self.thread.start()
+
+    def pause(self) -> None:
+        self.pause_event.clear()
+
+    def resume(self) -> None:
+        self.pause_event.set()
+
+    def cancel(self) -> None:
+        """Stop at the next safe point, abandoning the current file.
+
+        Releases the pause as well: a paused worker is parked in
+        wait_if_paused and would never reach the cancel check.
+        """
+        self.cancel_requested = True
+        self.pause_event.set()
+
+    def stop_after_current(self) -> None:
+        """Finish the file in hand, then end the run. Releases the pause for
+        the same reason cancel does."""
+        self.stop_requested = True
+        self.pause_event.set()
+
+    # -- the pause clock --------------------------------------------------
+
+    def paused_now(self) -> float:
+        """Total seconds this run has spent paused, including a pause in
+        progress."""
+        with self._clock_lock:
+            total = self._paused_total
+            if self._pause_started_at is not None:
+                total += time.time() - self._pause_started_at
+            return total
+
+    def elapsed(self, started_at: float, paused_at_start: float = 0.0) -> float:
+        """Seconds of real work since *started_at*, excluding paused time.
+
+        *paused_at_start* is what :meth:`paused_now` read when the caller's
+        clock started, so only pauses inside the interval are subtracted.
+        """
+        if not started_at:
+            return 0.0
+        return max(0.0, time.time() - started_at
+                   - (self.paused_now() - paused_at_start))

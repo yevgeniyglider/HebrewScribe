@@ -6221,12 +6221,11 @@ class TranscriberApp(tk.Tk):
         self.after(120, self.process_event_queue)
 
     # The GUI's own event kinds — put on the queue by app.py itself (folder
-    # scans, duration probes, the worker-thread crash guard, the device
-    # probe), never posted by the engine. Everything else the dispatcher
-    # accepts is registered in hebrewscribe.core.events.
+    # scans, duration probes, the device probe), never posted by the engine.
+    # Everything else the dispatcher accepts is registered in
+    # hebrewscribe.core.events.
     _UI_EVENT_KINDS = frozenset({
-        "file_duration", "folder_scan_done", "fatal_error",
-        "device_probe_ready",
+        "file_duration", "folder_scan_done", "device_probe_ready",
     })
 
     def _handle_event(self, kind: str, payload: dict) -> None:

@@ -1,8 +1,12 @@
-"""FileQueue: ordering, statuses, the claim race, and the run counters."""
+"""FileQueue and TranscriptionSession: ordering, statuses, the claim race,
+the run counters, the control flags, and the pause clock."""
 
 import threading
+import time
 
-from hebrewscribe.core.session import FileQueue
+from unittest.mock import patch
+
+from hebrewscribe.core.session import FileQueue, TranscriptionSession
 
 
 class TestMembership:
@@ -178,3 +182,189 @@ class TestRunCounters:
         q.reset_run()
         assert q.claimed == set() and q.run_started == set()
         assert q.next_file() == "a"
+
+
+def _session(events=None):
+    q = FileQueue()
+    sink = events if events is not None else []
+    return TranscriptionSession(q, lambda k, pl: sink.append((k, pl))), sink
+
+
+class TestSessionControls:
+    def test_flags_start_clear_and_pause_released(self):
+        s, _ = _session()
+        assert not s.cancel_requested and not s.stop_requested
+        assert s.pause_event.is_set()
+        assert not s.is_running()
+
+    def test_pause_and_resume_toggle_the_gate(self):
+        s, _ = _session()
+        s.pause()
+        assert not s.pause_event.is_set()
+        s.resume()
+        assert s.pause_event.is_set()
+
+    def test_cancel_releases_a_pause(self):
+        """A paused worker is parked in wait_if_paused; cancel must free it
+        or the run can never reach the cancel check."""
+        s, _ = _session()
+        s.pause()
+        s.cancel()
+        assert s.cancel_requested and s.pause_event.is_set()
+
+    def test_stop_after_current_releases_a_pause(self):
+        s, _ = _session()
+        s.pause()
+        s.stop_after_current()
+        assert s.stop_requested and s.pause_event.is_set()
+
+
+class TestSessionStart:
+    def test_start_runs_the_worker_and_forwards_events(self):
+        s, events = _session()
+        ran = threading.Event()
+
+        def fake_worker(host, opts, total):
+            host.post_event("job_status", message="working")
+            ran.set()
+
+        with patch("hebrewscribe.core.worker.run_transcription_worker",
+                   fake_worker):
+            s.start(opts=object(), total=1)
+            assert ran.wait(10)
+            s.thread.join(10)
+        assert ("job_status", {"message": "working"}) in events
+        assert not s.is_running()
+
+    def test_start_resets_the_previous_runs_state(self):
+        s, _ = _session()
+        s.cancel()
+        s.queue.add("a")
+        s.queue.next_file()
+        s.queue.mark_started("a")
+        started = threading.Event()
+
+        def fake_worker(host, opts, total):
+            started.wait(10)
+
+        with patch("hebrewscribe.core.worker.run_transcription_worker",
+                   fake_worker):
+            s.start(opts=object(), total=1)
+            try:
+                assert not s.cancel_requested and not s.stop_requested
+                assert s.queue.claimed == set()
+                assert s.queue.run_started == set()
+            finally:
+                started.set()
+                s.thread.join(10)
+
+    def test_a_second_start_while_running_is_refused(self):
+        s, _ = _session()
+        gate = threading.Event()
+
+        def fake_worker(host, opts, total):
+            gate.wait(10)
+
+        with patch("hebrewscribe.core.worker.run_transcription_worker",
+                   fake_worker):
+            s.start(opts=object(), total=1)
+            try:
+                try:
+                    s.start(opts=object(), total=1)
+                except RuntimeError:
+                    pass
+                else:
+                    raise AssertionError("second start was accepted")
+            finally:
+                gate.set()
+                s.thread.join(10)
+
+    def test_a_worker_crash_becomes_a_fatal_error_event(self):
+        """A consumer that locked its controls at start needs something to
+        release them; a crash must never be a silent dead run."""
+        s, events = _session()
+
+        def crashing_worker(host, opts, total):
+            raise RuntimeError("boom")
+
+        with patch("hebrewscribe.core.worker.run_transcription_worker",
+                   crashing_worker):
+            s.start(opts=object(), total=1)
+            s.thread.join(10)
+        kinds = [k for k, _ in events]
+        assert kinds == ["fatal_error"], kinds
+        assert "message" in events[0][1]
+
+
+class TestThePauseClock:
+    def test_paused_and_resumed_drive_the_clock(self):
+        s, _ = _session()
+        assert s.paused_now() == 0.0
+        s.post_event("paused")
+        time.sleep(0.05)
+        mid = s.paused_now()
+        assert mid > 0.0
+        s.post_event("resumed")
+        settled = s.paused_now()
+        assert settled >= mid
+        time.sleep(0.05)
+        assert s.paused_now() == settled  # stopped accumulating
+
+    def test_elapsed_subtracts_only_pauses_inside_the_interval(self):
+        s, _ = _session()
+        s.post_event("paused")
+        time.sleep(0.05)
+        s.post_event("resumed")
+        baseline = s.paused_now()
+        started = time.time()
+        s.post_event("paused")
+        time.sleep(0.1)
+        s.post_event("resumed")
+        elapsed = s.elapsed(started, paused_at_start=baseline)
+        wall = time.time() - started
+        assert elapsed < wall  # the in-interval pause came out
+        assert elapsed >= 0.0
+
+    def test_a_repeated_paused_does_not_restart_the_stopwatch(self):
+        """wait_if_paused posts "paused" every loop turn; only the first one
+        of a stretch may start the stopwatch."""
+        s, _ = _session()
+        s.post_event("paused")
+        time.sleep(0.05)
+        s.post_event("paused")
+        s.post_event("resumed")
+        assert s.paused_now() >= 0.04
+
+    def test_the_stop_path_pairs_paused_with_resumed(self):
+        """A pause that ends in "stop after current" must still post the
+        resumed that restarts the consumer's clock — driven through the
+        real wait_if_paused against a real session."""
+        from hebrewscribe.core.hosts import wait_if_paused
+        events = []
+        s, _ = _session(events)
+        s.pause()
+
+        def stop_soon():
+            time.sleep(0.3)
+            s.stop_after_current()
+
+        t = threading.Thread(target=stop_soon)
+        t.start()
+        blocked = wait_if_paused(s)
+        t.join(10)
+        kinds = [k for k, _ in events]
+        assert "paused" in kinds
+        assert kinds[-1] == "resumed", kinds
+        assert blocked >= 0.2
+        # The clock settled: the pause is closed and stops accumulating.
+        settled = s.paused_now()
+        time.sleep(0.05)
+        assert s.paused_now() == settled
+
+    def test_an_unpaused_run_pairs_too(self):
+        from hebrewscribe.core.hosts import wait_if_paused
+        events = []
+        s, _ = _session(events)
+        assert wait_if_paused(s) == 0.0
+        assert [k for k, _ in events] == ["resumed"]
+        assert s.paused_now() == 0.0
