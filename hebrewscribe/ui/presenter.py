@@ -11,7 +11,8 @@ must degrade to something visible, never to a dead run.
 
 from typing import Optional
 
-from hebrewscribe.core.utils import bidi_name, plural
+from hebrewscribe.core.utils import plural
+from hebrewscribe.ui.format import bidi_name
 
 # -- phases ----------------------------------------------------------------
 

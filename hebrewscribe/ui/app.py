@@ -14,12 +14,15 @@ import tkinter as tk
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 from hebrewscribe.core.utils import (
-    AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, LANGUAGE_DISPLAY, OUTPUT_FORMATS,
-    SYSTEM_FONT, bidi_name, plural, shorten,
+    AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, OUTPUT_FORMATS,
+    plural, shorten,
     is_package_installed,
-    ffmpeg_available, probe_duration_seconds, probe_output_dir, _open_path,
+    ffmpeg_available, probe_duration_seconds, probe_output_dir,
     download_percent,
     format_hms, get_log_dir, setup_logging,
+)
+from hebrewscribe.ui.format import (
+    LANGUAGE_DISPLAY, SYSTEM_FONT, _open_path, bidi_name,
 )
 from hebrewscribe.core.events import EVENT_KINDS
 from hebrewscribe.core.outputs import clear_temp_file, write_atomic

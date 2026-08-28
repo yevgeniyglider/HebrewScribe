@@ -81,26 +81,6 @@ def probe_output_dir(out_path: Path) -> None:
             logger.debug("Could not remove the output-folder probe %s", probe)
 
 
-def bidi_name(name: str) -> str:
-    """Wrap a filename for DISPLAY when its first strong character is RTL.
-
-    Mixed Hebrew + digits + ".ext" names render scrambled under Tk's LTR
-    paragraph direction; an RLE…PDF embedding gives the whole name an RTL
-    base, matching how Explorer/Finder render it. Display-only — the result
-    must never be used as a lookup key or written to disk.
-    """
-    for ch in name:
-        o = ord(ch)
-        if 0x0590 <= o <= 0x08FF or 0xFB1D <= o <= 0xFDFF or 0xFE70 <= o <= 0xFEFF:
-            # RLE … PDF, then LRM: without the trailing mark, neutrals that
-            # FOLLOW the name in a larger LTR string (" (42%)" in the banner)
-            # got pulled into the RTL run and rendered scrambled.
-            return chr(0x202B) + name + chr(0x202C) + chr(0x200E)
-        if (0x41 <= o <= 0x5A) or (0x61 <= o <= 0x7A) or o >= 0xC0:
-            return name  # first strong character is LTR
-    return name
-
-
 class _ResilientRotatingFileHandler(logging.handlers.RotatingFileHandler):
     """Rotation that survives another process holding the log file open.
 
@@ -195,18 +175,6 @@ def setup_logging() -> None:
     except Exception:
         # Non-fatal: if we can't write logs, the app still works
         root_logger.warning("Could not set up file logging", exc_info=True)
-
-# Platform-native UI font family.
-# Segoe UI on Windows, Helvetica Neue on macOS (SF Pro is not accessible via
-# tkinter's Tcl bridge — .AppleSystemFont triggers CoreText warnings),
-# generic sans-serif fallback on Linux.
-if sys.platform == "win32":
-    SYSTEM_FONT = "Segoe UI"
-elif sys.platform == "darwin":
-    SYSTEM_FONT = "Helvetica Neue"
-else:
-    SYSTEM_FONT = "sans-serif"
-
 
 def _bundled_bin(name: str) -> str:
     """Return the full path to a bundled binary (ffmpeg/ffprobe) if running
@@ -329,17 +297,6 @@ AUDIO_EXTENSIONS = {
 LANGUAGE_OPTIONS = [
     "he", "en", "ru", "fr", "pl", "zh",
 ]
-
-# Human-readable labels for the language dropdown.
-# The value stored/used internally is still the ISO code.
-LANGUAGE_DISPLAY = {
-    "he":   "Hebrew",
-    "en":   "English",
-    "ru":   "Russian",
-    "fr":   "French",
-    "pl":   "Polish",
-    "zh":   "Chinese",
-}
 
 OUTPUT_FORMATS = ["txt", "srt", "json"]
 
@@ -565,17 +522,6 @@ def probe_duration_seconds(path: Path) -> Optional[float]:
     return None
 
 
-def _open_path(path: Path) -> None:
-    """Open a file or folder using the OS default handler. Cross-platform."""
-    import sys as _sys
-    if _sys.platform == "win32":
-        os.startfile(str(path))  # type: ignore[attr-defined]
-    elif _sys.platform == "darwin":
-        subprocess.Popen(["open", str(path)])
-    else:
-        subprocess.Popen(["xdg-open", str(path)])
-
-
 def format_timestamp(seconds: float) -> str:
     if seconds is None:
         seconds = 0.0
@@ -597,28 +543,6 @@ def format_hms(seconds: Optional[float]) -> str:
     if h > 0:
         return f"{h:02d}:{m:02d}:{s:02d}"
     return f"{m:02d}:{s:02d}"
-
-
-def progress_bar_text(percent: float, width: int = 14) -> str:
-    """Render a compact unicode progress bar with sub-character resolution.
-
-    Uses Unicode block elements for smooth 1/8-character granularity:
-    \u2588 (full), \u2589-\u258f (7/8..1/8), \u2591 (empty).
-    """
-    if percent < 0:
-        return ""
-    percent = min(100.0, percent)
-    # Total units = width * 8 (each character has 8 sub-steps)
-    total_units = width * 8
-    filled_units = int(round(percent / 100.0 * total_units))
-    full_chars = filled_units // 8
-    remainder = filled_units % 8
-    # Sub-character blocks: index 0=empty, 1=\u258f(1/8), ... 7=\u2589(7/8)
-    _PARTIALS = ["", "\u258f", "\u258e", "\u258d", "\u258c", "\u258b", "\u258a", "\u2589"]
-    partial = _PARTIALS[remainder] if remainder > 0 else ""
-    empty = width - full_chars - (1 if partial else 0)
-    bar = "\u2588" * full_chars + partial + "\u2591" * max(0, empty)
-    return f"{bar} {percent:.0f}%"
 
 
 def safe_stem(path: Path) -> str:
