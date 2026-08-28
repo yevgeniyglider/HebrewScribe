@@ -2132,6 +2132,11 @@ class TestSelfTestDiarization(unittest.TestCase):
 
         from hebrewscribe.worker import run_selftest
         with ExitStack() as stack:
+            # The backend-import check must pass regardless of what this
+            # environment has installed; these tests exercise the speaker
+            # step only.
+            stack.enter_context(patch.dict("sys.modules",
+                                           {"faster_whisper": MagicMock()}))
             stack.enter_context(patch(f"{WORKER_MODULE}.load_model",
                                       return_value=(MagicMock(), "cpu")))
             stack.enter_context(patch(f"{WORKER_MODULE}.transcribe_faster",
