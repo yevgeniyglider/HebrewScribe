@@ -96,8 +96,8 @@ class ReorderHarness:
         paths: list of path strings
         statuses: dict path -> status (default all "Queued")
         """
-        self.file_paths = list(paths)
-        self._queue_lock = __import__("threading").Lock()
+        from tests.helpers import install_file_queue
+        install_file_queue(self, paths)
         self.file_items = {}
         self.file_tree = MockTreeview()
         self.worker_thread = None  # no batch running

@@ -4052,74 +4052,78 @@ class TranscriberApp(tk.Tk):
         movable_set = set(movable_indices)
         moving_paths = [self.file_paths[i] for i in movable_indices]
 
-        with self._queue_lock:
-            if direction == "up":
-                # Process ascending: each row swaps with the row above if it's
-                # not immovable. Track actual positions as we mutate.
-                positions = list(movable_indices)  # current positions, updated after each swap
-                for pi, pos in enumerate(positions):
-                    target = pos - 1
-                    if target < 0:
-                        continue
-                    # Check if target is occupied by another movable item (already moved)
-                    if target in set(positions[:pi]):
-                        continue  # blocked by sibling that couldn't move
-                    # Check if target is immovable
-                    target_path = self.file_paths[target]
-                    target_item = self.file_items.get(target_path)
-                    if target_item and self.file_tree.exists(target_item):
-                        if self.file_tree.item(target_item, "values")[1] != "Queued":
-                            continue  # immovable wall
-                    self.file_paths[pos], self.file_paths[target] = self.file_paths[target], self.file_paths[pos]
-                    positions[pi] = target
+        # Compute the new order on a copy; the queue adopts it in
+        # one atomic step. No run is active here (guarded above),
+        # so the snapshot cannot go stale under the worker.
+        order = list(self.file_paths)
+        if direction == "up":
+            # Process ascending: each row swaps with the row above if it's
+            # not immovable. Track actual positions as we mutate.
+            positions = list(movable_indices)  # current positions, updated after each swap
+            for pi, pos in enumerate(positions):
+                target = pos - 1
+                if target < 0:
+                    continue
+                # Check if target is occupied by another movable item (already moved)
+                if target in set(positions[:pi]):
+                    continue  # blocked by sibling that couldn't move
+                # Check if target is immovable
+                target_path = order[target]
+                target_item = self.file_items.get(target_path)
+                if target_item and self.file_tree.exists(target_item):
+                    if self.file_tree.item(target_item, "values")[1] != "Queued":
+                        continue  # immovable wall
+                order[pos], order[target] = order[target], order[pos]
+                positions[pi] = target
 
-            elif direction == "down":
-                # Process descending: each row swaps with the row below
-                positions = list(movable_indices)
-                for pi in range(len(positions) - 1, -1, -1):
-                    pos = positions[pi]
-                    target = pos + 1
-                    if target >= len(self.file_paths):
-                        continue
-                    if target in set(positions[pi + 1:]):
-                        continue  # blocked by sibling that couldn't move
-                    target_path = self.file_paths[target]
-                    target_item = self.file_items.get(target_path)
-                    if target_item and self.file_tree.exists(target_item):
-                        if self.file_tree.item(target_item, "values")[1] != "Queued":
-                            continue  # immovable wall
-                    self.file_paths[pos], self.file_paths[target] = self.file_paths[target], self.file_paths[pos]
-                    positions[pi] = target
+        elif direction == "down":
+            # Process descending: each row swaps with the row below
+            positions = list(movable_indices)
+            for pi in range(len(positions) - 1, -1, -1):
+                pos = positions[pi]
+                target = pos + 1
+                if target >= len(order):
+                    continue
+                if target in set(positions[pi + 1:]):
+                    continue  # blocked by sibling that couldn't move
+                target_path = order[target]
+                target_item = self.file_items.get(target_path)
+                if target_item and self.file_tree.exists(target_item):
+                    if self.file_tree.item(target_item, "values")[1] != "Queued":
+                        continue  # immovable wall
+                order[pos], order[target] = order[target], order[pos]
+                positions[pi] = target
 
-            elif direction == "top":
-                remaining = [p for i, p in enumerate(self.file_paths) if i not in movable_set]
-                # Insert after any leading immovable rows
-                insert_at = 0
-                for i, p in enumerate(remaining):
-                    item_id = self.file_items.get(p)
-                    if item_id and self.file_tree.exists(item_id):
-                        if self.file_tree.item(item_id, "values")[1] == "Queued":
-                            insert_at = i
-                            break
-                        else:
-                            insert_at = i + 1
-                self.file_paths[:] = remaining[:insert_at] + moving_paths + remaining[insert_at:]
+        elif direction == "top":
+            remaining = [p for i, p in enumerate(order) if i not in movable_set]
+            # Insert after any leading immovable rows
+            insert_at = 0
+            for i, p in enumerate(remaining):
+                item_id = self.file_items.get(p)
+                if item_id and self.file_tree.exists(item_id):
+                    if self.file_tree.item(item_id, "values")[1] == "Queued":
+                        insert_at = i
+                        break
+                    else:
+                        insert_at = i + 1
+            order[:] = remaining[:insert_at] + moving_paths + remaining[insert_at:]
 
-            elif direction == "bottom":
-                remaining = [p for i, p in enumerate(self.file_paths) if i not in movable_set]
-                # Insert before any trailing immovable rows
-                insert_at = len(remaining)
-                for i in range(len(remaining) - 1, -1, -1):
-                    item_id = self.file_items.get(remaining[i])
-                    if item_id and self.file_tree.exists(item_id):
-                        if self.file_tree.item(item_id, "values")[1] == "Queued":
-                            insert_at = i + 1
-                            break
-                        else:
-                            insert_at = i
-                self.file_paths[:] = remaining[:insert_at] + moving_paths + remaining[insert_at:]
-            else:
-                return
+        elif direction == "bottom":
+            remaining = [p for i, p in enumerate(order) if i not in movable_set]
+            # Insert before any trailing immovable rows
+            insert_at = len(remaining)
+            for i in range(len(remaining) - 1, -1, -1):
+                item_id = self.file_items.get(remaining[i])
+                if item_id and self.file_tree.exists(item_id):
+                    if self.file_tree.item(item_id, "values")[1] == "Queued":
+                        insert_at = i + 1
+                        break
+                    else:
+                        insert_at = i
+            order[:] = remaining[:insert_at] + moving_paths + remaining[insert_at:]
+        else:
+            return
+        self._queue.reorder(order)
 
         # Refresh and re-select
         moved_paths = moving_paths
@@ -4230,23 +4234,12 @@ class TranscriberApp(tk.Tk):
     def file_status(self) -> Dict[str, str]:
         return self._queue.status
 
-    @property
-    def _queue_lock(self) -> threading.Lock:
-        return self._queue.lock
-
-    @property
-    def _claimed_paths(self) -> set:
-        return self._queue.claimed
-
-    @property
-    def _run_started_paths(self) -> set:
-        return self._queue.run_started
-
     def _active_file_paths(self) -> set:
         """The rows the run already has in hand, which Remove must leave alone.
 
-        Removing a queued row mid-run is deliberately allowed (the mutation is
-        guarded by _queue_lock and the worker pulls per file). Removing a row
+        Removing a queued row mid-run is deliberately allowed (the mutation
+        is guarded by the queue's lock and the worker pulls per file).
+        Removing a row
         the run has already picked up is the one case that misleads: the
         transcription carries on invisibly and still writes its output, with
         no row left to show it.
@@ -4259,8 +4252,7 @@ class TranscriberApp(tk.Tk):
         """
         if not self._run_active():
             return set()
-        with self._queue_lock:
-            in_hand = set(self._claimed_paths)
+        in_hand = self._queue.claimed_snapshot()
         if self._current_file_path:
             in_hand.add(self._current_file_path)
         return in_hand
@@ -4737,7 +4729,7 @@ class TranscriberApp(tk.Tk):
             # remove_selected_files, error lookups, etc.
             f = str(Path(f))
             if f not in existing:
-                self.file_paths.append(f)
+                self._queue.add(f)
                 existing.add(f)
                 added += 1
         if new_files and added == 0:
@@ -4874,9 +4866,7 @@ class TranscriberApp(tk.Tk):
             # Restore progress data
             if path_str in old_progress:
                 self._tree_progress[item_id] = old_progress[path_str]
-        with self._queue_lock:
-            self.file_status.clear()
-            self.file_status.update(new_status)
+        self._queue.replace_statuses(new_status)
         self._update_empty_state()
         self._redraw_tree_progress()
         # Rows changed: emptying the queue moves no view fraction, so the
@@ -4898,8 +4888,7 @@ class TranscriberApp(tk.Tk):
             values[3] = duration_text
         tag = self._status_tag(values[1])
         self.file_tree.item(item_id, values=tuple(values), tags=(tag,))
-        with self._queue_lock:
-            self.file_status[path_str] = values[1]
+        self._queue.set_status(path_str, values[1])
         # Track progress percent for canvas bar overlay
         if progress_pct is not None:
             self._tree_progress[item_id] = (progress_pct, values[1])
@@ -4996,8 +4985,7 @@ class TranscriberApp(tk.Tk):
                 f"use Cancel to stop the whole run.",
                 parent=self)
             return
-        with self._queue_lock:
-            self.file_paths[:] = [p for p in self.file_paths if p not in selected_paths]
+        self._queue.remove(selected_paths)
         # The error goes with the row. Left behind, it keeps "Retry failed"
         # on screen after a later run in which nothing failed.
         for path_str in selected_paths:
@@ -5031,7 +5019,7 @@ class TranscriberApp(tk.Tk):
                     "Clear the file list and this session's activity log and statistics?",
                     parent=self):
                 return
-        self.file_paths.clear()
+        self._queue.clear()
         self.file_errors.clear()
         self.file_durations.clear()
         self._tree_progress.clear()
@@ -5865,17 +5853,9 @@ class TranscriberApp(tk.Tk):
     def next_file(self) -> Optional[str]:
         """Claim the next Queued file and return it, or None if none remain.
 
-        Called by the worker thread. Reads only plain-Python state
-        (file_paths + file_status) under _queue_lock — deliberately no Tk
-        calls: a Treeview read from this thread could hit a mid-rebuild
-        tree (TclError aborts the batch) or deadlock against a GUI thread
-        blocked on the same lock.
-
-        The claim is what stops one file being handed out twice. The row does
-        not read "Running" until the GUI has drained ``file_started``, and a
-        file that fails in well under one 120 ms poll is asked for again
-        before that happens — so the answer is recorded here, at the moment
-        the file is given out, rather than waiting for the display to catch up.
+        Called by the worker thread; the queue reads only plain-Python
+        state under its own lock — no Tk calls, and the claim it records is
+        what stops one file being handed out twice (see FileQueue.next_file).
         """
         return self._queue.next_file()
 
@@ -6381,7 +6361,7 @@ class TranscriberApp(tk.Tk):
             self._activity_on_file_started(path_str, payload["name"])
             self._file_wall_starts[path_str] = time.time()
             self._file_paused_starts[path_str] = self._paused_now()
-            self._run_started_paths.add(path_str)
+            self._queue.mark_started(path_str)
             self.set_tree_row(path_str, status="Running", progress_text="0%", progress_pct=0.0)
             # The row now says Running, so file_status alone keeps this file
             # from being handed out again and the claim has done its job.

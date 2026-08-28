@@ -83,6 +83,13 @@ class FileQueue:
         with self.lock:
             self.status[path] = status
 
+    def replace_statuses(self, statuses: Dict[str, str]) -> None:
+        """Adopt *statuses* wholesale — for a display that has just rebuilt
+        itself and re-derived every row's status."""
+        with self.lock:
+            self.status.clear()
+            self.status.update(statuses)
+
     def counts_by_status(self) -> Dict[str, int]:
         """How many queued paths carry each status, missing entries Queued."""
         counts: Dict[str, int] = {}
@@ -139,6 +146,11 @@ class FileQueue:
             return
         with self.lock:
             self.claimed.discard(path)
+
+    def claimed_snapshot(self) -> set:
+        """A copy of the claims, safe to read outside the lock."""
+        with self.lock:
+            return set(self.claimed)
 
     def mark_started(self, path: str) -> None:
         with self.lock:

@@ -68,9 +68,8 @@ class QueueButtonHarness:
     _BTN_STYLES = TranscriberApp._BTN_STYLES
 
     def __init__(self, paths=None):
-        self.file_paths = list(paths or [])
-        self._queue_lock = threading.Lock()
-        self._claimed_paths = set()
+        from tests.helpers import install_file_queue
+        install_file_queue(self, paths or [])
         self.file_items = {}
         self.file_tree = MockTreeview()
         self.worker_thread = None

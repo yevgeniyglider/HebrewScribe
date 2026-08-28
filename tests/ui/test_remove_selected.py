@@ -249,12 +249,12 @@ class TestRemoveSelectedFiles:
         assert any("2 files" in msg for msg in h._log_messages)
 
     def test_remove_uses_queue_lock(self):
-        """Verify that _queue_lock is held during file_paths mutation."""
+        """The queue's lock is held while the file list is mutated."""
         h = RemoveHarness(["a.wav", "b.wav"])
         h.select(["a.wav"])
         lock_was_held = []
 
-        original_lock = h._queue_lock
+        original_lock = h._queue.lock
         class TrackedLock:
             def __enter__(self_lock):
                 original_lock.acquire()
@@ -263,9 +263,9 @@ class TestRemoveSelectedFiles:
             def __exit__(self_lock, *args):
                 original_lock.release()
 
-        h._queue_lock = TrackedLock()
+        h._queue.lock = TrackedLock()
         h.remove_selected_files()
-        assert lock_was_held, "Expected _queue_lock to be acquired"
+        assert lock_was_held, "Expected the queue lock to be acquired"
         assert h.file_paths == ["b.wav"]
 
 

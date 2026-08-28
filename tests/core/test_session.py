@@ -68,6 +68,23 @@ class TestStatuses:
         assert q.status["a"] == "Queued" and q.status["c"] == "Failed"
         assert q.requeue({"Failed"}) == ["c"]
 
+    def test_replace_statuses_adopts_the_mapping_wholesale(self):
+        q = FileQueue()
+        q.add("a")
+        q.add("b")
+        q.set_status("a", "Running")
+        q.replace_statuses({"a": "Done", "b": "Failed"})
+        assert q.status == {"a": "Done", "b": "Failed"}
+
+    def test_claimed_snapshot_is_a_copy(self):
+        q = FileQueue()
+        q.add("a")
+        q.next_file()
+        snap = q.claimed_snapshot()
+        assert snap == {"a"}
+        snap.add("stray")
+        assert q.claimed == {"a"}
+
     def test_a_path_with_no_status_entry_counts_as_queued(self):
         """A path is runnable from the moment it is added — the display may
         not have recorded a status for it yet."""
