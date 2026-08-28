@@ -35,7 +35,7 @@ diarization = ["pyannote.audio>=4,<5", "torch>=2.8", "torchaudio>=2.8", "numpy"]
 dev = ["pytest", "numpy", "tqdm"]
 
 [project.scripts]
-hebrewscribe = "hebrewscribe.ui.app:main"
+hebrewscribe = "hebrewscribe.cli:main"
 
 [project.urls]
 Homepage = "https://yevgeniyglider.com/hebrewscribe"
