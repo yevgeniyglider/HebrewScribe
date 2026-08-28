@@ -2,24 +2,40 @@
 identification, output writing, and the run lifecycle.
 
 Everything under this package is headless — no module here imports tkinter or
-anything from :mod:`hebrewscribe.ui`, and a test enforces it. The names
-re-exported below are the surface the rest of the application builds on.
+anything from :mod:`hebrewscribe.ui`, and a test enforces it. The names below
+are the curated surface the rest of the application builds on; importing them
+costs no engine, no numpy and no torch, so a consumer can reach the API
+before deciding what to run. (:mod:`hebrewscribe.core.recorder` is engine
+code too, but imports numpy at module scope — reach it by its own name.)
 """
 
+from hebrewscribe.core.events import EVENT_KINDS
+from hebrewscribe.core.hosts import CancelledByUser, ProgressHost, QueueHost
+from hebrewscribe.core.session import FileQueue, TranscriptionSession
+from hebrewscribe.core.settings import CONFIG_PATH, load_config, save_config
 from hebrewscribe.core.worker import (
-    CancelledByUser,
     RunOptions,
+    SelfTestCheck,
     SelfTestResult,
-    WorkerHost,
+    TranscriptionResult,
     run_selftest,
     run_transcription_worker,
 )
 
 __all__ = [
+    "CONFIG_PATH",
     "CancelledByUser",
+    "EVENT_KINDS",
+    "FileQueue",
+    "ProgressHost",
+    "QueueHost",
     "RunOptions",
+    "SelfTestCheck",
     "SelfTestResult",
-    "WorkerHost",
+    "TranscriptionResult",
+    "TranscriptionSession",
+    "load_config",
     "run_selftest",
     "run_transcription_worker",
+    "save_config",
 ]

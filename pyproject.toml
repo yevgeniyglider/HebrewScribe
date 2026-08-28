@@ -48,6 +48,7 @@ version = {attr = "hebrewscribe.__version__"}
 include = ["hebrewscribe*"]
 
 [tool.setuptools.package-data]
+"hebrewscribe" = ["py.typed"]
 "hebrewscribe.ui" = ["icon-64.png"]
 "hebrewscribe.ui.icons" = ["*.png"]
 

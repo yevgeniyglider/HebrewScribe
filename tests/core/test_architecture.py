@@ -79,5 +79,40 @@ class TestCoreIsHeadless(unittest.TestCase):
                     f"{module} does not import headless:\n{result.stderr}")
 
 
+class TestTheApiImportsLight(unittest.TestCase):
+
+    def test_the_curated_api_needs_no_gui_and_no_heavy_engine(self):
+        """`from hebrewscribe.core import ...` must work with tkinter
+        poisoned and cost neither numpy nor torch — a consumer reaches the
+        whole API surface before deciding what to run."""
+        code = (
+            "import sys\n"
+            "sys.modules['tkinter'] = None\n"
+            "import hebrewscribe.core as core\n"
+            "missing = [n for n in core.__all__ if not hasattr(core, n)]\n"
+            "assert not missing, missing\n"
+            "heavy = [m for m in ('numpy', 'torch', 'faster_whisper')\n"
+            "         if m in sys.modules]\n"
+            "assert not heavy, heavy\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True, text=True, cwd=REPO_ROOT, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_the_cli_imports_with_tkinter_poisoned(self):
+        """The terminal path is the shipped headless consumer; importing it
+        must not touch the GUI."""
+        code = (
+            "import sys\n"
+            "sys.modules['tkinter'] = None\n"
+            "import hebrewscribe.cli\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True, text=True, cwd=REPO_ROOT, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
