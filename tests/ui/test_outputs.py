@@ -580,18 +580,18 @@ class TestTheOutputFolderProbe:
     read-only share and a folder whose ACLs deny the write."""
 
     def test_a_folder_that_refuses_the_write_is_reported(self, tmp_path, monkeypatch):
-        import hebrewscribe.ui.app as app_mod
+        from hebrewscribe.core import utils as utils_mod
 
         def _denied(*args, **kwargs):
             raise PermissionError(13, "Permission denied")
 
-        monkeypatch.setattr(app_mod, "open", _denied, raising=False)
+        monkeypatch.setattr(utils_mod, "open", _denied, raising=False)
         with pytest.raises(OSError):
-            app_mod._probe_output_dir(tmp_path)
+            utils_mod.probe_output_dir(tmp_path)
 
     def test_the_probe_file_does_not_outlive_the_check(self, tmp_path):
-        import hebrewscribe.ui.app as app_mod
-        app_mod._probe_output_dir(tmp_path)
+        from hebrewscribe.core import utils as utils_mod
+        utils_mod.probe_output_dir(tmp_path)
         assert list(tmp_path.iterdir()) == []
 
     def test_the_probe_is_named_the_same_in_every_process(self, tmp_path,
@@ -599,12 +599,12 @@ class TestTheOutputFolderProbe:
         """A folder that keeps every file it is given keeps the probe. A name
         that varied by process would leave one more of them behind on every
         launch, in a folder whose owner cannot delete them either."""
-        import hebrewscribe.ui.app as app_mod
+        from hebrewscribe.core import utils as utils_mod
         _grant_create_only(monkeypatch, tmp_path)
-        monkeypatch.setattr(app_mod.os, "getpid", lambda: 1111)
-        app_mod._probe_output_dir(tmp_path)
-        monkeypatch.setattr(app_mod.os, "getpid", lambda: 2222)
-        app_mod._probe_output_dir(tmp_path)
+        monkeypatch.setattr(utils_mod.os, "getpid", lambda: 1111)
+        utils_mod.probe_output_dir(tmp_path)
+        monkeypatch.setattr(utils_mod.os, "getpid", lambda: 2222)
+        utils_mod.probe_output_dir(tmp_path)
         left = sorted(p.name for p in tmp_path.iterdir())
         assert len(left) == 1, left
 
@@ -617,24 +617,24 @@ class TestAFolderThatKeepsEveryFileItIsGiven:
     one and writes in place, which is what such a folder does allow."""
 
     def test_the_run_still_starts(self, tmp_path, monkeypatch):
-        import hebrewscribe.ui.app as app_mod
+        from hebrewscribe.core import utils as utils_mod
         _grant_create_only(monkeypatch, tmp_path)
-        app_mod._probe_output_dir(tmp_path)
+        utils_mod.probe_output_dir(tmp_path)
 
     def test_no_part_file_is_left_beside_the_transcript(self, tmp_path, monkeypatch):
-        import hebrewscribe.ui.app as app_mod
+        from hebrewscribe.core import utils as utils_mod
         from hebrewscribe.core import outputs
         _grant_create_only(monkeypatch, tmp_path)
-        app_mod._probe_output_dir(tmp_path)
+        utils_mod.probe_output_dir(tmp_path)
         outputs.write_txt(tmp_path / "a.txt", "hello")
         assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "hello\n"
         assert list(tmp_path.glob("*.part")) == []
 
     def test_the_rename_is_not_waited_out_once_per_file(self, tmp_path, monkeypatch):
-        import hebrewscribe.ui.app as app_mod
+        from hebrewscribe.core import utils as utils_mod
         from hebrewscribe.core import outputs
         _grant_create_only(monkeypatch, tmp_path)
-        app_mod._probe_output_dir(tmp_path)
+        utils_mod.probe_output_dir(tmp_path)
         attempts = []
         monkeypatch.setattr(outputs.os, "replace",
                             lambda src, dst: attempts.append(src))
@@ -644,12 +644,12 @@ class TestAFolderThatKeepsEveryFileItIsGiven:
 
     def test_a_folder_that_allows_removal_again_is_written_atomically(
             self, tmp_path, monkeypatch):
-        import hebrewscribe.ui.app as app_mod
+        from hebrewscribe.core import utils as utils_mod
         from hebrewscribe.core import outputs
         with monkeypatch.context() as create_only:
             _grant_create_only(create_only, tmp_path)
-            app_mod._probe_output_dir(tmp_path)
-        app_mod._probe_output_dir(tmp_path)
+            utils_mod.probe_output_dir(tmp_path)
+        utils_mod.probe_output_dir(tmp_path)
         seen = []
         real_mkstemp = outputs.tempfile.mkstemp
         monkeypatch.setattr(
@@ -743,7 +743,8 @@ class TestTheOutputFolderIsSettledBeforeTheRun:
         def _denied(*args, **kwargs):
             raise PermissionError(13, "Permission denied")
 
-        monkeypatch.setattr(app_mod, "open", _denied, raising=False)
+        from hebrewscribe.core import utils as utils_mod
+        monkeypatch.setattr(utils_mod, "open", _denied, raising=False)
         harness = _ValidateHarness(tmp_path / "out")
         assert app_mod.TranscriberApp.validate_before_run(harness) is None
         assert shown

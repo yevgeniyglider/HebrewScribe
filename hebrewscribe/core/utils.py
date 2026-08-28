@@ -44,6 +44,43 @@ def get_models_dir() -> Path:
     return models_dir
 
 
+def probe_output_dir(out_path: Path) -> None:
+    """Confirm a transcript can actually be written here. Raises OSError.
+
+    Creating the folder is not the same question as being allowed to write in
+    it, and a read-only folder answers only the second. Asked before the run
+    rather than after it, because the alternative is finding out once the
+    audio has already been transcribed.
+
+    A real file, not ``os.access``: on Windows that reports the permission
+    bits and misses read-only shares and folders whose ACLs deny the write.
+    One byte settles whether a file may be created here at all; how much
+    room is left for a transcript is a separate question, and only writing
+    the transcript answers it.
+
+    Removing the probe is also how the writer learns whether this folder
+    lets a file be taken back out of it, which replacing a transcript in one
+    step depends on. A folder that keeps it is written to directly instead.
+
+    The name is fixed rather than per-process, because a folder that keeps
+    every file keeps this one too: one name means one such file however many
+    times the app is opened. Two copies running at once write the same byte
+    and each try to remove it, and a removal that finds it already gone
+    counts as a removal.
+    """
+    # Imported here: outputs imports this module, so a top-level import
+    # would be a cycle.
+    from hebrewscribe.core.outputs import clear_temp_file
+    probe = out_path / ".hebrewscribe-write-test"
+    try:
+        with open(probe, "wb") as fh:
+            fh.write(b"\0")
+    finally:
+        if not clear_temp_file(probe):
+            # Written but not removable: writing is what the run needs.
+            logger.debug("Could not remove the output-folder probe %s", probe)
+
+
 def bidi_name(name: str) -> str:
     """Wrap a filename for DISPLAY when its first strong character is RTL.
 

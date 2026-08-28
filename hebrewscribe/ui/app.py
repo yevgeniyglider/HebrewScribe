@@ -16,12 +16,17 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 from hebrewscribe.core.utils import (
     AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, LANGUAGE_DISPLAY, OUTPUT_FORMATS,
     PHASE_IDENTIFYING_SPEAKERS, SYSTEM_FONT, bidi_name, plural, shorten,
-    load_json, save_json, is_package_installed,
-    ffmpeg_available, probe_duration_seconds, _open_path, download_percent,
+    is_package_installed,
+    ffmpeg_available, probe_duration_seconds, probe_output_dir, _open_path,
+    download_percent,
     format_hms, get_log_dir, setup_logging,
 )
 from hebrewscribe.core.events import EVENT_KINDS
 from hebrewscribe.core.outputs import clear_temp_file, write_atomic
+from hebrewscribe.core.settings import (
+    CONFIG_PATH, CONFIG_DEFAULTS, load_config, migrate_model_policy,
+    save_config,
+)
 from hebrewscribe.core.models import (
     OPENAI_MODELS, FASTER_WHISPER_MODELS, RECOMMENDED_MODEL,
     KNOWN_MODELS, MODEL_POLICY_VERSION,
@@ -64,50 +69,6 @@ _HAS_PYANNOTE = is_package_installed("pyannote.audio")
 APP_TITLE = "HebrewScribe"
 
 logger = logging.getLogger(APP_TITLE)
-CONFIG_PATH = Path.home() / ".hebrewscribe_config.json"
-_OLD_CONFIG_PATH = Path.home() / ".whisper_hebrew_transcriber_config.json"
-# Migrate config from old name (zero-friction rename)
-if not CONFIG_PATH.exists() and _OLD_CONFIG_PATH.exists():
-    try:
-        import shutil
-        shutil.copy2(_OLD_CONFIG_PATH, CONFIG_PATH)
-        logging.getLogger("HebrewScribe").info(
-            "Migrated config from %s to %s", _OLD_CONFIG_PATH, CONFIG_PATH
-        )
-    except OSError:
-        pass  # Fall through to defaults
-
-
-def _migrate_model_policy(config_data: dict) -> bool:
-    """Discard cached per-language model picks when the model policy moves.
-
-    ``last_model_<lang>`` holds the display label of the model the app itself
-    chose last time, and that label outranks the current recommendation on the
-    next launch. A label is not a stable identifier, so when
-    ``MODEL_POLICY_VERSION`` advances the cached labels are dropped and each
-    language is resolved again from the models module.
-
-    Every governed language is cleared, not just the one whose model changed: a
-    language whose model stayed put resolves straight back to the same one. A
-    label is cleared only when it names a model this policy governs, so a pick
-    made under another backend — whose models the policy says nothing about, and
-    for which no recommendation would replace it — is left as the user left it.
-    Returns True if anything changed, so the caller can persist the result.
-    """
-    if config_data.get("model_policy_version", 0) >= MODEL_POLICY_VERSION:
-        return False
-    governed = {info["friendly"] for info in KNOWN_MODELS.values()}
-    stale = [key for key, label in config_data.items()
-             if key.startswith("last_model_")
-             and any(name in str(label) for name in governed)]
-    for key in stale:
-        del config_data[key]
-    config_data["model_policy_version"] = MODEL_POLICY_VERSION
-    if stale:
-        logger.info("Model policy advanced to %d; re-resolving models for: %s",
-                    MODEL_POLICY_VERSION,
-                    ", ".join(k[len("last_model_"):] for k in stale))
-    return True
 
 
 # ---------------------------------------------------------------------------
@@ -156,40 +117,6 @@ def queue_overflows(first: float, last: float, viewport_px: int) -> bool:
     horizontal bar and its height for the vertical one.
     """
     return hidden_scroll_px(first, last, viewport_px) > QUEUE_OVERFLOW_SLACK_PX
-
-
-def _probe_output_dir(out_path: Path) -> None:
-    """Confirm a transcript can actually be written here. Raises OSError.
-
-    Creating the folder is not the same question as being allowed to write in
-    it, and a read-only folder answers only the second. Asked before the run
-    rather than after it, because the alternative is finding out once the
-    audio has already been transcribed.
-
-    A real file, not ``os.access``: on Windows that reports the permission
-    bits and misses read-only shares and folders whose ACLs deny the write.
-    One byte settles whether a file may be created here at all; how much
-    room is left for a transcript is a separate question, and only writing
-    the transcript answers it.
-
-    Removing the probe is also how the writer learns whether this folder
-    lets a file be taken back out of it, which replacing a transcript in one
-    step depends on. A folder that keeps it is written to directly instead.
-
-    The name is fixed rather than per-process, because a folder that keeps
-    every file keeps this one too: one name means one such file however many
-    times the app is opened. Two copies running at once write the same byte
-    and each try to remove it, and a removal that finds it already gone
-    counts as a removal.
-    """
-    probe = out_path / ".hebrewscribe-write-test"
-    try:
-        with open(probe, "wb") as fh:
-            fh.write(b"\0")
-    finally:
-        if not clear_temp_file(probe):
-            # Written but not removable: writing is what the run needs.
-            logger.debug("Could not remove the output-folder probe %s", probe)
 
 
 def sync_queue_scrollbar(bar, first: float, last: float, viewport_px: int,
@@ -340,14 +267,7 @@ class TranscriberApp(tk.Tk):
 
         # Copy the defaults table so a fresh install's config never aliases
         # the class attribute (its lists would be shared and mutable).
-        self.config_data = load_json(CONFIG_PATH, {
-            k: (list(v) if isinstance(v, list) else v)
-            for k, v in self._CONFIG_DEFAULTS.items()
-        })
-        # Persist immediately: the re-resolved model must survive a launch that
-        # never reaches save_config_from_ui.
-        if _migrate_model_policy(self.config_data):
-            save_json(CONFIG_PATH, self.config_data)
+        self.config_data = load_config()
 
         self.worker_thread: Optional[threading.Thread] = None
         self._folder_scan_thread: Optional[threading.Thread] = None
@@ -3412,31 +3332,10 @@ class TranscriberApp(tk.Tk):
         var = self.format_vars[fmt]
         var.set(not var.get())
 
-    # First-run configuration. load_json returns this table only when no
-    # config file exists yet; _reset_to_recommended reads the same table, so
-    # "what a fresh install does" has one definition.
-    _CONFIG_DEFAULTS = {
-        "extra_model_roots": [],
-        "last_output_dir": "",
-        "last_backend": "",
-        "last_language": "he",
-        "last_task": "transcribe",
-        "last_device": "auto",
-        "last_compute_type": "auto",
-        "last_beam_size": 5,
-        "last_vad_filter": True,
-        # Matches SPEED_PRESETS["quality"], the default preset applied on
-        # every launch — the other three advanced values agree with it too.
-        "last_condition_on_previous_text": True,
-        "last_batch_size": 0,
-        "last_speed_preset": "quality",
-        "last_formats": ["txt", "srt"],
-        "experimental_recording": False,
-        "overwrite_outputs": False,
-        "last_diarize": False,
-        "last_num_speakers": 0,
-        "diarize_device": "auto",
-    }
+    # First-run configuration — the settings module's table, under the name
+    # the dialog code reads. _reset_to_recommended reads it too, so "what a
+    # fresh install does" has one definition.
+    _CONFIG_DEFAULTS = CONFIG_DEFAULTS
 
     _DIARIZE_DEVICE_DISPLAY = {"auto": "Auto (MPS)", "cpu": "CPU"}
 
@@ -5304,7 +5203,7 @@ class TranscriberApp(tk.Tk):
         # other failure in this method, it is reported as a sentence.
         try:
             out_path.mkdir(parents=True, exist_ok=True)
-            _probe_output_dir(out_path)
+            probe_output_dir(out_path)
         except OSError as e:
             messagebox.showerror(
                 "Cannot write to the output folder",
@@ -7326,7 +7225,7 @@ class TranscriberApp(tk.Tk):
         self.save_config()
 
     def save_config(self) -> None:
-        save_json(CONFIG_PATH, self.config_data)
+        save_config(self.config_data)
 
 
 def _enable_dpi_awareness() -> None:
