@@ -2830,19 +2830,24 @@ class TranscriberApp(tk.Tk):
             foreground=C.TEXT_TERTIARY)
         # Held on the app so the poller can read the current step from it.
         self._selftest_host = self._SelfTestHost()
+        # The Tk vars are read here, on the main thread — a variable read
+        # from the worker thread races the Tk main loop.
         self._selftest_thread = threading.Thread(
-            target=self._selftest_worker, daemon=True)
+            target=self._selftest_worker, daemon=True,
+            args=(self.backend_var.get(), self.device_var.get(),
+                  self.compute_type_var.get()))
         self._selftest_thread.start()
         self._poll_selftest()
 
-    def _selftest_worker(self) -> None:
+    def _selftest_worker(self, backend: str, device: str,
+                         compute_type: str) -> None:
         """Background thread: run the self-test and store the result."""
         self._selftest_result: Optional[SelfTestResult] = None
         self._selftest_result = run_selftest(
             self._selftest_host,
-            backend=self.backend_var.get(),
-            device=self.device_var.get(),
-            compute_type=self.compute_type_var.get(),
+            backend=backend,
+            device=device,
+            compute_type=compute_type,
         )
 
     def _poll_selftest(self) -> None:
