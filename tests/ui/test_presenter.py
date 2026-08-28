@@ -1,0 +1,114 @@
+"""The presenter's strings, pinned exactly.
+
+These are the words the app has always shown; the presenter is now their
+single source. Every expectation is written out in full so a drifted word
+fails loudly rather than passing a property check.
+"""
+
+from hebrewscribe.ui import presenter
+
+
+class TestPhaseLabels:
+    def test_the_fixed_phases(self):
+        assert presenter.phase_label("transcribing") == "Transcribing"
+        assert presenter.phase_label("transcribing_openai") == \
+            "Transcribing (openai-whisper)"
+        assert presenter.phase_label("initializing") == \
+            "Initializing (faster-whisper)"
+        assert presenter.phase_label("writing_outputs") == "Writing outputs"
+        assert presenter.phase_label("identifying_speakers") == \
+            "Identifying speakers…"
+        assert presenter.phase_label("grouping_speakers") == \
+            "Grouping speakers…"
+
+    def test_the_counted_phases(self):
+        assert presenter.phase_label("preparing", idx=3, total=7) == \
+            "Preparing file 3/7"
+        assert presenter.phase_label("retrying", idx=3, total=7) == \
+            "Retrying 3/7"
+
+    def test_an_unknown_token_shows_itself(self):
+        assert presenter.phase_label("someday_phase") == "someday_phase"
+
+
+class TestJobStatus:
+    def test_the_fixed_lines(self):
+        assert presenter.job_status_line("loading_model") == "Loading model…"
+        assert presenter.job_status_line("redownloading_model") == \
+            "Re-downloading model (cache was corrupt)…"
+        assert presenter.job_status_line("loading_speaker_model") == \
+            "Loading speaker identification model…"
+        assert presenter.job_status_line("model_ready") == \
+            "Model loaded. Ready to transcribe."
+
+    def test_the_file_line(self):
+        assert presenter.job_status_line(
+            "file", idx=2, total=5, name="talk.mp3") == "2/5: talk.mp3"
+
+    def test_the_retry_file_line(self):
+        assert presenter.job_status_line(
+            "file", idx=2, total=5, name="talk.mp3", retry=True) == \
+            "2/5: talk.mp3 (retry)"
+
+    def test_an_rtl_name_gets_its_bidi_base(self):
+        line = presenter.file_line(1, 1, "שיחה.mp3")
+        assert line.startswith("1/1: ")
+        # RLE ... PDF + trailing LRM, exactly as bidi_name wraps names.
+        assert "‫" in line and "‬" in line
+
+
+class TestRunSummary:
+    def test_finished(self):
+        assert presenter.run_summary(3, 1) == \
+            "Finished. Completed: 3. Failed: 1."
+
+    def test_cancelled(self):
+        assert presenter.run_summary(2, 0, cancelled=True) == \
+            "Cancelled. Completed: 2. Failed: 0."
+
+    def test_stopped(self):
+        assert presenter.run_summary(1, 0, stopped=True) == \
+            "Stopped after current file. Completed: 1. Failed: 0."
+
+
+class TestSpeakersIdentified:
+    def test_one_speaker(self):
+        assert presenter.speakers_identified_line(1) == "Identified 1 speaker"
+
+    def test_two_speakers(self):
+        assert presenter.speakers_identified_line(2) == "Identified 2 speakers"
+
+
+class TestSelfTestLines:
+    def test_each_status(self):
+        assert presenter.selftest_check_line("ok", "ffmpeg is available") == \
+            "[OK] ffmpeg is available"
+        assert presenter.selftest_check_line(
+            "warn", "ffmpeg not found (pre-conversion disabled)") == \
+            "[WARN] ffmpeg not found (pre-conversion disabled)"
+        assert presenter.selftest_check_line(
+            "fail", "Test audio clip not found") == \
+            "[FAIL] Test audio clip not found"
+
+
+class TestRecorderStatus:
+    def test_the_fixed_lines(self):
+        assert presenter.rec_status_line("vad_loading") == "Loading VAD model…"
+        assert presenter.rec_status_line("mic_starting") == \
+            "Starting microphone…"
+        assert presenter.rec_status_line("speak_now") == \
+            "Recording — speak now"
+        assert presenter.rec_status_line("model_preparing") == \
+            "Preparing model — audio is being captured…"
+        assert presenter.rec_status_line("model_loading") == \
+            "Loading transcription model…"
+        assert presenter.rec_status_line("transcribing") == "Transcribing…"
+        assert presenter.rec_status_line("stopped") == "Recording stopped"
+        assert presenter.rec_status_line("finishing_sentence") == \
+            "Still finishing the last sentence — it will appear here shortly."
+
+    def test_the_download_lines(self):
+        assert presenter.rec_status_line(
+            "downloading", spec="org/model") == "Downloading model: org/model…"
+        assert presenter.rec_status_line(
+            "downloading", percent=42.0) == "Downloading model: 42%…"
