@@ -1,0 +1,86 @@
+"""The event registry: every kind the engine can post, and its payload.
+
+Events are string kinds with keyword payloads — the wire format between the
+engine and whoever hosts it. This module is the single list of what can come
+out of ``post_event`` (and the recorder's event callback): a kind that is not
+registered here must not be posted, and a registered kind must carry at least
+its required keys on every post. Both halves are enforced — statically by
+``tests/core/test_events.py``, and at runtime by the test suite's mock host,
+which rejects unregistered kinds and missing keys.
+
+``REQUIRED_KEYS`` names the keys present on every post of a kind;
+``OPTIONAL_KEYS`` the keys a post may add. A host must tolerate optional keys
+being absent and unknown optional keys never appear — extending a payload
+means extending the registry in the same change.
+"""
+
+from typing import Dict, FrozenSet
+
+# --- Batch worker ----------------------------------------------------------
+LOG = "log"                            # a line for the activity log
+JOB_STATUS = "job_status"              # one-line run status for the banner
+CURRENT_FILE = "current_file"          # the file now being worked on
+CURRENT_PROGRESS = "current_progress"  # per-file progress figures
+FILE_STARTED = "file_started"          # a file left the queue and began
+FILE_FINISHED = "file_finished"        # a file completed successfully
+FILE_FAILED = "file_failed"            # a file ended in an error
+OVERALL_PROGRESS = "overall_progress"  # whole-batch progress figures
+PREVIEW = "preview"                    # transcript text as it streams
+SPEAKERS_DETECTED = "speakers_detected"  # speaker count, once known
+PAUSED = "paused"                      # the worker is sitting in a pause
+RESUMED = "resumed"                    # the pause ended (always paired)
+DONE = "done"                          # the batch ended (however it ended)
+FAILED = "failed"                      # the whole run failed fatally
+DOWNLOAD_START = "download_start"      # a model download began
+DOWNLOAD_PROGRESS = "download_progress"  # bytes moved so far
+DOWNLOAD_DONE = "download_done"        # the download completed
+SELFTEST_PROGRESS = "selftest_progress"  # the current self-test step
+
+# --- Live recorder ---------------------------------------------------------
+REC_STATUS = "rec_status"              # one-line recorder status
+REC_LEVEL = "rec_level"                # microphone level, 0.0-1.0
+REC_TEXT = "rec_text"                  # the accumulated dictation text
+REC_ERROR = "rec_error"                # a recorder error, user-readable
+REC_STOPPED = "rec_stopped"            # the recorder finished shutting down
+
+REQUIRED_KEYS: Dict[str, FrozenSet[str]] = {
+    LOG: frozenset({"message"}),
+    JOB_STATUS: frozenset({"message"}),
+    CURRENT_FILE: frozenset({"name", "phase"}),
+    CURRENT_PROGRESS: frozenset({"path", "phase", "row_status", "percent",
+                                 "elapsed", "speed", "eta"}),
+    FILE_STARTED: frozenset({"path", "name", "idx", "total", "duration",
+                             "phase"}),
+    FILE_FINISHED: frozenset({"path", "language", "audio_seconds"}),
+    FILE_FAILED: frozenset({"path", "status", "progress_text"}),
+    OVERALL_PROGRESS: frozenset({"value", "done", "failed", "running"}),
+    PREVIEW: frozenset({"text"}),
+    SPEAKERS_DETECTED: frozenset({"count"}),
+    PAUSED: frozenset(),
+    RESUMED: frozenset(),
+    DONE: frozenset({"done_count", "failed_count", "cancelled", "stopped",
+                     "message", "show_warning"}),
+    FAILED: frozenset({"message"}),
+    DOWNLOAD_START: frozenset({"repo_id"}),
+    DOWNLOAD_PROGRESS: frozenset({"downloaded", "total", "file_desc"}),
+    DOWNLOAD_DONE: frozenset({"repo_id"}),
+    SELFTEST_PROGRESS: frozenset({"step"}),
+    REC_STATUS: frozenset({"message"}),
+    REC_LEVEL: frozenset({"level"}),
+    REC_TEXT: frozenset({"text", "language"}),
+    REC_ERROR: frozenset({"message"}),
+    REC_STOPPED: frozenset(),
+}
+
+OPTIONAL_KEYS: Dict[str, FrozenSet[str]] = {
+    LOG: frozenset({"level"}),
+    CURRENT_FILE: frozenset({"language"}),
+    # processed/total seconds are OMITTED by the diarization pass so the
+    # batch-ETA audio accounting is not double-counted.
+    CURRENT_PROGRESS: frozenset({"processed_seconds", "total_seconds"}),
+    FILE_FAILED: frozenset({"error_message"}),
+    PREVIEW: frozenset({"new_turn", "speaker_label", "segment_advance"}),
+    REC_STOPPED: frozenset({"finished"}),
+}
+
+EVENT_KINDS: FrozenSet[str] = frozenset(REQUIRED_KEYS)

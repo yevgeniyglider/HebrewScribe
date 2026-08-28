@@ -20,6 +20,7 @@ from hebrewscribe.core.utils import (
     ffmpeg_available, probe_duration_seconds, _open_path, download_percent,
     format_hms, get_log_dir, setup_logging,
 )
+from hebrewscribe.core.events import EVENT_KINDS
 from hebrewscribe.core.outputs import clear_temp_file, write_atomic
 from hebrewscribe.core.models import (
     OPENAI_MODELS, FASTER_WHISPER_MODELS, RECOMMENDED_MODEL,
@@ -6347,6 +6348,15 @@ class TranscriberApp(tk.Tk):
             pass
         self.after(120, self.process_event_queue)
 
+    # The GUI's own event kinds — put on the queue by app.py itself (folder
+    # scans, duration probes, the worker-thread crash guard, the device
+    # probe), never posted by the engine. Everything else the dispatcher
+    # accepts is registered in hebrewscribe.core.events.
+    _UI_EVENT_KINDS = frozenset({
+        "file_duration", "folder_scan_done", "fatal_error",
+        "device_probe_ready",
+    })
+
     def _handle_event(self, kind: str, payload: dict) -> None:
         """Process a single worker event. Exceptions are caught by the caller."""
         if kind == "log":
@@ -6758,14 +6768,19 @@ class TranscriberApp(tk.Tk):
             self._rec_level_bar.place_configure(width=0)
         else:
             # An event kind with no branch above is dropped, and a dropped
-            # terminal event would leave the controls locked. Every kind is
-            # handled; this records the one that is not.
-            logger.warning("Unhandled worker event kind: %s", kind)
+            # terminal event would leave the controls locked. Every kind —
+            # the core registry plus _UI_EVENT_KINDS — is handled; this
+            # records one that is not, naming which contract it escaped.
+            registered = (kind in EVENT_KINDS
+                          or kind in self._UI_EVENT_KINDS)
+            logger.warning("Unhandled%s event kind: %s",
+                           "" if registered else " unregistered", kind)
 
     # Worker methods (run_transcription_worker, load_model, transcribe_*,
-    # write_outputs, cuda_available) extracted to hebrewscribe.core.worker.
-    # TranscriberApp implements WorkerHost via: post_event, check_for_cancel,
-    # wait_if_paused, cancel_requested, stop_requested, pause_event.
+    # write_outputs) live in hebrewscribe.core.worker; hardware probes in
+    # hebrewscribe.core.hw. TranscriberApp implements the QueueHost protocol
+    # via: post_event, next_file, run_total, cancel_requested,
+    # stop_requested, pause_event.
 
     def open_output_folder(self) -> None:
         path = self.output_dir_var.get().strip()

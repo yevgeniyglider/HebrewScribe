@@ -69,10 +69,14 @@ def fake_cuda_torch(free_gb, total_gb=None):
 
 
 class MockApp:
-    """Minimal mock implementing the WorkerHost protocol.
+    """Minimal mock implementing the QueueHost protocol.
 
     Used by test_worker.py (unit tests with mocked models) and
     test_e2e.py (integration test with real models).
+
+    ``post_event`` enforces the event registry: every engine test that posts
+    through this mock proves its kind is registered and its payload carries
+    the required keys, so the registry cannot drift from the call sites.
     """
 
     def __init__(self, files=None):
@@ -86,6 +90,16 @@ class MockApp:
         self._started = 0
 
     def post_event(self, kind, **payload):
+        from hebrewscribe.core import events
+        assert kind in events.EVENT_KINDS, \
+            f"unregistered event kind {kind!r} (register it in core/events.py)"
+        missing = events.REQUIRED_KEYS[kind] - payload.keys()
+        assert not missing, \
+            f"event {kind!r} posted without its required keys {sorted(missing)}"
+        unknown = (payload.keys() - events.REQUIRED_KEYS[kind]
+                   - events.OPTIONAL_KEYS.get(kind, frozenset()))
+        assert not unknown, \
+            f"event {kind!r} carries unregistered keys {sorted(unknown)}"
         self.events.append((kind, payload))
 
     def next_file(self):
