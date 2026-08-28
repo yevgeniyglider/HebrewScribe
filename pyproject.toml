@@ -28,6 +28,11 @@ recording = ["sounddevice>=0.4", "silero-vad>=5.0", "faster-whisper>=1.0",
 # in-memory waveform dicts, so torchcodec is never invoked (frozen builds
 # exclude it entirely).
 diarization = ["pyannote.audio>=4,<5", "torch>=2.8", "torchaudio>=2.8", "numpy"]
+# What the fast test suite needs: pytest to run it, numpy because the
+# recorder module imports it at module scope, and tqdm because the download
+# progress tests drive the real thread_map surface. The suite stubs tkinter
+# and mocks the transcription engines, so nothing heavier is required.
+dev = ["pytest", "numpy", "tqdm"]
 
 [project.scripts]
 hebrewscribe = "hebrewscribe.app:main"
