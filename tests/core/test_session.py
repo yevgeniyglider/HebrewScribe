@@ -171,6 +171,16 @@ class TestRunCounters:
         q.set_status("a", "Running")
         assert q.run_total() == 1
 
+    def test_a_status_less_path_counts_as_queued(self):
+        """The queue-wide rule — no entry means Queued — holds for the run
+        denominator too, not only for next_file."""
+        q = FileQueue()
+        with q.lock:
+            q.paths.append("bare")
+        assert q.run_total() == 1
+        q.add("b")
+        assert q.run_total() == 2
+
     def test_never_less_than_one(self):
         assert FileQueue().run_total() == 1
 

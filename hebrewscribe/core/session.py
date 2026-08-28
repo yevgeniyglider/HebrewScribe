@@ -171,7 +171,7 @@ class FileQueue:
         """
         with self.lock:
             queued = sum(1 for p in self.paths
-                         if self.status.get(p) == QUEUED)
+                         if self.status.get(p, QUEUED) == QUEUED)
             started = len(self.run_started)
         return max(1, started + queued)
 
