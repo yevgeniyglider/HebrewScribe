@@ -11,6 +11,7 @@ from unittest.mock import patch
 import pytest
 
 import hebrewscribe.ui.app as app_mod
+from hebrewscribe.core.worker import SelfTestCheck
 from hebrewscribe.ui.app import TranscriberApp
 
 
@@ -280,13 +281,13 @@ class TestSelfTestCount:
 
     def test_warnings_are_counted_in_the_total(self):
         app = _SelfTestHarness(_SelfTestResult(
-            ["[OK] a", "[OK] b", "[WARN] c"]))
+            [SelfTestCheck("ok", "a"), SelfTestCheck("ok", "b"), SelfTestCheck("warn", "c")]))
         app._poll_selftest()
         text = app._selftest_status.cget("text")
         assert "2/3 passed" in text, text
 
     def test_a_warning_is_named_rather_than_counted_as_a_pass(self):
-        app = _SelfTestHarness(_SelfTestResult(["[OK] a", "[WARN] c"]))
+        app = _SelfTestHarness(_SelfTestResult([SelfTestCheck("ok", "a"), SelfTestCheck("warn", "c")]))
         app._poll_selftest()
         text = app._selftest_status.cget("text")
         assert "1/2 passed" in text, text
@@ -294,12 +295,12 @@ class TestSelfTestCount:
 
     def test_several_warnings_read_as_plural(self):
         app = _SelfTestHarness(_SelfTestResult(
-            ["[OK] a", "[WARN] b", "[WARN] c"]))
+            [SelfTestCheck("ok", "a"), SelfTestCheck("warn", "b"), SelfTestCheck("warn", "c")]))
         app._poll_selftest()
         assert "2 warnings" in app._selftest_status.cget("text")
 
     def test_a_clean_run_says_nothing_about_warnings(self):
-        app = _SelfTestHarness(_SelfTestResult(["[OK] a", "[OK] b"]))
+        app = _SelfTestHarness(_SelfTestResult([SelfTestCheck("ok", "a"), SelfTestCheck("ok", "b")]))
         app._poll_selftest()
         text = app._selftest_status.cget("text")
         assert "2/2 passed" in text, text
@@ -307,7 +308,7 @@ class TestSelfTestCount:
 
     def test_failures_are_counted_and_open_the_detail_dialog(self):
         app = _SelfTestHarness(_SelfTestResult(
-            ["[OK] a", "[FAIL] b", "[WARN] c"], passed=False))
+            [SelfTestCheck("ok", "a"), SelfTestCheck("fail", "b"), SelfTestCheck("warn", "c")], passed=False))
         app._poll_selftest()
         assert "1/3 passed" in app._selftest_status.cget("text")
         assert len(app.shown) == 1
@@ -317,7 +318,7 @@ class TestSelfTestCount:
         which is the ordinary case; counting it in the total would read a
         healthy machine as 2/3."""
         app = _SelfTestHarness(_SelfTestResult(
-            ["[OK] a", "[OK] b", "[--] speakers not installed"]))
+            [SelfTestCheck("ok", "a"), SelfTestCheck("ok", "b"), SelfTestCheck("skip", "speakers not installed")]))
         app._poll_selftest()
         text = app._selftest_status.cget("text")
         assert "2/2 passed" in text, text
@@ -325,20 +326,20 @@ class TestSelfTestCount:
 
     def test_warnings_and_skips_are_both_named(self):
         app = _SelfTestHarness(_SelfTestResult(
-            ["[OK] a", "[WARN] b", "[--] c"]))
+            [SelfTestCheck("ok", "a"), SelfTestCheck("warn", "b"), SelfTestCheck("skip", "c")]))
         app._poll_selftest()
         text = app._selftest_status.cget("text")
         assert text.startswith("1/2 passed, 1 warning, 1 skipped"), text
 
     def test_a_clean_run_says_nothing_about_skips(self):
-        app = _SelfTestHarness(_SelfTestResult(["[OK] a", "[OK] b"]))
+        app = _SelfTestHarness(_SelfTestResult([SelfTestCheck("ok", "a"), SelfTestCheck("ok", "b")]))
         app._poll_selftest()
         assert "skipped" not in app._selftest_status.cget("text")
 
     def test_an_early_abort_is_counted_from_the_emitted_lines(self):
         """A fatal error ends the run before every check reports, so the
         total comes from the emitted lines."""
-        app = _SelfTestHarness(_SelfTestResult(["[FAIL] boom"], passed=False))
+        app = _SelfTestHarness(_SelfTestResult([SelfTestCheck("fail", "boom")], passed=False))
         app._poll_selftest()
         assert "0/1 passed" in app._selftest_status.cget("text")
 

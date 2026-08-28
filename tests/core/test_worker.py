@@ -2155,7 +2155,7 @@ class TestSelfTestDiarization(unittest.TestCase):
             patch("hebrewscribe.core.diarize.is_diarization_available",
                   return_value=False)])
         self.assertTrue(result.passed)
-        self.assertTrue(any("optional" in c for c in result.checks))
+        self.assertTrue(any("optional" in c.detail for c in result.checks))
 
     def test_warn_when_weights_missing(self):
         result = self._run_selftest([
@@ -2164,7 +2164,7 @@ class TestSelfTestDiarization(unittest.TestCase):
             patch("hebrewscribe.core.diarize.resolve_weights_dir",
                   return_value=None)])
         self.assertTrue(result.passed)
-        self.assertTrue(any("download on first use" in c
+        self.assertTrue(any("download on first use" in c.detail
                             for c in result.checks))
 
     def test_ok_when_weights_present_and_pipeline_loads(self):
@@ -2176,7 +2176,7 @@ class TestSelfTestDiarization(unittest.TestCase):
             patch("hebrewscribe.core.diarize.load_diarization_pipeline",
                   return_value=MagicMock())])
         self.assertTrue(result.passed)
-        self.assertTrue(any("pipeline loads" in c for c in result.checks))
+        self.assertTrue(any("pipeline loads" in c.detail for c in result.checks))
 
     def test_fail_when_pipeline_broken(self):
         result = self._run_selftest([
@@ -2187,7 +2187,7 @@ class TestSelfTestDiarization(unittest.TestCase):
             patch("hebrewscribe.core.diarize.load_diarization_pipeline",
                   side_effect=RuntimeError("broken install"))])
         self.assertFalse(result.passed)
-        self.assertTrue(any("Speaker identification broken" in c
+        self.assertTrue(any("Speaker identification broken" in c.detail
                             for c in result.checks))
 
 

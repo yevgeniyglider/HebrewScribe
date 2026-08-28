@@ -2858,18 +2858,18 @@ class TranscriberApp(tk.Tk):
         if result is None:
             self._selftest_status.configure(text="Error", foreground=C.LOG_FAIL_FG)
             return
-        # Checks report as [OK], [FAIL], [WARN] or [--]. The first three ran,
-        # so they make up the total; a warning is not a pass and is named
-        # separately. A [--] check never ran — speaker identification on an
-        # install without it, or a run the user cancelled — so it is reported
-        # as skipped instead of counting towards the total, which would read
-        # a healthy machine as 6/7. The counts come from the emitted lines,
-        # since a fatal error ends the run before every check reports.
-        passed_count = sum(1 for c in result.checks if c.startswith("[OK]"))
-        warn_count = sum(1 for c in result.checks if c.startswith("[WARN]"))
-        skipped_count = sum(1 for c in result.checks if c.startswith("[--]"))
+        # ok, fail and warn all ran, so they make up the total; a warning
+        # is not a pass and is named separately. A skipped check never ran
+        # — speaker identification on an install without it, or a run the
+        # user cancelled — so it stays out of the total, which would
+        # otherwise read a healthy machine as 6/7. The counts come from
+        # the emitted records, since a fatal error ends the run before
+        # every check reports.
+        passed_count = sum(1 for c in result.checks if c.status == "ok")
+        warn_count = sum(1 for c in result.checks if c.status == "warn")
+        skipped_count = sum(1 for c in result.checks if c.status == "skip")
         total_checks = sum(1 for c in result.checks
-                           if c.startswith(("[OK]", "[FAIL]", "[WARN]")))
+                           if c.status in ("ok", "fail", "warn"))
         parts = [f"{passed_count}/{total_checks} passed"]
         if warn_count:
             parts.append(plural(warn_count, "warning"))
@@ -2915,7 +2915,8 @@ class TranscriberApp(tk.Tk):
                        relief="flat", borderwidth=0, padx=8, pady=8,
                        width=64, height=14)
         text.pack(fill="both", expand=True, pady=(8, 0))
-        report = "\n".join(result.checks)
+        report = presenter.selftest_report(result.checks, result.passed,
+                                           result.elapsed)
         if result.error:
             report += f"\n\nDetails:\n{result.error}"
         text.insert("1.0", report)

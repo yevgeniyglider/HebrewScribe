@@ -91,6 +91,18 @@ class TestSelfTestLines:
         assert presenter.selftest_check_line(
             "fail", "Test audio clip not found") == \
             "[FAIL] Test audio clip not found"
+        assert presenter.selftest_check_line(
+            "skip", "Cancelled by user") == "[--] Cancelled by user"
+
+    def test_the_report(self):
+        class C:
+            def __init__(self, status, detail):
+                self.status, self.detail = status, detail
+        checks = [C("ok", "a"), C("warn", "b")]
+        assert presenter.selftest_report(checks, True, 9.42) == \
+            "[OK] a\n[WARN] b\n\nAll checks passed in 9.4s"
+        assert presenter.selftest_report(checks, False, 9.42) == \
+            "[OK] a\n[WARN] b"
 
 
 class TestRecorderStatus:

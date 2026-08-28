@@ -77,8 +77,21 @@ def speakers_identified_line(count: int) -> str:
 
 # -- the self-test ---------------------------------------------------------
 
+_SELFTEST_TAGS = {"ok": "OK", "warn": "WARN", "fail": "FAIL",
+                  "skip": "--"}
+
+
 def selftest_check_line(status: str, detail: str) -> str:
-    return f"[{status.upper()}] {detail}"
+    return f"[{_SELFTEST_TAGS.get(status, status.upper())}] {detail}"
+
+
+def selftest_report(checks, passed: bool, elapsed: float) -> str:
+    """The full report text: every check's line, and the closing
+    sentence when everything passed."""
+    lines = [selftest_check_line(c.status, c.detail) for c in checks]
+    if passed:
+        lines.append(f"\nAll checks passed in {elapsed:.1f}s")
+    return "\n".join(lines)
 
 
 # -- the live recorder -----------------------------------------------------
