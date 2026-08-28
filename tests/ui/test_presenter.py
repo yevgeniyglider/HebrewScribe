@@ -11,6 +11,8 @@ from hebrewscribe.ui import presenter
 class TestPhaseLabels:
     def test_the_fixed_phases(self):
         assert presenter.phase_label("transcribing") == "Transcribing"
+        assert presenter.phase_label("transcribing_complete") == \
+            "Transcribing complete"
         assert presenter.phase_label("transcribing_openai") == \
             "Transcribing (openai-whisper)"
         assert presenter.phase_label("initializing") == \

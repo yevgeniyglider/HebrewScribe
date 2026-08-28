@@ -343,15 +343,6 @@ LANGUAGE_DISPLAY = {
 
 OUTPUT_FORMATS = ["txt", "srt", "json"]
 
-# Phase label for the speaker-identification pass. Shared so the worker, the
-# diarization progress hook and the GUI all name the phase identically — the
-# GUI keys the preview placeholder on an exact match.
-PHASE_IDENTIFYING_SPEAKERS = "Identifying speakers…"
-
-# Phase label for the final stage of the speaker pass. Distinct from the label
-# above, which the GUI matches exactly: this one appears only on progress
-# events.
-PHASE_GROUPING_SPEAKERS = "Grouping speakers…"
 
 
 def load_json(path: Path, default):

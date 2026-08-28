@@ -46,8 +46,8 @@ REC_STOPPED = "rec_stopped"            # the recorder finished shutting down
 
 REQUIRED_KEYS: Dict[str, FrozenSet[str]] = {
     LOG: frozenset({"message"}),
-    JOB_STATUS: frozenset({"message"}),
-    CURRENT_FILE: frozenset({"name", "phase"}),
+    JOB_STATUS: frozenset({"code"}),
+    CURRENT_FILE: frozenset({"name", "phase", "path"}),
     CURRENT_PROGRESS: frozenset({"path", "phase", "row_status", "percent",
                                  "elapsed", "speed", "eta"}),
     FILE_STARTED: frozenset({"path", "name", "idx", "total", "duration",
@@ -60,7 +60,7 @@ REQUIRED_KEYS: Dict[str, FrozenSet[str]] = {
     PAUSED: frozenset(),
     RESUMED: frozenset(),
     DONE: frozenset({"done_count", "failed_count", "cancelled", "stopped",
-                     "message", "show_warning"}),
+                     "show_warning"}),
     FAILED: frozenset({"message"}),
     FATAL_ERROR: frozenset({"message"}),
     DOWNLOAD_START: frozenset({"repo_id"}),
@@ -76,6 +76,7 @@ REQUIRED_KEYS: Dict[str, FrozenSet[str]] = {
 
 OPTIONAL_KEYS: Dict[str, FrozenSet[str]] = {
     LOG: frozenset({"level"}),
+    JOB_STATUS: frozenset({"idx", "total", "name", "retry"}),
     CURRENT_FILE: frozenset({"language"}),
     # processed/total seconds are OMITTED by the diarization pass so the
     # batch-ETA audio accounting is not double-counted.

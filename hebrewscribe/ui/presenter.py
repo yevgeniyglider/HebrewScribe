@@ -17,6 +17,7 @@ from hebrewscribe.core.utils import bidi_name, plural
 
 _PHASE_LABELS = {
     "transcribing": "Transcribing",
+    "transcribing_complete": "Transcribing complete",
     "transcribing_openai": "Transcribing (openai-whisper)",
     "initializing": "Initializing (faster-whisper)",
     "writing_outputs": "Writing outputs",

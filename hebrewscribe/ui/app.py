@@ -15,7 +15,7 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 from hebrewscribe.core.utils import (
     AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, LANGUAGE_DISPLAY, OUTPUT_FORMATS,
-    PHASE_IDENTIFYING_SPEAKERS, SYSTEM_FONT, bidi_name, plural, shorten,
+    SYSTEM_FONT, bidi_name, plural, shorten,
     is_package_installed,
     ffmpeg_available, probe_duration_seconds, probe_output_dir, _open_path,
     download_percent,
@@ -24,6 +24,7 @@ from hebrewscribe.core.utils import (
 from hebrewscribe.core.events import EVENT_KINDS
 from hebrewscribe.core.outputs import clear_temp_file, write_atomic
 from hebrewscribe.core.session import FileQueue, TranscriptionSession
+from hebrewscribe.ui import presenter
 from hebrewscribe.core.settings import (
     CONFIG_PATH, CONFIG_DEFAULTS, load_config, migrate_model_policy,
     save_config,
@@ -6247,7 +6248,10 @@ class TranscriberApp(tk.Tk):
                     "No supported audio/video files were found in:\n"
                     f"{payload.get('root', '')}")
         elif kind == "job_status":
-            self.job_status_var.set(payload["message"])
+            self.job_status_var.set(presenter.job_status_line(
+                payload["code"], idx=payload.get("idx"),
+                total=payload.get("total"), name=payload.get("name"),
+                retry=payload.get("retry", False)))
         elif kind == "download_start":
             repo = payload.get("repo_id", "")
             self.job_status_var.set(f"Downloading model: {repo}")
@@ -6288,16 +6292,17 @@ class TranscriberApp(tk.Tk):
             self._refresh_breathing_lines()
         elif kind == "current_file":
             self.current_file_var.set(bidi_name(payload.get("name", "--")))
-            self.current_phase_var.set(payload.get("phase", "--"))
+            phase = payload.get("phase", "")
+            phase_text = presenter.phase_label(phase) if phase else "--"
+            self.current_phase_var.set(phase_text)
             if payload.get("language"):
                 self._current_lang = payload["language"]
-            # If entering a blocking phase (openai-whisper), pulse the bar
-            phase = payload.get("phase", "")
-            if phase == PHASE_IDENTIFYING_SPEAKERS:
+            if phase == "identifying_speakers":
                 # This phase precedes transcription, so nothing has reached the
                 # preview yet. Say what is happening rather than show a blank.
-                self._set_preview_placeholder(phase)
-            if "openai-whisper" in phase.lower():
+                self._set_preview_placeholder(phase_text)
+            # A blocking phase (openai-whisper) pulses the bar
+            if phase == "transcribing_openai":
                 if str(self.current_progress.cget("mode")) != "indeterminate":
                     self.current_progress.config(mode="indeterminate")
                     self.current_progress.start(20)
@@ -6307,7 +6312,11 @@ class TranscriberApp(tk.Tk):
             percent = max(0.0, min(100.0, float(payload.get("percent", 0.0))))
             self._smooth_set_progress(self.current_progress, percent)
             self._current_file_pct = percent
-            self.current_phase_var.set(payload.get("phase", self.current_phase_var.get()))
+            self.current_phase_var.set(
+                presenter.phase_label(payload["phase"],
+                                      idx=payload.get("idx"),
+                                      total=payload.get("total"))
+                if payload.get("phase") else self.current_phase_var.get())
             # Store typed values for breathing line compose
             speed = payload.get("speed")
             self._last_file_speed = float(speed) if isinstance(speed, (int, float)) and speed > 0 else None
@@ -6359,7 +6368,10 @@ class TranscriberApp(tk.Tk):
             # Same RTL base the window title and the queue rows already give
             # this name; without it the card beside them scrambles.
             self.current_file_var.set(bidi_name(payload["name"]))
-            self.current_phase_var.set(payload.get("phase", "Starting"))
+            self.current_phase_var.set(presenter.phase_label(
+                payload["phase"], idx=payload.get("idx"),
+                total=payload.get("total")) if payload.get("phase")
+                else "Starting")
             self._cancel_progress_anim(self.current_progress)
             self.current_progress["value"] = 0
             self._current_file_pct = 0.0
@@ -6472,12 +6484,15 @@ class TranscriberApp(tk.Tk):
             self._session_done_count += done_n
             self._session_failed_count += failed_n
             self._session_run_count += 1
-            msg = payload["message"]
+            msg = presenter.run_summary(done_n, failed_n,
+                                        cancelled=bool(payload.get("cancelled")),
+                                        stopped=bool(payload.get("stopped")))
+            summary_line = msg
             # Build completion stats
             stats = self._build_completion_stats(wall_seconds, done_n, failed_n)
             if stats:
                 msg += f"\n{stats}"
-            self.job_status_var.set(payload["message"] + (f"  ({format_hms(wall_seconds)} elapsed)" if wall_seconds > 0 else ""))
+            self.job_status_var.set(summary_line + (f"  ({format_hms(wall_seconds)} elapsed)" if wall_seconds > 0 else ""))
             self._last_job_wall = wall_seconds
             if payload.get("cancelled"):
                 self.current_phase_var.set("Cancelled")

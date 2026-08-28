@@ -43,10 +43,8 @@ from typing import List, Optional
 
 from hebrewscribe.core.hosts import (ProgressHost, check_for_cancel,
                                      wait_if_paused)
-from hebrewscribe.core.utils import (PHASE_GROUPING_SPEAKERS,
-                                PHASE_IDENTIFYING_SPEAKERS, _bundled_bin,
-                                get_models_dir, is_package_available,
-                                run_command)
+from hebrewscribe.core.utils import (_bundled_bin, get_models_dir,
+                                     is_package_available, run_command)
 
 logger = logging.getLogger("HebrewScribe")
 
@@ -481,9 +479,9 @@ def diarize_waveform(pipeline, waveform: dict, host: ProgressHost,
         # Clustering and reconstruction run without the hook, so the bar stops
         # at the ceiling of the last hooked phase. Name the stage that follows
         # on its final tick; the percentage stays where the hook left it.
-        phase = PHASE_IDENTIFYING_SPEAKERS
+        phase = "identifying_speakers"
         if step_name == _LAST_HOOKED_STEP and completed >= total:
-            phase = PHASE_GROUPING_SPEAKERS
+            phase = "grouping_speakers"
         now = time.monotonic()
         if now - state["last_post"] < _PROGRESS_THROTTLE_SEC and completed < total:
             return

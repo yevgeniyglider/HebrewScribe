@@ -100,7 +100,8 @@ class TestWorkerHappyPath(unittest.TestCase):
             self.assertIn("file_finished", kinds)
             self.assertIn("done", kinds)
             done_event = [e for e in app.events if e[0] == "done"][0]
-            self.assertIn("Finished", done_event[1]["message"])
+            self.assertFalse(done_event[1]["cancelled"])
+            self.assertFalse(done_event[1]["stopped"])
             self.assertEqual(done_event[1]["done_count"], 1)
             self.assertEqual(done_event[1]["failed_count"], 0)
 
@@ -463,7 +464,7 @@ class TestCompletionProgress(unittest.TestCase):
         kind, payload = app.events[0]
         self.assertEqual(kind, "current_progress")
         self.assertEqual(payload["percent"], 100)
-        self.assertEqual(payload["phase"], "Transcribing complete")
+        self.assertEqual(payload["phase"], "transcribing_complete")
         self.assertGreater(payload["elapsed"], 0)
 
     def test_empty_segments(self):
@@ -1546,7 +1547,8 @@ class TestPullBasedFileOrder(unittest.TestCase):
             done_event = [e for e in app.events if e[0] == "done"][0]
             self.assertEqual(done_event[1]["done_count"], 0)
             self.assertEqual(done_event[1]["failed_count"], 0)
-            self.assertIn("Finished", done_event[1]["message"])
+            self.assertFalse(done_event[1]["cancelled"])
+            self.assertFalse(done_event[1]["stopped"])
 
 
 class TestWorkerDiarization(unittest.TestCase):
@@ -1651,7 +1653,7 @@ class TestWorkerDiarization(unittest.TestCase):
                              {"SPEAKER_00": "דובר 1"})
             phases = [p.get("phase") for k, p in app.events
                       if k == "current_file"]
-            self.assertIn("Identifying speakers…", phases)
+            self.assertIn("identifying_speakers", phases)
             logs = [p["message"] for k, p in app.events if k == "log"]
             self.assertIn("Identified 1 speaker", logs)
             # Speaker identification precedes transcription, so the GUI is told
@@ -1828,7 +1830,7 @@ class TestWorkerDiarization(unittest.TestCase):
         self.assertTrue(prog)
         self.assertNotIn("processed_seconds", prog[0])
         self.assertNotIn("total_seconds", prog[0])
-        self.assertEqual(prog[0]["phase"], "Identifying speakers…")
+        self.assertEqual(prog[0]["phase"], "identifying_speakers")
         self.assertEqual(prog[0]["row_status"], "Running")
 
     def test_diarize_num_speakers_zero_maps_to_none(self):

@@ -22,8 +22,8 @@ from hebrewscribe.core.hosts import (
 )
 from hebrewscribe.core.hw import cuda_available, mps_available
 from hebrewscribe.core.utils import (
-    _bundled_bin, _selftest_audio_path, bidi_name, ffmpeg_available,
-    ffprobe_available, PHASE_IDENTIFYING_SPEAKERS, plural,
+    _bundled_bin, _selftest_audio_path, ffmpeg_available,
+    ffprobe_available, plural,
     probe_duration_seconds, safe_stem, unique_stem,
 )
 from hebrewscribe.core.outputs import write_txt, write_srt, write_json
@@ -627,7 +627,7 @@ def _purge_and_reload(host: WorkerHost, opts: RunOptions):
     host.post_event("log",
                      message=f"Model cache appears corrupt. "
                              f"Deleting {cache_dir} and re-downloading…")
-    host.post_event("job_status", message="Re-downloading model (cache was corrupt)…")
+    host.post_event("job_status", code="redownloading_model")
 
     shutil.rmtree(str(cache_dir), ignore_errors=True)
     logger.warning("Purged corrupt model cache: %s", cache_dir)
@@ -993,7 +993,7 @@ def _completion_progress(host: WorkerHost, file_path: Path,
     processed = segments[-1]["end"] if segments else 0.0
     speed = (processed / elapsed) if elapsed > 0 else None
     final_total = total_seconds or processed
-    _emit_progress(host, file_path, "Transcribing complete",
+    _emit_progress(host, file_path, "transcribing_complete",
                    100, elapsed, 0, speed, final_total, final_total)
 
 
@@ -1016,8 +1016,9 @@ def transcribe_openai(host: WorkerHost, model, file_path: Path, opts: RunOptions
 
     duration = probe_duration_seconds(file_path)
     start_wall = time.time()
-    host.post_event("current_file", name=display_path.name, phase="Transcribing (openai-whisper)")
-    _emit_progress(host, display_path, "Transcribing (openai-whisper)",
+    host.post_event("current_file", name=display_path.name,
+                    path=str(display_path), phase="transcribing_openai")
+    _emit_progress(host, display_path, "transcribing_openai",
                    0, 0, None, None, 0, duration)
 
     fp16 = device == "cuda"
@@ -1103,7 +1104,8 @@ def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions
     if effective_batch > 1:
         kwargs["batch_size"] = effective_batch
 
-    host.post_event("current_file", name=display_path.name, phase="Initializing (faster-whisper)")
+    host.post_event("current_file", name=display_path.name,
+                    path=str(display_path), phase="initializing")
     transcriber = _get_batched_pipeline(model) if effective_batch > 1 else model
     segments_iter, info = transcriber.transcribe(str(file_path), **kwargs)
 
@@ -1117,7 +1119,9 @@ def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions
     detected_language = getattr(info, "language", None)
     if preview is not None:
         preview.set_language(detected_language)
-    host.post_event("current_file", name=display_path.name, phase="Transcribing", language=detected_language)
+    host.post_event("current_file", name=display_path.name,
+                    path=str(display_path), phase="transcribing",
+                    language=detected_language)
 
     for seg in segments_iter:
         check_for_cancel(host)
@@ -1139,7 +1143,7 @@ def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions
             elapsed = max(0.0, now - start_wall - paused_seconds)
             speed = (processed_seconds / elapsed) if elapsed > 0 else None
             eta = ((total_seconds - processed_seconds) / speed) if (speed and total_seconds and speed > 0) else None
-            _emit_progress(host, display_path, "Transcribing",
+            _emit_progress(host, display_path, "transcribing",
                            percent, elapsed, eta, speed,
                            processed_seconds, total_seconds)
             last_emit = now
@@ -1198,7 +1202,8 @@ def _diarize_turns(host: WorkerHost, dia_pipeline, audio_path: Path,
     check_for_cancel(host)
     wait_if_paused(host)
     host.post_event("current_file", name=display_path.name,
-                    phase=PHASE_IDENTIFYING_SPEAKERS)
+                    path=str(display_path),
+                    phase="identifying_speakers")
     if file_duration and file_duration > dz.LONG_AUDIO_WARN_SECONDS:
         host.post_event(
             "log", level="warning",
@@ -1433,7 +1438,8 @@ def _process_one_file(host: WorkerHost, model, opts: RunOptions,
     check_for_cancel(host)
     wait_if_paused(host)
     host.post_event("current_file", name=source_file.name,
-                    phase="Writing outputs", language=result.language)
+                    path=str(source_file), phase="writing_outputs",
+                    language=result.language)
     write_outputs(host, source_file, opts, result, used_stems)
     return result
 
@@ -1460,7 +1466,7 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
 
     try:
         _validate_opts(opts)
-        host.post_event("job_status", message="Loading model…")
+        host.post_event("job_status", code="loading_model")
         try:
             model, resolved_device = load_model(host, opts)
         except Exception as load_exc:
@@ -1483,8 +1489,7 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
         # propagates as a normal cancellation.
         dia_pipeline = None
         if opts.diarize:
-            host.post_event("job_status",
-                            message="Loading speaker identification model…")
+            host.post_event("job_status", code="loading_speaker_model")
             try:
                 from hebrewscribe.core import diarize as _dz
             except Exception:
@@ -1512,7 +1517,7 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
                     "log", level="warning",
                     message="Warning: speaker identification unavailable — "
                             "continuing without speaker labels.")
-        host.post_event("job_status", message="Model loaded. Ready to transcribe.")
+        host.post_event("job_status", code="model_ready")
 
         model_recovered = False  # True after one successful purge+reload
 
@@ -1534,12 +1539,11 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
             file_duration = probe_duration_seconds(p)
             run_total = host.run_total()
             host.post_event("file_started", path=file_path, name=p.name,
-                            phase=f"Preparing file {idx}/{run_total}",
+                            phase="preparing",
                             idx=idx, total=run_total, duration=file_duration)
             host.post_event("overall_progress", value=done_count, done=done_count, failed=failed_count, running=running_count)
-            # Display text: an RTL name embedded in this LTR line scrambles
-            # without a bidi base, the same as in the title and the queue.
-            host.post_event("job_status", message=f"{idx}/{run_total}: {bidi_name(p.name)}")
+            host.post_event("job_status", code="file", idx=idx,
+                            total=run_total, name=p.name)
             host.post_event("log", message=f"Transcribing: {p.name}")
 
             file_state: dict = {}  # survives a model-recovery retry of this file
@@ -1573,12 +1577,12 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
                         # Retry the same file with the fresh model.
                         host.post_event("log", message=f"Retrying: {p.name}")
                         retry_total = host.run_total()
-                        host.post_event("job_status",
-                                        message=f"{idx}/{retry_total}: "
-                                                f"{bidi_name(p.name)} (retry)")
+                        host.post_event("job_status", code="file",
+                                        idx=idx, total=retry_total,
+                                        name=p.name, retry=True)
                         host.post_event("file_started", path=file_path,
                                         name=p.name,
-                                        phase=f"Retrying {idx}/{retry_total}",
+                                        phase="retrying",
                                         idx=idx, total=retry_total,
                                         duration=file_duration)
 
@@ -1622,17 +1626,13 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
 
         show_warning = failed_count > 0
         if host.cancel_requested:
-            message = f"Cancelled. Completed: {done_count}. Failed: {failed_count}."
-            host.post_event("done", message=message, cancelled=True, stopped=False, show_warning=show_warning or started_any, done_count=done_count, failed_count=failed_count)
+            host.post_event("done", cancelled=True, stopped=False, show_warning=show_warning or started_any, done_count=done_count, failed_count=failed_count)
         elif host.stop_requested:
-            message = f"Stopped after current file. Completed: {done_count}. Failed: {failed_count}."
-            host.post_event("done", message=message, cancelled=False, stopped=True, show_warning=show_warning, done_count=done_count, failed_count=failed_count)
+            host.post_event("done", cancelled=False, stopped=True, show_warning=show_warning, done_count=done_count, failed_count=failed_count)
         else:
-            message = f"Finished. Completed: {done_count}. Failed: {failed_count}."
-            host.post_event("done", message=message, cancelled=False, stopped=False, show_warning=show_warning, done_count=done_count, failed_count=failed_count)
+            host.post_event("done", cancelled=False, stopped=False, show_warning=show_warning, done_count=done_count, failed_count=failed_count)
     except CancelledByUser:
-        message = f"Cancelled. Completed: {done_count}. Failed: {failed_count}."
-        host.post_event("done", message=message, cancelled=True, stopped=False, show_warning=(failed_count > 0 or started_any), done_count=done_count, failed_count=failed_count)
+        host.post_event("done", cancelled=True, stopped=False, show_warning=(failed_count > 0 or started_any), done_count=done_count, failed_count=failed_count)
     except Exception as e:
         host.post_event("failed", message=f"{e}\n\n{traceback.format_exc()}")
 

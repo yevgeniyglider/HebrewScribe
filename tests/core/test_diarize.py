@@ -27,8 +27,7 @@ from hebrewscribe.core.diarize import (
     resolve_weights_dir,
     weights_complete,
 )
-from hebrewscribe.core.utils import (PHASE_GROUPING_SPEAKERS,
-                                PHASE_IDENTIFYING_SPEAKERS)
+
 from tests.helpers import MockApp
 
 _HAS_TORCH = importlib.util.find_spec("torch") is not None
@@ -588,18 +587,18 @@ class TestDiarizeTailPhaseLabel:
         # One tick per scenario: the 0.25 s throttle drops an unfinished tick
         # that follows another too closely, which is its job.
         phases = self._phases_for([("embeddings", 5, 10)])
-        assert phases == [PHASE_IDENTIFYING_SPEAKERS]
+        assert phases == ["identifying_speakers"]
 
     def test_the_final_embeddings_tick_names_the_tail(self):
         phases = self._phases_for([("embeddings", 5, 10),
                                    ("embeddings", 10, 10)])
-        assert phases[-1] == PHASE_GROUPING_SPEAKERS
-        assert phases[0] == PHASE_IDENTIFYING_SPEAKERS
+        assert phases[-1] == "grouping_speakers"
+        assert phases[0] == "identifying_speakers"
 
     def test_a_finished_segmentation_pass_is_not_the_tail(self):
         # Embeddings still follow segmentation, so the stage has not changed.
         phases = self._phases_for([("segmentation", 10, 10)])
-        assert phases == [PHASE_IDENTIFYING_SPEAKERS]
+        assert phases == ["identifying_speakers"]
 
     def test_the_bar_is_not_pushed_past_the_hooked_ceiling(self):
         last = diarize._LAST_HOOKED_STEP
