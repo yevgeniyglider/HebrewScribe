@@ -23,7 +23,7 @@ from hebrewscribe.core.utils import (
 )
 from hebrewscribe.core.events import EVENT_KINDS
 from hebrewscribe.core.outputs import clear_temp_file, write_atomic
-from hebrewscribe.core.session import FileQueue
+from hebrewscribe.core.session import FileQueue, TranscriptionSession
 from hebrewscribe.core.settings import (
     CONFIG_PATH, CONFIG_DEFAULTS, load_config, migrate_model_policy,
     save_config,
@@ -39,9 +39,7 @@ from hebrewscribe.core.models import (
 from hebrewscribe.core.worker import (
     CancelledByUser, RunOptions, SelfTestResult, SELFTEST_CHECK_COUNT,
     cached_model_dir, delete_cached_model, run_selftest,
-    run_transcription_worker,
 )
-from hebrewscribe.core import worker as _worker
 from hebrewscribe.core.power import SleepInhibitor
 from hebrewscribe.ui.theme import install_modern_theme, Colors as C, _fs, PAD_CARD_INNER_X, PAD_CARD_INNER_Y, PAD_TOOLBAR_GAP, PAD_SECTION_BELOW
 from hebrewscribe.ui.icons import load_icon
@@ -270,13 +268,15 @@ class TranscriberApp(tk.Tk):
         # the class attribute (its lists would be shared and mutable).
         self.config_data = load_config()
 
-        self.worker_thread: Optional[threading.Thread] = None
         self._folder_scan_thread: Optional[threading.Thread] = None
         self.event_queue: "queue.Queue[Tuple[str, dict]]" = queue.Queue()
-        self.pause_event = threading.Event()
-        self.pause_event.set()
-        self.stop_requested = False
-        self.cancel_requested = False
+        # The queue and the run lifecycle live in core; the session forwards
+        # every worker event onto the queue above, and properties expose the
+        # pieces under the names this class has always used.
+        self._queue = FileQueue()
+        self._session = TranscriptionSession(
+            self._queue,
+            lambda kind, payload: self.event_queue.put((kind, payload)))
 
         # Live recording state
         self._recorder = None  # LiveRecorder instance (created on first use)
@@ -285,9 +285,6 @@ class TranscriberApp(tk.Tk):
         self._diarize_before_recording: Optional[bool] = None
         self._recording_locked: bool = False
 
-        # The queue itself lives in core; the properties below expose its
-        # pieces under the names this class has always used.
-        self._queue = FileQueue()
         self.model_map: Dict[str, str] = {}
         self.file_items: Dict[str, str] = {}
         self.file_errors: Dict[str, str] = {}  # path -> error message for failed files
@@ -297,10 +294,6 @@ class TranscriberApp(tk.Tk):
         # is subtracted from the files it actually spanned. See _paused_now.
         self._file_paused_starts: Dict[str, float] = {}
         self._job_wall_start: float = 0.0  # wall-clock start of current job
-        # Time the run spent paused. Speed and ETA divide work by elapsed
-        # time, so paused time is excluded from every elapsed figure.
-        self._paused_total: float = 0.0
-        self._pause_started_at: Optional[float] = None
         self._no_files_notice_pending = False  # see _notify_no_files
         self._run_locked = False  # see _run_active / _set_run_locked
 
@@ -4234,6 +4227,36 @@ class TranscriberApp(tk.Tk):
     def file_status(self) -> Dict[str, str]:
         return self._queue.status
 
+    # -- session facade: the run's flags under their historical names ------
+
+    @property
+    def worker_thread(self) -> Optional[threading.Thread]:
+        return self._session.thread
+
+    @worker_thread.setter
+    def worker_thread(self, thread) -> None:
+        self._session.thread = thread
+
+    @property
+    def pause_event(self) -> threading.Event:
+        return self._session.pause_event
+
+    @property
+    def cancel_requested(self) -> bool:
+        return self._session.cancel_requested
+
+    @cancel_requested.setter
+    def cancel_requested(self, value: bool) -> None:
+        self._session.cancel_requested = value
+
+    @property
+    def stop_requested(self) -> bool:
+        return self._session.stop_requested
+
+    @stop_requested.setter
+    def stop_requested(self, value: bool) -> None:
+        self._session.stop_requested = value
+
     def _active_file_paths(self) -> set:
         """The rows the run already has in hand, which Remove must leave alone.
 
@@ -4325,22 +4348,13 @@ class TranscriberApp(tk.Tk):
                              self._file_paused_starts.get(path_str, 0.0))
 
     def _paused_now(self) -> float:
-        """Total seconds this run has spent paused, including a pause in progress."""
-        total = self._paused_total
-        if self._pause_started_at is not None:
-            total += time.time() - self._pause_started_at
-        return total
+        """Total seconds this run has spent paused, including a pause in
+        progress. The session keeps the canonical clock."""
+        return self._session.paused_now()
 
     def _elapsed(self, started_at: float, paused_at_start: float = 0.0) -> float:
-        """Seconds of real work since *started_at*, excluding paused time.
-
-        *paused_at_start* is what _paused_now() read when the clock started, so
-        only pauses that fall inside the interval are subtracted.
-        """
-        if not started_at:
-            return 0.0
-        return max(0.0, time.time() - started_at
-                   - (self._paused_now() - paused_at_start))
+        """Seconds of real work since *started_at*, excluding paused time."""
+        return self._session.elapsed(started_at, paused_at_start)
 
     def _folder_scan_active(self) -> bool:
         """Single source of truth for "a folder scan is in progress"."""
@@ -5320,8 +5334,6 @@ class TranscriberApp(tk.Tk):
             return
 
         self._show_stats()  # reveal stats panel on first run
-        self.stop_requested = False
-        self.cancel_requested = False
         # Only clear errors for files that are Queued (being re-run)
         for path_str in list(self.file_errors.keys()):
             item_id = self.file_items.get(path_str)
@@ -5333,14 +5345,10 @@ class TranscriberApp(tk.Tk):
         self._batch_audio_done = 0.0
         self._batch_audio_total = 0.0
         self._batch_wall_start = time.time()
-        self._paused_total = 0.0
-        self._pause_started_at = None
         self._file_paused_starts.clear()
-        self._queue.reset_run()
         self._current_file_pct = 0.0
         self._current_file_idx = 0
         self._current_file_total = queued_count
-        self.pause_event.set()
         self.set_controls_running(True)
         # Everything from here to worker_thread.start() runs with the
         # controls already locked. An exception in it is caught by the
@@ -5413,15 +5421,9 @@ class TranscriberApp(tk.Tk):
             self._start_elapsed_ticker()
             self._refresh_vram()
 
-            def _guarded_worker():
-                try:
-                    run_transcription_worker(self, opts, queued_count)
-                except Exception:
-                    logger.error("Worker thread crashed unexpectedly", exc_info=True)
-                    self.post_event("fatal_error", message="Unexpected internal error. Check the raw log for details.")
-
-            self.worker_thread = threading.Thread(target=_guarded_worker, daemon=True)
-            self.worker_thread.start()
+            # The session resets the flags, the pause clock and the run
+            # counters, then starts the guarded worker thread.
+            self._session.start(opts, queued_count)
         except Exception:
             # No worker was started, so nothing will post done/failed and
             # nothing else would ever call set_controls_running(False).
@@ -5432,7 +5434,7 @@ class TranscriberApp(tk.Tk):
     def pause_processing(self) -> None:
         if not (self.worker_thread and self.worker_thread.is_alive()):
             return
-        self.pause_event.clear()
+        self._session.pause()
         self._set_button_enabled(self.pause_button, False)
         self._set_button_enabled(self.resume_button, True)
         self.job_status_var.set("Pause requested. Will pause at the next safe point.")
@@ -5442,7 +5444,7 @@ class TranscriberApp(tk.Tk):
     def resume_processing(self) -> None:
         if not (self.worker_thread and self.worker_thread.is_alive()):
             return
-        self.pause_event.set()
+        self._session.resume()
         self._set_button_enabled(self.pause_button, True)
         self._set_button_enabled(self.resume_button, False)
         self.job_status_var.set("Resuming…")
@@ -5575,10 +5577,9 @@ class TranscriberApp(tk.Tk):
     def request_stop_after_current(self) -> None:
         if not (self.worker_thread and self.worker_thread.is_alive()):
             return
-        self.stop_requested = True
-        # Release the pause, exactly as request_cancel_now does: a paused worker
-        # is parked in wait_if_paused and would never reach the stop check.
-        self.pause_event.set()
+        # The session releases the pause as well: a paused worker is parked
+        # in wait_if_paused and would never reach the stop check.
+        self._session.stop_after_current()
         self._stop_pause_blink()
         self._set_button_enabled(self.pause_button, False)
         self._set_button_enabled(self.resume_button, False)
@@ -5588,20 +5589,10 @@ class TranscriberApp(tk.Tk):
     def request_cancel_now(self) -> None:
         if not (self.worker_thread and self.worker_thread.is_alive()):
             return
-        self.cancel_requested = True
-        self.pause_event.set()
+        self._session.cancel()
         self._stop_pause_blink()
         self.job_status_var.set("Cancel requested. Stopping at the next safe point.")
         self.log("Immediate cancel requested.")
-
-    # Part of the WorkerHost surface. The worker calls the module-level
-    # functions with the app as host, so these delegate rather than carrying a
-    # second copy of the pause/cancel/stop rules that has to be kept in step.
-    def check_for_cancel(self) -> None:
-        _worker.check_for_cancel(self)
-
-    def wait_if_paused(self) -> None:
-        _worker.wait_if_paused(self)
 
     def post_event(self, kind: str, **payload) -> None:
         self.event_queue.put((kind, payload))
@@ -6448,18 +6439,13 @@ class TranscriberApp(tk.Tk):
             self.set_tree_row(path_str, status=payload.get("status", "Failed"),
                               progress_text=inline_err or payload.get("progress_text", "--"))
         elif kind == "paused":
-            # The worker re-posts this every 0.15 s while paused; only the
-            # first one starts the clock.
-            if self._pause_started_at is None:
-                self._pause_started_at = time.time()
+            # The session's clock already recorded the pause on its way here;
+            # this branch owns only the display.
             self.current_phase_var.set("Paused")
             self._taskbar.set_state(TaskbarProgress.TBPF_PAUSED)
             self._update_banner("paused", "Paused \u2014 waiting to resume\u2026")
             self._refresh_breathing_lines()
         elif kind == "resumed":
-            if self._pause_started_at is not None:
-                self._paused_total += time.time() - self._pause_started_at
-                self._pause_started_at = None
             if self.pause_event.is_set() and self.current_phase_var.get() == "Paused":
                 self.current_phase_var.set("Running")
                 self._taskbar.set_state(TaskbarProgress.TBPF_NORMAL)

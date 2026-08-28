@@ -89,6 +89,15 @@ def install_file_queue(host, paths=(), statuses=None):
     return q
 
 
+def install_session(host):
+    """Give a harness a real TranscriptionSession over its queue (or a fresh
+    one), so borrowed clock and lifecycle methods have the session they read."""
+    from hebrewscribe.core.session import FileQueue, TranscriptionSession
+    q = getattr(host, "_queue", None) or FileQueue()
+    host._session = TranscriptionSession(q, lambda kind, payload: None)
+    return host._session
+
+
 class MockApp:
     """Minimal mock implementing the QueueHost protocol.
 

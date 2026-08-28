@@ -274,8 +274,8 @@ class _ElapsedHarness:
     """Carries only the state the elapsed-time helpers read."""
 
     def __init__(self):
-        self._paused_total = 0.0
-        self._pause_started_at = None
+        from tests.helpers import install_session
+        install_session(self)
         self._file_wall_starts = {}
         self._file_paused_starts = {}
 
@@ -299,18 +299,18 @@ class TestPausedTimeIsNotCountedAsWork(unittest.TestCase):
     def test_a_finished_pause_is_subtracted(self):
         h = self._harness()
         start = time.time() - 100.0
-        h._paused_total = 40.0
+        h._session._paused_total = 40.0
         self.assertAlmostEqual(h._elapsed(start), 60.0, delta=1.0)
 
     def test_a_pause_in_progress_is_subtracted_too(self):
         h = self._harness()
         start = time.time() - 100.0
-        h._pause_started_at = time.time() - 30.0
+        h._session._pause_started_at = time.time() - 30.0
         self.assertAlmostEqual(h._elapsed(start), 70.0, delta=1.0)
 
     def test_elapsed_never_goes_negative(self):
         h = self._harness()
-        h._paused_total = 500.0
+        h._session._paused_total = 500.0
         self.assertEqual(h._elapsed(time.time() - 10.0), 0.0)
 
     def test_an_unstarted_clock_reads_zero(self):
@@ -318,7 +318,7 @@ class TestPausedTimeIsNotCountedAsWork(unittest.TestCase):
 
     def test_a_pause_before_a_file_started_is_not_charged_to_it(self):
         h = self._harness()
-        h._paused_total = 40.0            # all of it before this file began
+        h._session._paused_total = 40.0            # all of it before this file began
         h._file_wall_starts["a.wav"] = time.time() - 20.0
         h._file_paused_starts["a.wav"] = 40.0
         self.assertAlmostEqual(h._file_elapsed("a.wav"), 20.0, delta=1.0)
@@ -327,7 +327,7 @@ class TestPausedTimeIsNotCountedAsWork(unittest.TestCase):
         h = self._harness()
         h._file_wall_starts["a.wav"] = time.time() - 50.0
         h._file_paused_starts["a.wav"] = 0.0
-        h._paused_total = 20.0            # all of it inside this file
+        h._session._paused_total = 20.0            # all of it inside this file
         self.assertAlmostEqual(h._file_elapsed("a.wav"), 30.0, delta=1.0)
 
     def test_an_unknown_file_reads_zero(self):

@@ -830,6 +830,8 @@ class _FileStartedHost:
 
     def __init__(self, paths=("a.mp3", "b.mp3")):
         install_file_queue(self, paths)
+        from tests.helpers import install_session
+        install_session(self)
         self.file_items = {}
         self.file_tree = MockTreeview()
         for idx, path in enumerate(paths):
