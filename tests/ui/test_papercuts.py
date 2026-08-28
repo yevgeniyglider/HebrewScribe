@@ -336,10 +336,8 @@ class TestPausedTimeIsNotCountedAsWork(unittest.TestCase):
 
 class _RunTotalHarness:
     def __init__(self, paths, statuses):
-        self.file_paths = list(paths)
-        self.file_status = dict(statuses)
-        self._run_started_paths = set()
-        self._queue_lock = threading.Lock()
+        from tests.helpers import install_file_queue
+        install_file_queue(self, paths, statuses)
 
 
 class TestRunTotalFollowsTheQueue(unittest.TestCase):
@@ -360,13 +358,13 @@ class TestRunTotalFollowsTheQueue(unittest.TestCase):
     def test_started_files_still_count_after_they_finish(self):
         h = _RunTotalHarness(["a", "b", "c"],
                              {"a": "Done", "b": "Running", "c": "Queued"})
-        h._run_started_paths = {"a", "b"}
+        h._run_started_paths.update({"a", "b"})
         self.assertEqual(self._total(h), 3)
 
     def test_removing_a_queued_file_shrinks_the_total(self):
         h = _RunTotalHarness(["a", "b", "c"],
                              {"a": "Done", "b": "Running", "c": "Queued"})
-        h._run_started_paths = {"a", "b"}
+        h._run_started_paths.update({"a", "b"})
         h.file_paths.remove("c")
         self.assertEqual(self._total(h), 2)
 

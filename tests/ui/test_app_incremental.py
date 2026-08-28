@@ -14,6 +14,7 @@ import pytest
 
 # Reuse the MockTreeview from reorder tests
 from tests.ui.test_app_reorder import MockTreeview
+from tests.helpers import install_file_queue
 
 
 # ---------------------------------------------------------------------------
@@ -125,8 +126,7 @@ class IncrementalHarness:
     APP_TITLE = "HebrewScribe"
 
     def __init__(self, paths, statuses=None):
-        self.file_paths = list(paths)
-        self._queue_lock = threading.Lock()
+        install_file_queue(self, paths)
         self.file_items = {}
         self.file_tree = MockTreeview()
         self.worker_thread = None
@@ -432,10 +432,9 @@ class _ExplodingTree:
 
 class _NextFileHost:
     def __init__(self):
-        self.file_paths = ["a.mp3", "b.mp3", "c.mp3"]
-        self.file_status = {"a.mp3": "Done", "b.mp3": "Queued", "c.mp3": "Queued"}
-        self._queue_lock = threading.Lock()
-        self._claimed_paths = set()
+        install_file_queue(
+            self, ["a.mp3", "b.mp3", "c.mp3"],
+            {"a.mp3": "Done", "b.mp3": "Queued", "c.mp3": "Queued"})
         self.file_tree = _ExplodingTree()
 
 
@@ -830,10 +829,7 @@ class _FileStartedHost:
     """
 
     def __init__(self, paths=("a.mp3", "b.mp3")):
-        self.file_paths = list(paths)
-        self._queue_lock = threading.Lock()
-        self._claimed_paths = set()
-        self.file_status = {}
+        install_file_queue(self, paths)
         self.file_items = {}
         self.file_tree = MockTreeview()
         for idx, path in enumerate(paths):

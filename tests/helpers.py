@@ -68,6 +68,27 @@ def fake_cuda_torch(free_gb, total_gb=None):
     return torch
 
 
+def install_file_queue(host, paths=(), statuses=None):
+    """Give a harness the real FileQueue under the app's historical names.
+
+    Borrowed TranscriberApp methods reach the queue as ``self._queue``; the
+    aliases keep every harness assertion that reads the plain attributes
+    working against the same objects.
+    """
+    from hebrewscribe.core.session import FileQueue
+    q = FileQueue()
+    q.paths.extend(paths)
+    if statuses:
+        q.status.update(statuses)
+    host._queue = q
+    host.file_paths = q.paths
+    host.file_status = q.status
+    host._queue_lock = q.lock
+    host._claimed_paths = q.claimed
+    host._run_started_paths = q.run_started
+    return q
+
+
 class MockApp:
     """Minimal mock implementing the QueueHost protocol.
 

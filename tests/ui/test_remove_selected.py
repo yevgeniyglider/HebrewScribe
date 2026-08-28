@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.ui.test_app_reorder import MockTreeview
+from tests.helpers import install_file_queue
 
 
 # ---------------------------------------------------------------------------
@@ -65,9 +66,7 @@ class RemoveHarness:
     APP_TITLE = "HebrewScribe"
 
     def __init__(self, paths, statuses=None):
-        self.file_paths = list(paths)
-        self._queue_lock = threading.Lock()
-        self._claimed_paths = set()
+        install_file_queue(self, paths)
         self.file_items = {}
         self.file_tree = MockTreeview()
         self.worker_thread = None
@@ -99,7 +98,6 @@ class RemoveHarness:
         self._no_files_notice_pending = False
         self._run_locked = False
         self._current_file_path = None
-        self._run_started_paths = set()
         self.overall_progress = _FakeProgress()
 
         # Stubs for _append_files
@@ -112,7 +110,7 @@ class RemoveHarness:
         self._statuses = statuses
         # The app keeps this map beside the tree; run_total() reads it from
         # the worker thread rather than touching Tk.
-        self.file_status = dict(statuses)
+        self.file_status.update(statuses)
         self._build_tree()
 
     def _probe_durations_bg(self, paths):

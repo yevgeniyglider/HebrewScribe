@@ -23,6 +23,7 @@ from hebrewscribe.core.utils import (
 )
 from hebrewscribe.core.events import EVENT_KINDS
 from hebrewscribe.core.outputs import clear_temp_file, write_atomic
+from hebrewscribe.core.session import FileQueue
 from hebrewscribe.core.settings import (
     CONFIG_PATH, CONFIG_DEFAULTS, load_config, migrate_model_policy,
     save_config,
@@ -284,15 +285,9 @@ class TranscriberApp(tk.Tk):
         self._diarize_before_recording: Optional[bool] = None
         self._recording_locked: bool = False
 
-        self.file_paths: List[str] = []
-        self._queue_lock = threading.Lock()  # guards file_paths access between GUI and worker
-        # Plain-Python mirror of each row's display status (path -> status),
-        # maintained on the GUI thread by set_tree_row/refresh_file_tree.
-        # The worker's next_file() reads THIS under _queue_lock instead of
-        # the Treeview: a Tcl call from the worker could hit a mid-rebuild
-        # tree (TclError kills the batch) or deadlock against a GUI thread
-        # waiting on the same lock.
-        self.file_status: Dict[str, str] = {}
+        # The queue itself lives in core; the properties below expose its
+        # pieces under the names this class has always used.
+        self._queue = FileQueue()
         self.model_map: Dict[str, str] = {}
         self.file_items: Dict[str, str] = {}
         self.file_errors: Dict[str, str] = {}  # path -> error message for failed files
@@ -301,15 +296,6 @@ class TranscriberApp(tk.Tk):
         # Paused seconds already accumulated when each file started, so a pause
         # is subtracted from the files it actually spanned. See _paused_now.
         self._file_paused_starts: Dict[str, float] = {}
-        # Paths this run has begun. The run's denominator is these plus what
-        # is still queued, which is why it is a set: a file retried after
-        # model recovery starts twice and must count once.
-        self._run_started_paths: set = set()
-        # Paths handed to the worker but whose row does not say so yet. Held
-        # under _queue_lock, like file_status: the worker adds and drops
-        # entries, and the GUI reads them so Remove leaves alone whatever the
-        # run already has in hand.
-        self._claimed_paths: set = set()
         self._job_wall_start: float = 0.0  # wall-clock start of current job
         # Time the run spent paused. Speed and ETA divide work by elapsed
         # time, so paused time is excluded from every elapsed figure.
@@ -4117,7 +4103,7 @@ class TranscriberApp(tk.Tk):
                             break
                         else:
                             insert_at = i + 1
-                self.file_paths = remaining[:insert_at] + moving_paths + remaining[insert_at:]
+                self.file_paths[:] = remaining[:insert_at] + moving_paths + remaining[insert_at:]
 
             elif direction == "bottom":
                 remaining = [p for i, p in enumerate(self.file_paths) if i not in movable_set]
@@ -4131,7 +4117,7 @@ class TranscriberApp(tk.Tk):
                             break
                         else:
                             insert_at = i
-                self.file_paths = remaining[:insert_at] + moving_paths + remaining[insert_at:]
+                self.file_paths[:] = remaining[:insert_at] + moving_paths + remaining[insert_at:]
             else:
                 return
 
@@ -4234,6 +4220,28 @@ class TranscriberApp(tk.Tk):
         self._move_capability = {"top": top, "up": up,
                                  "down": down, "bottom": bottom}
 
+    # -- queue facade: the FileQueue's pieces under their historical names --
+
+    @property
+    def file_paths(self) -> List[str]:
+        return self._queue.paths
+
+    @property
+    def file_status(self) -> Dict[str, str]:
+        return self._queue.status
+
+    @property
+    def _queue_lock(self) -> threading.Lock:
+        return self._queue.lock
+
+    @property
+    def _claimed_paths(self) -> set:
+        return self._queue.claimed
+
+    @property
+    def _run_started_paths(self) -> set:
+        return self._queue.run_started
+
     def _active_file_paths(self) -> set:
         """The rows the run already has in hand, which Remove must leave alone.
 
@@ -4307,11 +4315,7 @@ class TranscriberApp(tk.Tk):
         per run rather than from the whole queue: Done and Failed rows from
         earlier runs stay in the tree and are not part of this one.
         """
-        with self._queue_lock:
-            queued = sum(1 for path in self.file_paths
-                         if self.file_status.get(path) == "Queued")
-            started = len(self._run_started_paths)
-        return max(1, started + queued)
+        return self._queue.run_total()
 
     def _refresh_run_total(self) -> None:
         """Re-point the batch progress bar and counter at the current total."""
@@ -4993,7 +4997,7 @@ class TranscriberApp(tk.Tk):
                 parent=self)
             return
         with self._queue_lock:
-            self.file_paths = [p for p in self.file_paths if p not in selected_paths]
+            self.file_paths[:] = [p for p in self.file_paths if p not in selected_paths]
         # The error goes with the row. Left behind, it keeps "Retry failed"
         # on screen after a later run in which nothing failed.
         for path_str in selected_paths:
@@ -5027,7 +5031,7 @@ class TranscriberApp(tk.Tk):
                     "Clear the file list and this session's activity log and statistics?",
                     parent=self):
                 return
-        self.file_paths = []
+        self.file_paths.clear()
         self.file_errors.clear()
         self.file_durations.clear()
         self._tree_progress.clear()
@@ -5344,9 +5348,7 @@ class TranscriberApp(tk.Tk):
         self._paused_total = 0.0
         self._pause_started_at = None
         self._file_paused_starts.clear()
-        self._run_started_paths.clear()
-        with self._queue_lock:
-            self._claimed_paths.clear()
+        self._queue.reset_run()
         self._current_file_pct = 0.0
         self._current_file_idx = 0
         self._current_file_total = queued_count
@@ -5875,20 +5877,11 @@ class TranscriberApp(tk.Tk):
         before that happens — so the answer is recorded here, at the moment
         the file is given out, rather than waiting for the display to catch up.
         """
-        with self._queue_lock:
-            for path_str in self.file_paths:
-                if (self.file_status.get(path_str, "Queued") == "Queued"
-                        and path_str not in self._claimed_paths):
-                    self._claimed_paths.add(path_str)
-                    return path_str
-            return None
+        return self._queue.next_file()
 
     def _release_claim(self, path_str: Optional[str]) -> None:
         """Forget a claim once the row itself carries the outcome."""
-        if not path_str:
-            return
-        with self._queue_lock:
-            self._claimed_paths.discard(path_str)
+        self._queue.release_claim(path_str)
 
     def _ensure_determinate_progress(self) -> None:
         """Switch current-file bar back to determinate if it's pulsing."""
