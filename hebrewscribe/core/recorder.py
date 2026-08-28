@@ -277,9 +277,7 @@ class LiveRecorder:
         unfinished = timed_out and self._sentence_in_flight
         if unfinished:
             self._sentence_promised.set()
-            self._event(kind="rec_status",
-                        message="Still finishing the last sentence — it will "
-                                "appear here shortly.")
+            self._event(kind="rec_status", code="finishing_sentence")
         if not self._ended.is_set():
             self._ended.set()
             self._event(kind="rec_stopped", finished=not unfinished)
@@ -337,9 +335,8 @@ class LiveRecorder:
             self._mic_stall_reported_at = None
             logger.info("The microphone is delivering audio again")
             self._event(kind="rec_status",
-                        message="Recording — speak now"
-                        if self._model_ready.is_set()
-                        else "Preparing model — audio is being captured…")
+                        code="speak_now" if self._model_ready.is_set()
+                        else "model_preparing")
 
     # ------------------------------------------------------------------
     # VAD thread: detect speech boundaries, accumulate speech buffer
@@ -347,24 +344,23 @@ class LiveRecorder:
 
     def _vad_thread_func(self) -> None:
         try:
-            self._event(kind="rec_status", message="Loading VAD model…")
+            self._event(kind="rec_status", code="vad_loading")
             self._load_vad()
             if self._stop_flag.is_set():
                 # Model load already failed (or Stop arrived) — never open
                 # the microphone at all.
                 self._transcribe_queue.put(None)
                 return
-            self._event(kind="rec_status", message="Starting microphone…")
+            self._event(kind="rec_status", code="mic_starting")
             self._start_audio_stream()
             self._mic_ready.set()
             if self._model_ready.is_set():
-                self._event(kind="rec_status", message="Recording — speak now")
+                self._event(kind="rec_status", code="speak_now")
             else:
                 # The transcriber posts "speak now" once the model is loaded;
                 # claiming it earlier invites dictation that is only heard,
                 # not yet transcribed.
-                self._event(kind="rec_status",
-                            message="Preparing model — audio is being captured…")
+                self._event(kind="rec_status", code="model_preparing")
         except Exception as e:
             logger.error("Recording setup failed: %s", e, exc_info=True)
             self._stop_flag.set()
@@ -516,7 +512,7 @@ class LiveRecorder:
 
     def _transcribe_thread_func(self) -> None:
         try:
-            self._event(kind="rec_status", message="Loading transcription model…")
+            self._event(kind="rec_status", code="model_loading")
             self._load_transcription_model()
         except Exception as e:
             logger.error("Model loading failed: %s", e, exc_info=True)
@@ -526,7 +522,7 @@ class LiveRecorder:
 
         self._model_ready.set()
         if self._mic_ready.is_set() and not self._stop_flag.is_set():
-            self._event(kind="rec_status", message="Recording — speak now")
+            self._event(kind="rec_status", code="speak_now")
 
         try:
             # Drain until the sentinel — never exit on stop_flag: segments
@@ -542,7 +538,7 @@ class LiveRecorder:
                     break
 
                 # Transcribe the speech segment
-                self._event(kind="rec_status", message="Transcribing…")
+                self._event(kind="rec_status", code="transcribing")
                 delivered = False
                 try:
                     language = None if self._language == "auto" else self._language
@@ -575,7 +571,7 @@ class LiveRecorder:
                     # listen over a dead stream is the thing being fixed.
                     if (self._recording and not self._stop_flag.is_set()
                             and not self._mic_stalled):
-                        self._event(kind="rec_status", message="Recording — speak now")
+                        self._event(kind="rec_status", code="speak_now")
                 finally:
                     # Pairs the count taken when the segment was queued: it
                     # stops being on its way whether it transcribed or failed.
@@ -588,8 +584,7 @@ class LiveRecorder:
                     if (delivered and was_last
                             and self._sentence_promised.is_set()):
                         self._sentence_promised.clear()
-                        self._event(kind="rec_status",
-                                    message="Recording stopped")
+                        self._event(kind="rec_status", code="stopped")
 
         except Exception as e:
             logger.error("Transcribe thread error: %s", e, exc_info=True)
@@ -622,7 +617,7 @@ class LiveRecorder:
 
             from hebrewscribe.core.worker import make_progress_tqdm
 
-            self._event(kind="rec_status", message=f"Downloading model: {_spec}…")
+            self._event(kind="rec_status", code="downloading", spec=_spec)
 
             def _report(downloaded, total, _desc):
                 # Percent rather than bytes: this is a one-line status label,
@@ -631,8 +626,8 @@ class LiveRecorder:
                 # same way and refuses the same unknowable totals.
                 pct = download_percent(downloaded, total)
                 if pct is not None:
-                    self._event(kind="rec_status",
-                                message=f"Downloading model: {pct:.0f}%…")
+                    self._event(kind="rec_status", code="downloading",
+                                percent=pct)
 
             # tqdm_class is required, not cosmetic: huggingface_hub's own bar
             # writes to sys.stderr, which the packaged app does not have.

@@ -67,7 +67,7 @@ REQUIRED_KEYS: Dict[str, FrozenSet[str]] = {
     DOWNLOAD_PROGRESS: frozenset({"downloaded", "total", "file_desc"}),
     DOWNLOAD_DONE: frozenset({"repo_id"}),
     SELFTEST_PROGRESS: frozenset({"step"}),
-    REC_STATUS: frozenset({"message"}),
+    REC_STATUS: frozenset({"code"}),
     REC_LEVEL: frozenset({"level"}),
     REC_TEXT: frozenset({"text", "language"}),
     REC_ERROR: frozenset({"message"}),
@@ -84,6 +84,7 @@ OPTIONAL_KEYS: Dict[str, FrozenSet[str]] = {
     FILE_FAILED: frozenset({"error_message"}),
     PREVIEW: frozenset({"new_turn", "speaker_label", "segment_advance"}),
     REC_STOPPED: frozenset({"finished"}),
+    REC_STATUS: frozenset({"spec", "percent"}),
 }
 
 EVENT_KINDS: FrozenSet[str] = frozenset(REQUIRED_KEYS)

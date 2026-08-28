@@ -186,9 +186,10 @@ def test_dictation_download_passes_a_progress_class():
 
     assert captured["repo_id"] == "acme/some-model"
     assert captured["tqdm_class"] is not None, "no tqdm_class: the bar would hit sys.stderr"
-    msgs = [p.get("message") for k, p in sink.events if k == "rec_status"]
-    assert any("50%" in str(m) for m in msgs), msgs
-    assert any("100%" in str(m) for m in msgs), msgs
+    pcts = [p.get("percent") for k, p in sink.events
+            if k == "rec_status" and p.get("code") == "downloading"]
+    assert any(m == 50 for m in pcts), pcts
+    assert any(m == 100 for m in pcts), pcts
 
 
 def test_progress_class_reports_bytes_without_a_console():
@@ -295,8 +296,8 @@ def test_a_stalled_microphone_is_not_told_it_is_listening():
     rec._transcribe_queue.put(_np.zeros(1600, dtype=_np.float32))
     rec._transcribe_queue.put(None)
     rec._transcribe_thread_func()
-    statuses = [p["message"] for k, p in sink.events if k == "rec_status"]
-    assert "Recording — speak now" not in statuses, statuses
+    statuses = [p["code"] for k, p in sink.events if k == "rec_status"]
+    assert "speak_now" not in statuses, statuses
 
 
 def test_a_microphone_that_comes_back_says_so():
@@ -307,8 +308,8 @@ def test_a_microphone_that_comes_back_says_so():
     rec._note_audio_arrived()
     assert rec._mic_stalled is False
     assert rec._mic_stall_reported_at is None
-    statuses = [p["message"] for k, p in sink.events if k == "rec_status"]
-    assert statuses == ["Recording — speak now"]
+    statuses = [p["code"] for k, p in sink.events if k == "rec_status"]
+    assert statuses == ["speak_now"]
 
 
 def test_a_microphone_that_comes_back_before_the_model_is_loaded():
@@ -318,8 +319,8 @@ def test_a_microphone_that_comes_back_before_the_model_is_loaded():
     rec = _make_recorder(sink)
     rec._mic_stall_reported_at = 1.0
     rec._note_audio_arrived()
-    statuses = [p["message"] for k, p in sink.events if k == "rec_status"]
-    assert statuses == ["Preparing model — audio is being captured…"]
+    statuses = [p["code"] for k, p in sink.events if k == "rec_status"]
+    assert statuses == ["model_preparing"]
 
 
 def test_an_ordinary_chunk_says_nothing():
@@ -383,8 +384,8 @@ def test_stop_says_so_when_a_sentence_is_still_being_transcribed():
     rec._transcribe_thread = _StuckThread()
     rec._queue_segment(np.zeros(1600, dtype=np.float32))
     rec.stop(wait=True)
-    statuses = [p["message"] for k, p in sink.events if k == "rec_status"]
-    assert any("last sentence" in m for m in statuses), statuses
+    statuses = [p["code"] for k, p in sink.events if k == "rec_status"]
+    assert "finishing_sentence" in statuses, statuses
     stopped = [p for k, p in sink.events if k == "rec_stopped"]
     assert stopped and stopped[0].get("finished") is False
 
@@ -399,7 +400,7 @@ def test_stop_promises_no_sentence_while_a_model_is_still_loading():
     rec._vad_thread = None
     rec._transcribe_thread = _StuckThread()   # still fetching the model
     rec.stop(wait=True)
-    statuses = [p["message"] for k, p in sink.events if k == "rec_status"]
+    statuses = [p["code"] for k, p in sink.events if k == "rec_status"]
     assert statuses == [], statuses
     stopped = [p for k, p in sink.events if k == "rec_stopped"]
     assert stopped and stopped[0].get("finished") is True
@@ -438,8 +439,8 @@ def test_stop_counts_the_sentence_the_transcriber_already_took():
     rec._transcribe_queue.get_nowait()      # the transcriber took it
     assert rec._transcribe_queue.empty()
     rec.stop(wait=True)
-    statuses = [p["message"] for k, p in sink.events if k == "rec_status"]
-    assert any("last sentence" in m for m in statuses), statuses
+    statuses = [p["code"] for k, p in sink.events if k == "rec_status"]
+    assert "finishing_sentence" in statuses, statuses
     stopped = [p for k, p in sink.events if k == "rec_stopped"]
     assert stopped and stopped[0].get("finished") is False
 
@@ -457,15 +458,15 @@ def test_the_promised_sentence_takes_its_own_notice_down():
     rec._transcribe_thread = _StuckThread()
     rec._queue_segment(np.zeros(1600, dtype=np.float32))
     rec.stop(wait=True)
-    assert any("last sentence" in p["message"]
+    assert any(p.get("code") == "finishing_sentence"
                for k, p in sink.events if k == "rec_status")
 
     # The transcriber gets through the segment it was holding.
     rec._transcribe_queue.put(None)
     rec._transcribe_thread_func()
 
-    statuses = [p["message"] for k, p in sink.events if k == "rec_status"]
-    assert statuses[-1] == "Recording stopped", statuses
+    statuses = [p["code"] for k, p in sink.events if k == "rec_status"]
+    assert statuses[-1] == "stopped", statuses
     assert any(k == "rec_text" for k, _ in sink.events), \
         "the sentence itself never arrived"
 
@@ -482,12 +483,12 @@ def test_a_sentence_that_was_never_promised_says_nothing_extra():
     rec._transcribe_thread = None
     rec.stop(wait=True)
     before = len([1 for k, p in sink.events
-                  if k == "rec_status" and p["message"] == "Recording stopped"])
+                  if k == "rec_status" and p["code"] == "stopped"])
     rec._queue_segment(np.zeros(1600, dtype=np.float32))
     rec._transcribe_queue.put(None)
     rec._transcribe_thread_func()
     after = len([1 for k, p in sink.events
-                 if k == "rec_status" and p["message"] == "Recording stopped"])
+                 if k == "rec_status" and p["code"] == "stopped"])
     assert after == before, "the end was announced twice"
 
 

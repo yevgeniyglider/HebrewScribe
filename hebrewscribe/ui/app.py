@@ -6578,16 +6578,15 @@ class TranscriberApp(tk.Tk):
                     "end", self._bidi_display(text, tag == "rtl") + "\n", tag)
                 self._rec_text.see("end")
         elif kind == "rec_status":
-            msg = payload.get("message", "")
+            code = payload["code"]
+            msg = presenter.rec_status_line(code, spec=payload.get("spec"),
+                                            percent=payload.get("percent"))
             # A hot microphone is capture, not success/progress — it gets a
-            # red recording dot, never green. "Recording stopped" stays
-            # neutral (no em-dash, so the prefix check excludes it).
-            hot = msg.startswith(("Recording —", "Transcribing",
-                                  "Preparing model"))
+            # red recording dot, never green; "stopped" stays neutral.
+            # Errors arrive on their own channel (rec_error).
+            hot = code in ("speak_now", "transcribing", "model_preparing")
             self._rec_status_var.set(("● " + msg) if hot else msg)
-            if "error" in msg.lower() or "failed" in msg.lower():
-                self._rec_status_label.configure(foreground=self.CLR_ERROR_FG)
-            elif hot:
+            if hot:
                 self._rec_status_label.configure(foreground=C.BTN_DESTRUCTIVE_FG)
             else:
                 self._rec_status_label.configure(foreground=C.TEXT_SECONDARY)
