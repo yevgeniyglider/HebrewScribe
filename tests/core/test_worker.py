@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from tests.helpers import (
+    as_result,
     MockApp, NEEDS_SYMLINKS, SYMLINKS_AVAILABLE, fake_cuda_torch,
 )
 
@@ -66,8 +67,8 @@ def _patch_worker(**overrides):
     """
     defaults = {
         "load_model": MagicMock(return_value=(MagicMock(name="fake_model"), "cpu")),
-        "transcribe_faster": MagicMock(return_value=_FAKE_RESULT.copy()),
-        "transcribe_openai": MagicMock(return_value=_FAKE_RESULT.copy()),
+        "transcribe_faster": MagicMock(return_value=as_result(_FAKE_RESULT)),
+        "transcribe_openai": MagicMock(return_value=as_result(_FAKE_RESULT)),
         "preconvert_audio": MagicMock(side_effect=lambda p: p),
         "probe_duration_seconds": MagicMock(return_value=10.0),
         "validate_audio_file": MagicMock(return_value=None),
@@ -142,7 +143,7 @@ class TestWorkerStopAfterCurrent(unittest.TestCase):
                 call_count[0] += 1
                 if call_count[0] >= 1:
                     app.stop_requested = True
-                return _FAKE_RESULT.copy()
+                return as_result(_FAKE_RESULT)
 
             patches, mocks = _patch_worker(
                 transcribe_faster=MagicMock(side_effect=transcribe_then_stop),
@@ -181,7 +182,7 @@ class TestWorkerCancel(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             def transcribe_and_cancel(host, model, file_path, opts, **kwargs):
                 app.cancel_requested = True
-                return _FAKE_RESULT.copy()
+                return as_result(_FAKE_RESULT)
 
             patches, mocks = _patch_worker(
                 transcribe_faster=MagicMock(side_effect=transcribe_and_cancel),
@@ -207,7 +208,7 @@ class TestWorkerFileError(unittest.TestCase):
                 call_count[0] += 1
                 if call_count[0] == 1:
                     raise RuntimeError("Simulated transcription error")
-                return _FAKE_RESULT.copy()
+                return as_result(_FAKE_RESULT)
 
             patches, mocks = _patch_worker(
                 transcribe_faster=MagicMock(side_effect=fail_first),
@@ -1270,7 +1271,7 @@ class TestModelCorruptionRecovery(unittest.TestCase):
                         "[json.exception.type_error.305] cannot use operator[] "
                         "with a string argument with null"
                     )
-                return _FAKE_RESULT.copy()
+                return as_result(_FAKE_RESULT)
 
             fresh_model = MagicMock(name="fresh_model")
             patches, mocks = _patch_worker(
@@ -1315,7 +1316,7 @@ class TestModelCorruptionRecovery(unittest.TestCase):
                 if call_count[0] in (1, 4):
                     raise RuntimeError(
                         "[json.exception.type_error.305] ...")
-                return _FAKE_RESULT.copy()
+                return as_result(_FAKE_RESULT)
 
             fresh_model = MagicMock(name="fresh_model")
             patches, mocks = _patch_worker(
@@ -1779,7 +1780,7 @@ class TestWorkerDiarization(unittest.TestCase):
             corrupt = RuntimeError(
                 "[json.exception.type_error.305] cannot use operator[]")
             transcribe_mock = MagicMock(
-                side_effect=[corrupt, _FAKE_RESULT.copy()])
+                side_effect=[corrupt, as_result(_FAKE_RESULT)])
             with patch(f"{WORKER_MODULE}._purge_and_reload",
                        return_value=(MagicMock(), "cpu")):
                 _, dia_mocks = self._run(
@@ -1926,7 +1927,7 @@ class TestStreamedSpeakerPreview(unittest.TestCase):
         _apply_speakers(MockApp(), result, self.TURNS, opts)
         self.assertEqual(
             self._render(app.events),
-            format_speaker_transcript(result["segments"], result["speakers"]))
+            format_speaker_transcript(result.segments, result.speakers))
 
     def test_same_speaker_continues_the_paragraph(self):
         _, app, _ = self._run_labeled()
@@ -2140,7 +2141,7 @@ class TestSelfTestDiarization(unittest.TestCase):
             stack.enter_context(patch(f"{WORKER_MODULE}.load_model",
                                       return_value=(MagicMock(), "cpu")))
             stack.enter_context(patch(f"{WORKER_MODULE}.transcribe_faster",
-                                      return_value=_FAKE_RESULT.copy()))
+                                      return_value=as_result(_FAKE_RESULT)))
             stack.enter_context(patch(f"{WORKER_MODULE}.ffmpeg_available",
                                       return_value=True))
             for p in dia_patches:

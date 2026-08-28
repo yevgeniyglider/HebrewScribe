@@ -15,7 +15,7 @@ import time
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from hebrewscribe.core.hosts import (
     CancelledByUser, ProgressHost, QueueHost, check_for_cancel, wait_if_paused,
@@ -56,6 +56,44 @@ class RunOptions:
     # Off by default: replacing a transcript cannot be undone, so the safe
     # behaviour is the one nobody has to ask for.
     overwrite_outputs: bool = False
+
+
+@dataclass
+class TranscriptionResult:
+    """One file's finished transcription, as the engine hands it back.
+
+    ``payload_extra`` carries the backend-specific keys exactly as the
+    backend composed them; :meth:`to_payload` reassembles the mapping the
+    output writers consume, so the published JSON metadata never shifts
+    when this object grows a field.
+    """
+
+    source_path: Path
+    text: str
+    segments: List[dict]
+    language: Optional[str]
+    # Raw-speaker-id -> display label, in first-appearance order; None when
+    # speaker identification did not run.
+    speakers: Optional[dict] = None
+    # Seconds of real transcription work (pauses excluded); None where the
+    # backend does not track it.
+    work_seconds: Optional[float] = None
+    output_paths: Optional[List[Path]] = None
+    payload_extra: Optional[Dict[str, object]] = None
+
+    @property
+    def duration(self) -> Optional[float]:
+        """Audio seconds as the backend reported them, if it did."""
+        extra = self.payload_extra or {}
+        value = extra.get("duration")
+        return value if isinstance(value, (int, float)) else None
+
+    def to_payload(self) -> dict:
+        payload = {"text": self.text, "segments": self.segments,
+                   "language": self.language, **(self.payload_extra or {})}
+        if self.speakers is not None:
+            payload["speakers"] = self.speakers
+        return payload
 
 
 # ---------------------------------------------------------------------------
@@ -1017,12 +1055,14 @@ def transcribe_openai(host: WorkerHost, model, file_path: Path, opts: RunOptions
                 "preview",
                 text="\n".join(lines[-_OPENAI_PREVIEW_SEGMENTS:]))
 
-    return {
-        "text": (result.get("text") or "").strip(),
-        "segments": segments,
-        "language": result.get("language"),
-        "raw": result,
-    }
+    return TranscriptionResult(
+        source_path=display_path,
+        text=(result.get("text") or "").strip(),
+        segments=segments,
+        language=result.get("language"),
+        work_seconds=max(0.0, time.time() - start_wall),
+        payload_extra={"raw": result},
+    )
 
 
 def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions,
@@ -1107,19 +1147,23 @@ def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions
     _completion_progress(host, display_path, start_wall, total_seconds, segments,
                          paused_seconds)
 
-    return {
-        "text": " ".join([t for t in texts if t]).strip(),
-        "segments": segments,
-        "language": getattr(info, "language", None),
-        "language_probability": getattr(info, "language_probability", None),
-        "duration": getattr(info, "duration", None),
-        "raw": {
-            "language": getattr(info, "language", None),
+    return TranscriptionResult(
+        source_path=display_path,
+        text=" ".join([t for t in texts if t]).strip(),
+        segments=segments,
+        language=getattr(info, "language", None),
+        work_seconds=max(0.0, time.time() - start_wall - paused_seconds),
+        payload_extra={
             "language_probability": getattr(info, "language_probability", None),
             "duration": getattr(info, "duration", None),
-            "segments": segments,
+            "raw": {
+                "language": getattr(info, "language", None),
+                "language_probability": getattr(info, "language_probability", None),
+                "duration": getattr(info, "duration", None),
+                "segments": segments,
+            },
         },
-    }
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1188,8 +1232,8 @@ def _diarize_turns(host: WorkerHost, dia_pipeline, audio_path: Path,
         del waveform
 
 
-def _apply_speakers(host: WorkerHost, result: dict, turns: List[dict],
-                    opts: RunOptions) -> None:
+def _apply_speakers(host: WorkerHost, result: TranscriptionResult,
+                    turns: List[dict], opts: RunOptions) -> None:
     """Label the finished transcript's segments in place from the turns.
 
     This is the authoritative assignment — what the output files are written
@@ -1198,11 +1242,11 @@ def _apply_speakers(host: WorkerHost, result: dict, turns: List[dict],
     """
     from hebrewscribe.core import diarize as dz
 
-    segments = dz.assign_speakers_to_segments(result["segments"], turns)
-    label_lang = _label_language(opts, result.get("language"))
+    segments = dz.assign_speakers_to_segments(result.segments, turns)
+    label_lang = _label_language(opts, result.language)
     speakers = dz.build_speaker_map(segments, label_lang)
-    result["segments"] = segments
-    result["speakers"] = speakers
+    result.segments = segments
+    result.speakers = speakers
     host.post_event("log",
                     message=f"Identified {plural(len(speakers), 'speaker')}")
 
@@ -1310,7 +1354,8 @@ class _SpeakerPreview:
 # Output writing
 # ---------------------------------------------------------------------------
 
-def write_outputs(host: WorkerHost, source_file: Path, opts: RunOptions, result: dict, used_stems: set) -> None:
+def write_outputs(host: WorkerHost, source_file: Path, opts: RunOptions,
+                  result: TranscriptionResult, used_stems: set) -> None:
     out_dir = Path(opts.output_dir)
     stem = unique_stem(source_file, out_dir, opts.formats, used_stems,
                        overwrite=opts.overwrite_outputs)
@@ -1321,21 +1366,28 @@ def write_outputs(host: WorkerHost, source_file: Path, opts: RunOptions, result:
             (out_dir / f"{stem}.{fmt}").exists() for fmt in opts.formats):
         host.post_event("log", message=f"Replacing the existing '{stem}.*'")
 
-    speakers = result.get("speakers")
+    written: List[Path] = []
     if "txt" in opts.formats:
-        write_txt(out_dir / f"{stem}.txt", result["text"],
-                  segments=result["segments"], speakers=speakers)
+        path = out_dir / f"{stem}.txt"
+        write_txt(path, result.text,
+                  segments=result.segments, speakers=result.speakers)
+        written.append(path)
     if "srt" in opts.formats:
-        write_srt(out_dir / f"{stem}.srt", result["segments"],
-                  speakers=speakers)
+        path = out_dir / f"{stem}.srt"
+        write_srt(path, result.segments, speakers=result.speakers)
+        written.append(path)
     if "json" in opts.formats:
-        write_json(out_dir / f"{stem}.json", str(source_file),
-                   opts.backend, opts.model_spec, result)
+        path = out_dir / f"{stem}.json"
+        write_json(path, str(source_file),
+                   opts.backend, opts.model_spec, result.to_payload())
+        written.append(path)
+    result.output_paths = written
 
 
 def _process_one_file(host: WorkerHost, model, opts: RunOptions,
                       resolved_device: str, source_file: Path, file_duration,
-                      dia_pipeline, used_stems: set, file_state: dict) -> dict:
+                      dia_pipeline, used_stems: set,
+                      file_state: dict) -> TranscriptionResult:
     """Take one queued file from validation through to written outputs.
 
     The single owner of the per-file stage order, so the main loop and the
@@ -1381,7 +1433,7 @@ def _process_one_file(host: WorkerHost, model, opts: RunOptions,
     check_for_cancel(host)
     wait_if_paused(host)
     host.post_event("current_file", name=source_file.name,
-                    phase="Writing outputs", language=result.get("language"))
+                    phase="Writing outputs", language=result.language)
     write_outputs(host, source_file, opts, result, used_stems)
     return result
 
@@ -1497,7 +1549,7 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
                                            used_stems, file_state)
                 done_count += 1
                 running_count = 0
-                host.post_event("file_finished", path=file_path, language=result.get("language"), audio_seconds=file_duration)
+                host.post_event("file_finished", path=file_path, language=result.language, audio_seconds=file_duration)
                 host.post_event("overall_progress", value=done_count, done=done_count, failed=failed_count, running=running_count)
                 host.post_event("log", message=f"Done: {p.name}")
             except CancelledByUser:
@@ -1537,7 +1589,7 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
                         done_count += 1
                         running_count = 0
                         host.post_event("file_finished", path=file_path,
-                                        language=result.get("language"),
+                                        language=result.language,
                                         audio_seconds=file_duration)
                         host.post_event("overall_progress", value=done_count,
                                         done=done_count, failed=failed_count,
@@ -1681,8 +1733,8 @@ def run_selftest(host: ProgressHost, backend: str, device: str,
         else:
             result = transcribe_openai(host, model, audio, test_opts, resolved_device)
 
-        text = (result.get("text") or "").strip()
-        seg_count = len(result.get("segments", []))
+        text = (result.text or "").strip()
+        seg_count = len(result.segments)
         if text and seg_count > 0:
             checks.append(f"[OK] Transcription produced {plural(seg_count, 'segment')}")
         elif text:

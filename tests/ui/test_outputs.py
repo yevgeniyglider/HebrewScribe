@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock
 
+from tests.helpers import as_result
 from hebrewscribe.core.worker import RunOptions, CancelledByUser, write_outputs
 from hebrewscribe.core.utils import safe_stem
 
@@ -34,7 +35,7 @@ class TestWriteJson(unittest.TestCase):
             source = Path(f"/audio/{source_name}")
             mock_app = MagicMock()
             used_stems = set()
-            write_outputs(mock_app, source, opts, result, used_stems)
+            write_outputs(mock_app, source, opts, as_result(result), used_stems)
             json_path = Path(tmpdir) / f"{safe_stem(source)}.json"
             self.assertTrue(json_path.exists(), f"Expected {json_path} to exist")
             return json.loads(json_path.read_text(encoding="utf-8"))
@@ -110,7 +111,7 @@ class TestWriteOutputsDispatcher(unittest.TestCase):
             )
             mock_app = MagicMock()
             used_stems = set()
-            write_outputs(mock_app, Path(f"/a/{source_name}"), opts, result, used_stems)
+            write_outputs(mock_app, Path(f"/a/{source_name}"), opts, as_result(result), used_stems)
             out = Path(tmpdir)
             stem = safe_stem(Path(source_name))
             return out, stem, {f.name for f in out.iterdir()}
@@ -192,7 +193,7 @@ class TestWriteOutputsEdgeCases(unittest.TestCase):
                 beam_size=1, vad_filter=True, condition_on_previous_text=False, batch_size=0, formats=["txt", "srt", "json"],
             )
             mock_app = MagicMock()
-            write_outputs(mock_app, Path("/a/empty.wav"), opts, result, set())
+            write_outputs(mock_app, Path("/a/empty.wav"), opts, as_result(result), set())
             self.assertTrue((Path(tmpdir) / "empty.txt").exists())
             self.assertTrue((Path(tmpdir) / "empty.srt").exists())
 
@@ -211,7 +212,7 @@ class TestWriteOutputsEdgeCases(unittest.TestCase):
             )
             mock_app = MagicMock()
             # Should not crash
-            write_outputs(mock_app, Path("/a/test.wav"), opts, result, set())
+            write_outputs(mock_app, Path("/a/test.wav"), opts, as_result(result), set())
             srt = (Path(tmpdir) / "test.srt").read_text(encoding="utf-8")
             self.assertIn("00:00:00,000 --> 00:00:01,000", srt)
 
@@ -227,7 +228,7 @@ class TestWriteOutputsEdgeCases(unittest.TestCase):
                 beam_size=1, vad_filter=True, condition_on_previous_text=False, batch_size=0, formats=["txt"],
             )
             mock_app = MagicMock()
-            write_outputs(mock_app, Path("/a/b/test.wav"), opts, result, set())
+            write_outputs(mock_app, Path("/a/b/test.wav"), opts, as_result(result), set())
             # Should have called post_event with rename message
             mock_app.post_event.assert_called()
             call_args = mock_app.post_event.call_args_list

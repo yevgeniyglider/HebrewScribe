@@ -89,6 +89,24 @@ def install_file_queue(host, paths=(), statuses=None):
     return q
 
 
+def as_result(payload, source="fake.wav"):
+    """Build a TranscriptionResult from a legacy result mapping.
+
+    The inverse of TranscriptionResult.to_payload, so a test written against
+    the old dict shape keeps describing the same file.
+    """
+    from hebrewscribe.core.worker import TranscriptionResult
+    core = {"text", "segments", "language", "speakers"}
+    return TranscriptionResult(
+        source_path=Path(source),
+        text=payload.get("text", ""),
+        segments=list(payload.get("segments", [])),
+        language=payload.get("language"),
+        speakers=payload.get("speakers"),
+        payload_extra={k: v for k, v in payload.items() if k not in core},
+    )
+
+
 def install_session(host):
     """Give a harness a real TranscriptionSession over its queue (or a fresh
     one), so borrowed clock and lifecycle methods have the session they read."""
