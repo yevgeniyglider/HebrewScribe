@@ -451,9 +451,9 @@ def diarize_waveform(pipeline, waveform: dict, host: ProgressHost,
     Returns the exclusive (non-overlapping) diarization Annotation, which is
     purpose-built for mapping speakers onto STT timestamps.
 
-    Progress contract with the GUI (reuses current_progress): row_status stays
-    "Running" and processed_seconds/total_seconds are OMITTED so the batch-ETA
-    audio accounting isn't double-counted by the diarization pass.
+    Progress contract with the host (reuses current_progress):
+    processed_seconds/total_seconds are OMITTED so the batch-ETA audio
+    accounting isn't double-counted by the diarization pass.
     """
     started = time.time()
     state = {"last_post": 0.0, "paused": 0.0}
@@ -494,7 +494,6 @@ def diarize_waveform(pipeline, waveform: dict, host: ProgressHost,
             elapsed=max(0.0, time.time() - started - state["paused"]),
             eta=None,
             speed=None,
-            row_status="Running",
         )
 
     result = pipeline(waveform, num_speakers=(num_speakers or None),

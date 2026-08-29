@@ -944,7 +944,6 @@ def _emit_progress(host: WorkerHost, file_path: Path, phase: str,
         speed=speed,
         processed_seconds=processed_seconds,
         total_seconds=total_seconds,
-        row_status="Running",
     )
 
 
@@ -1461,7 +1460,6 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
     done_count = 0
     failed_count = 0
     running_count = 0
-    started_any = False
     used_stems: set = set()
 
     try:
@@ -1533,7 +1531,6 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
                 break
 
             idx += 1
-            started_any = True
             running_count = 1
             p = Path(file_path)
             file_duration = probe_duration_seconds(p)
@@ -1558,7 +1555,7 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
                 host.post_event("log", message=f"Done: {p.name}")
             except CancelledByUser:
                 running_count = 0
-                host.post_event("file_failed", path=file_path, status="Cancelled", progress_text="--")
+                host.post_event("file_failed", path=file_path, status="Cancelled")
                 raise
             except Exception as file_exc:
                 # --- Auto-recovery for corrupt CTranslate2 models ---
@@ -1603,7 +1600,7 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
                     except CancelledByUser:
                         running_count = 0
                         host.post_event("file_failed", path=file_path,
-                                        status="Cancelled", progress_text="--")
+                                        status="Cancelled")
                         raise
                     except Exception as retry_exc:
                         # Recovery or retry failed — fall through to normal
@@ -1616,7 +1613,7 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
                 failed_count += 1
                 running_count = 0
                 error_detail = f"{file_exc}\n\n{traceback.format_exc()}"
-                host.post_event("file_failed", path=file_path, status="Failed", progress_text="--", error_message=error_detail)
+                host.post_event("file_failed", path=file_path, status="Failed", error_message=error_detail)
                 host.post_event("overall_progress", value=done_count, done=done_count, failed=failed_count, running=running_count)
                 host.post_event("log", message=f"ERROR in {p.name}: {file_exc}")
                 host.post_event("log", message=traceback.format_exc())
@@ -1624,15 +1621,14 @@ def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> 
                 # After the recovery retry, so the retry can still reuse it.
                 discard_preconverted(p)
 
-        show_warning = failed_count > 0
         if host.cancel_requested:
-            host.post_event("done", cancelled=True, stopped=False, show_warning=show_warning or started_any, done_count=done_count, failed_count=failed_count)
+            host.post_event("done", cancelled=True, stopped=False, done_count=done_count, failed_count=failed_count)
         elif host.stop_requested:
-            host.post_event("done", cancelled=False, stopped=True, show_warning=show_warning, done_count=done_count, failed_count=failed_count)
+            host.post_event("done", cancelled=False, stopped=True, done_count=done_count, failed_count=failed_count)
         else:
-            host.post_event("done", cancelled=False, stopped=False, show_warning=show_warning, done_count=done_count, failed_count=failed_count)
+            host.post_event("done", cancelled=False, stopped=False, done_count=done_count, failed_count=failed_count)
     except CancelledByUser:
-        host.post_event("done", cancelled=True, stopped=False, show_warning=(failed_count > 0 or started_any), done_count=done_count, failed_count=failed_count)
+        host.post_event("done", cancelled=True, stopped=False, done_count=done_count, failed_count=failed_count)
     except Exception as e:
         host.post_event("failed", message=f"{e}\n\n{traceback.format_exc()}")
 

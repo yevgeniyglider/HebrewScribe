@@ -11,7 +11,6 @@ must degrade to something visible, never to a dead run.
 
 from typing import Optional
 
-from hebrewscribe.core.utils import plural
 from hebrewscribe.ui.format import bidi_name
 
 # -- phases ----------------------------------------------------------------
@@ -70,10 +69,6 @@ def run_summary(done: int, failed: int, cancelled: bool = False,
     else:
         lead = "Finished."
     return f"{lead} Completed: {done}. Failed: {failed}."
-
-
-def speakers_identified_line(count: int) -> str:
-    return f"Identified {plural(count, 'speaker')}"
 
 
 # -- the self-test ---------------------------------------------------------

@@ -2637,7 +2637,7 @@ class TranscriberApp(tk.Tk):
         engine describes what is installed on this machine; and the main
         window, not this one, owns language and output folder.
         """
-        d = self._CONFIG_DEFAULTS
+        d = CONFIG_DEFAULTS
         self.speed_preset_var.set(d["last_speed_preset"])
         self._apply_speed_preset()
         self.task_var.set(d["last_task"])
@@ -3188,7 +3188,7 @@ class TranscriberApp(tk.Tk):
     }
 
     # Menu tables: (value, label, trade-off, recommended). The recommended
-    # badge marks the shipped default from _CONFIG_DEFAULTS.
+    # badge marks the shipped default from CONFIG_DEFAULTS.
     _ACCURACY_MENU = (
         ("fast", "As fast as possible",
          "Quickest results, rougher text. Good for drafts and very long "
@@ -3324,11 +3324,6 @@ class TranscriberApp(tk.Tk):
         """Format menu check items land here."""
         var = self.format_vars[fmt]
         var.set(not var.get())
-
-    # First-run configuration — the settings module's table, under the name
-    # the dialog code reads. _reset_to_recommended reads it too, so "what a
-    # fresh install does" has one definition.
-    _CONFIG_DEFAULTS = CONFIG_DEFAULTS
 
     _DIARIZE_DEVICE_DISPLAY = {"auto": "Auto (MPS)", "cpu": "CPU"}
 
@@ -4277,21 +4272,15 @@ class TranscriberApp(tk.Tk):
     def pause_event(self) -> threading.Event:
         return self._session.pause_event
 
+    # Read-only: the flags are raised through the session's cancel and
+    # stop_after_current, which also release a pause in the same motion.
     @property
     def cancel_requested(self) -> bool:
         return self._session.cancel_requested
 
-    @cancel_requested.setter
-    def cancel_requested(self, value: bool) -> None:
-        self._session.cancel_requested = value
-
     @property
     def stop_requested(self) -> bool:
         return self._session.stop_requested
-
-    @stop_requested.setter
-    def stop_requested(self, value: bool) -> None:
-        self._session.stop_requested = value
 
     def _active_file_paths(self) -> set:
         """The rows the run already has in hand, which Remove must leave alone.
@@ -6345,7 +6334,7 @@ class TranscriberApp(tk.Tk):
                 bar = f"{percent:.0f}%"
                 if processed is not None and total_sec is not None and total_sec > 0:
                     bar = f"{percent:.0f}%  {format_hms(processed)}/{format_hms(total_sec)}"
-                self.set_tree_row(path_str, status=payload.get("row_status", "Running"),
+                self.set_tree_row(path_str, status="Running",
                                   progress_text=bar, progress_pct=percent)
             # Update title with per-file percent
             self._apply_app_state("running",
@@ -6462,7 +6451,7 @@ class TranscriberApp(tk.Tk):
                 first_line = shorten(error_msg.split("\n")[0], 60)
                 inline_err = f"\u26a0 {first_line}"
             self.set_tree_row(path_str, status=payload.get("status", "Failed"),
-                              progress_text=inline_err or payload.get("progress_text", "--"))
+                              progress_text=inline_err or "--")
         elif kind == "paused":
             # The session's clock already recorded the pause on its way here;
             # this branch owns only the display.

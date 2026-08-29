@@ -73,14 +73,6 @@ class TestRunSummary:
             "Stopped after current file. Completed: 1. Failed: 0."
 
 
-class TestSpeakersIdentified:
-    def test_one_speaker(self):
-        assert presenter.speakers_identified_line(1) == "Identified 1 speaker"
-
-    def test_two_speakers(self):
-        assert presenter.speakers_identified_line(2) == "Identified 2 speakers"
-
-
 class TestSelfTestLines:
     def test_each_status(self):
         assert presenter.selftest_check_line("ok", "ffmpeg is available") == \

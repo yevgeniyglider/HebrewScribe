@@ -27,7 +27,6 @@ class _ResetHarness:
     """Carries every var _reset_to_recommended touches, plus the real
     preset-application path so the four fine-tune values reset too."""
 
-    _CONFIG_DEFAULTS = TranscriberApp._CONFIG_DEFAULTS
     _DIARIZE_DEVICE_DISPLAY = TranscriberApp._DIARIZE_DEVICE_DISPLAY
     SPEED_PRESETS = TranscriberApp.SPEED_PRESETS
     _apply_speed_preset = TranscriberApp._apply_speed_preset

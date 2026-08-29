@@ -32,12 +32,11 @@ def fake_worker(events):
 
 
 DONE_OK = ("done", {"done_count": 1, "failed_count": 0, "cancelled": False,
-                    "stopped": False, "show_warning": False})
+                    "stopped": False})
 DONE_FAILED = ("done", {"done_count": 0, "failed_count": 1, "cancelled": False,
-                        "stopped": False, "show_warning": True})
+                        "stopped": False})
 DONE_CANCELLED = ("done", {"done_count": 0, "failed_count": 0,
-                           "cancelled": True, "stopped": False,
-                           "show_warning": False})
+                           "cancelled": True, "stopped": False})
 
 
 class TestParsing:
@@ -101,7 +100,6 @@ class TestExitCodes:
     def test_a_failed_file_exits_one(self, wav, monkeypatch):
         assert self._run(wav, monkeypatch, [
             ("file_failed", {"path": str(wav), "status": "Failed",
-                             "progress_text": "--",
                              "error_message": "boom"}),
             DONE_FAILED,
         ]) == cli.EXIT_FAILED
@@ -153,8 +151,7 @@ class TestCancelPath:
         def worker(host, opts, total):
             release.wait(10)
             host.post_event("done", done_count=0, failed_count=0,
-                            cancelled=host.cancel_requested, stopped=False,
-                            show_warning=False)
+                            cancelled=host.cancel_requested, stopped=False)
 
         monkeypatch.setattr("hebrewscribe.core.worker.run_transcription_worker",
                             worker)
@@ -202,8 +199,7 @@ class TestConsoleEncoding:
             "                    name=Path(path).name, idx=1, total=1,\n"
             "                    duration=1.0, phase='preparing')\n"
             "    host.post_event('done', done_count=1, failed_count=0,\n"
-            "                    cancelled=False, stopped=False,\n"
-            "                    show_warning=False)\n"
+            "                    cancelled=False, stopped=False)\n"
             "worker.run_transcription_worker = fake\n"
             "cli._backend_or_exit = lambda: 'faster-whisper'\n"
             "raise SystemExit(cli.main(['transcribe', sys.argv[1]]))\n",

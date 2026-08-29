@@ -66,25 +66,3 @@ def _open_path(path: Path) -> None:
         subprocess.Popen(["open", str(path)])
     else:
         subprocess.Popen(["xdg-open", str(path)])
-
-
-def progress_bar_text(percent: float, width: int = 14) -> str:
-    """Render a compact unicode progress bar with sub-character resolution.
-
-    Uses Unicode block elements for smooth 1/8-character granularity:
-    █ (full), ▉-▏ (7/8..1/8), ░ (empty).
-    """
-    if percent < 0:
-        return ""
-    percent = min(100.0, percent)
-    # Total units = width * 8 (each character has 8 sub-steps)
-    total_units = width * 8
-    filled_units = int(round(percent / 100.0 * total_units))
-    full_chars = filled_units // 8
-    remainder = filled_units % 8
-    # Sub-character blocks: index 0=empty, 1=▏(1/8), ... 7=▉(7/8)
-    _PARTIALS = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"]
-    partial = _PARTIALS[remainder] if remainder > 0 else ""
-    empty = width - full_chars - (1 if partial else 0)
-    bar = "█" * full_chars + partial + "░" * max(0, empty)
-    return f"{bar} {percent:.0f}%"

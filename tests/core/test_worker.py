@@ -248,7 +248,7 @@ class TestWorkerFileError(unittest.TestCase):
             done_event = [e for e in app.events if e[0] == "done"][0]
             self.assertEqual(done_event[1]["done_count"], 0)
             self.assertEqual(done_event[1]["failed_count"], 2)
-            self.assertTrue(done_event[1].get("show_warning"))
+            self.assertFalse(done_event[1]["cancelled"])
 
     def test_model_load_failure(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -400,7 +400,6 @@ class TestEmitProgress(unittest.TestCase):
         self.assertEqual(payload["path"], str(p))
         self.assertEqual(payload["phase"], "Transcribing")
         self.assertAlmostEqual(payload["percent"], 42.5)
-        self.assertEqual(payload["row_status"], "Running")
 
     def test_none_eta_and_speed(self):
         app = MockApp()
@@ -1831,7 +1830,6 @@ class TestWorkerDiarization(unittest.TestCase):
         self.assertNotIn("processed_seconds", prog[0])
         self.assertNotIn("total_seconds", prog[0])
         self.assertEqual(prog[0]["phase"], "identifying_speakers")
-        self.assertEqual(prog[0]["row_status"], "Running")
 
     def test_diarize_num_speakers_zero_maps_to_none(self):
         from hebrewscribe.core.diarize import diarize_waveform
