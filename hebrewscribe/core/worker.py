@@ -1,7 +1,7 @@
 """Transcription worker: model loading, transcription backends, output writing.
 
 This module contains all transcription logic, decoupled from the GUI.
-Communication with the GUI happens through the WorkerHost protocol.
+Communication with the GUI happens through the QueueHost protocol.
 """
 
 import atexit
@@ -29,9 +29,6 @@ from hebrewscribe.core.utils import (
 from hebrewscribe.core.outputs import write_txt, write_srt, write_json
 
 logger = logging.getLogger("HebrewScribe")
-
-# The batch worker's signatures name the queue tier by this alias.
-WorkerHost = QueueHost
 
 
 @dataclass
@@ -68,25 +65,13 @@ class TranscriptionResult:
     when this object grows a field.
     """
 
-    source_path: Path
     text: str
     segments: List[dict]
     language: Optional[str]
     # Raw-speaker-id -> display label, in first-appearance order; None when
     # speaker identification did not run.
     speakers: Optional[dict] = None
-    # Seconds of real transcription work (pauses excluded); None where the
-    # backend does not track it.
-    work_seconds: Optional[float] = None
-    output_paths: Optional[List[Path]] = None
     payload_extra: Optional[Dict[str, object]] = None
-
-    @property
-    def duration(self) -> Optional[float]:
-        """Audio seconds as the backend reported them, if it did."""
-        extra = self.payload_extra or {}
-        value = extra.get("duration")
-        return value if isinstance(value, (int, float)) else None
 
     def to_payload(self) -> dict:
         payload = {"text": self.text, "segments": self.segments,
@@ -592,7 +577,7 @@ def delete_cached_model(model_spec: str) -> Optional[int]:
     return freed if freed is not None else 0
 
 
-def _purge_and_reload(host: WorkerHost, opts: RunOptions):
+def _purge_and_reload(host: QueueHost, opts: RunOptions):
     """Delete a corrupt model cache, re-download, and reload.
 
     Returns ``(model, resolved_device)`` — same as :func:`load_model`.
@@ -766,7 +751,7 @@ def make_progress_tqdm(on_progress):
     return _ProgressTqdm
 
 
-def load_model(host: WorkerHost, opts: RunOptions):
+def load_model(host: QueueHost, opts: RunOptions):
     """Load a Whisper model. Returns (model, resolved_device)."""
     backend = opts.backend
 
@@ -831,7 +816,7 @@ def load_model(host: WorkerHost, opts: RunOptions):
     return model, device
 
 
-def _download_with_progress(host: WorkerHost, repo_id: str) -> str:
+def _download_with_progress(host: QueueHost, repo_id: str) -> str:
     """Download a HuggingFace model with progress events posted to the GUI.
 
     Returns the local path to use with WhisperModel().
@@ -929,7 +914,7 @@ _PROGRESS_THROTTLE_SEC = 0.10
 _OPENAI_PREVIEW_SEGMENTS = 8
 
 
-def _emit_progress(host: WorkerHost, file_path: Path, phase: str,
+def _emit_progress(host: QueueHost, file_path: Path, phase: str,
                    percent: float, elapsed: float, eta,
                    speed, processed_seconds: float,
                    total_seconds) -> None:
@@ -979,7 +964,7 @@ def _normalize_segment(seg, from_dict: bool = False) -> dict:
     return normed
 
 
-def _completion_progress(host: WorkerHost, file_path: Path,
+def _completion_progress(host: QueueHost, file_path: Path,
                          start_wall: float, total_seconds,
                          segments: list, paused_seconds: float = 0.0) -> None:
     """Emit the final 100% progress event after transcription.
@@ -1000,7 +985,7 @@ def _completion_progress(host: WorkerHost, file_path: Path,
 # Transcription backends
 # ---------------------------------------------------------------------------
 
-def transcribe_openai(host: WorkerHost, model, file_path: Path, opts: RunOptions, device: str,
+def transcribe_openai(host: QueueHost, model, file_path: Path, opts: RunOptions, device: str,
                       display_path: Optional[Path] = None,
                       preview=None) -> dict:
     # display_path: the original source file for events/UI. file_path may be a
@@ -1056,16 +1041,14 @@ def transcribe_openai(host: WorkerHost, model, file_path: Path, opts: RunOptions
                 text="\n".join(lines[-_OPENAI_PREVIEW_SEGMENTS:]))
 
     return TranscriptionResult(
-        source_path=display_path,
         text=(result.get("text") or "").strip(),
         segments=segments,
         language=result.get("language"),
-        work_seconds=max(0.0, time.time() - start_wall),
         payload_extra={"raw": result},
     )
 
 
-def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions,
+def transcribe_faster(host: QueueHost, model, file_path: Path, opts: RunOptions,
                       display_path: Optional[Path] = None,
                       preview=None,
                       word_timestamps: Optional[bool] = None) -> dict:
@@ -1151,11 +1134,9 @@ def transcribe_faster(host: WorkerHost, model, file_path: Path, opts: RunOptions
                          paused_seconds)
 
     return TranscriptionResult(
-        source_path=display_path,
         text=" ".join([t for t in texts if t]).strip(),
         segments=segments,
         language=getattr(info, "language", None),
-        work_seconds=max(0.0, time.time() - start_wall - paused_seconds),
         payload_extra={
             "language_probability": getattr(info, "language_probability", None),
             "duration": getattr(info, "duration", None),
@@ -1184,7 +1165,7 @@ def _label_language(opts: RunOptions, detected_language) -> Optional[str]:
     return detected_language or opts.language
 
 
-def _diarize_turns(host: WorkerHost, dia_pipeline, audio_path: Path,
+def _diarize_turns(host: QueueHost, dia_pipeline, audio_path: Path,
                    display_path: Path, opts: RunOptions,
                    file_duration) -> Optional[List[dict]]:
     """Diarize one file and return its speaker turns, before transcription.
@@ -1236,7 +1217,7 @@ def _diarize_turns(host: WorkerHost, dia_pipeline, audio_path: Path,
         del waveform
 
 
-def _apply_speakers(host: WorkerHost, result: TranscriptionResult,
+def _apply_speakers(host: QueueHost, result: TranscriptionResult,
                     turns: List[dict], opts: RunOptions) -> None:
     """Label the finished transcript's segments in place from the turns.
 
@@ -1275,7 +1256,7 @@ class _SpeakerPreview:
     order, same result.
     """
 
-    def __init__(self, host: WorkerHost, turns: List[dict],
+    def __init__(self, host: QueueHost, turns: List[dict],
                  opts: RunOptions) -> None:
         from hebrewscribe.core import diarize as dz
 
@@ -1358,7 +1339,7 @@ class _SpeakerPreview:
 # Output writing
 # ---------------------------------------------------------------------------
 
-def write_outputs(host: WorkerHost, source_file: Path, opts: RunOptions,
+def write_outputs(host: QueueHost, source_file: Path, opts: RunOptions,
                   result: TranscriptionResult, used_stems: set) -> None:
     out_dir = Path(opts.output_dir)
     stem = unique_stem(source_file, out_dir, opts.formats, used_stems,
@@ -1370,25 +1351,18 @@ def write_outputs(host: WorkerHost, source_file: Path, opts: RunOptions,
             (out_dir / f"{stem}.{fmt}").exists() for fmt in opts.formats):
         host.post_event("log", message=f"Replacing the existing '{stem}.*'")
 
-    written: List[Path] = []
     if "txt" in opts.formats:
-        path = out_dir / f"{stem}.txt"
-        write_txt(path, result.text,
+        write_txt(out_dir / f"{stem}.txt", result.text,
                   segments=result.segments, speakers=result.speakers)
-        written.append(path)
     if "srt" in opts.formats:
-        path = out_dir / f"{stem}.srt"
-        write_srt(path, result.segments, speakers=result.speakers)
-        written.append(path)
+        write_srt(out_dir / f"{stem}.srt", result.segments,
+                  speakers=result.speakers)
     if "json" in opts.formats:
-        path = out_dir / f"{stem}.json"
-        write_json(path, str(source_file),
+        write_json(out_dir / f"{stem}.json", str(source_file),
                    opts.backend, opts.model_spec, result.to_payload())
-        written.append(path)
-    result.output_paths = written
 
 
-def _process_one_file(host: WorkerHost, model, opts: RunOptions,
+def _process_one_file(host: QueueHost, model, opts: RunOptions,
                       resolved_device: str, source_file: Path, file_duration,
                       dia_pipeline, used_stems: set,
                       file_state: dict) -> TranscriptionResult:
@@ -1447,14 +1421,12 @@ def _process_one_file(host: WorkerHost, model, opts: RunOptions,
 # Main worker loop
 # ---------------------------------------------------------------------------
 
-def run_transcription_worker(host: WorkerHost, opts: RunOptions, total: int) -> None:
+def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
     """Run the transcription batch. Called from a background thread.
 
     The worker pulls files one at a time via host.next_file() instead of
     iterating a frozen snapshot, so the GUI can reorder — and shorten — the
-    queue while the run is going. *total* is only the count at the moment
-    Start was pressed; every "n of N" shown during the run reads
-    host.run_total() instead.
+    queue while the run is going; every "n of N" reads host.run_total().
     """
 
     done_count = 0

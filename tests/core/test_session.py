@@ -15,7 +15,7 @@ class TestMembership:
         q.add("a")
         q.add("b")
         assert q.paths == ["a", "b"]
-        assert q.snapshot() == {"a": "Queued", "b": "Queued"}
+        assert q.status == {"a": "Queued", "b": "Queued"}
 
     def test_remove_forgets_status_and_claim(self):
         q = FileQueue()
@@ -53,25 +53,6 @@ class TestMembership:
 
 
 class TestStatuses:
-    def test_counts_by_status(self):
-        q = FileQueue()
-        for p in ("a", "b", "c"):
-            q.add(p)
-        q.set_status("a", "Done")
-        q.set_status("b", "Failed")
-        assert q.counts_by_status() == {"Done": 1, "Failed": 1, "Queued": 1}
-
-    def test_requeue_returns_the_changed_paths_in_order(self):
-        q = FileQueue()
-        for p in ("a", "b", "c", "d"):
-            q.add(p)
-        q.set_status("a", "Cancelled")
-        q.set_status("c", "Failed")
-        q.set_status("d", "Cancelled")
-        assert q.requeue({"Cancelled"}) == ["a", "d"]
-        assert q.status["a"] == "Queued" and q.status["c"] == "Failed"
-        assert q.requeue({"Failed"}) == ["c"]
-
     def test_replace_statuses_adopts_the_mapping_wholesale(self):
         q = FileQueue()
         q.add("a")
@@ -96,7 +77,6 @@ class TestStatuses:
         with q.lock:
             q.paths.append("bare")  # added the facade way, no status entry
         assert q.next_file() == "bare"
-        assert q.counts_by_status() == {"Queued": 1}
 
 
 class TestTheClaimRace:
@@ -120,7 +100,7 @@ class TestTheClaimRace:
         q.set_status("a", "Failed")
         q.release_claim("a")
         assert q.next_file() is None  # Failed, not Queued
-        q.requeue({"Failed"})
+        q.set_status("a", "Queued")
         assert q.next_file() == "a"
 
     def test_hammered_from_many_threads_each_path_is_handed_out_once(self):
@@ -234,13 +214,13 @@ class TestSessionStart:
         s, events = _session()
         ran = threading.Event()
 
-        def fake_worker(host, opts, total):
+        def fake_worker(host, opts):
             host.post_event("job_status", message="working")
             ran.set()
 
         with patch("hebrewscribe.core.worker.run_transcription_worker",
                    fake_worker):
-            s.start(opts=object(), total=1)
+            s.start(opts=object())
             assert ran.wait(10)
             s.thread.join(10)
         assert ("job_status", {"message": "working"}) in events
@@ -254,12 +234,12 @@ class TestSessionStart:
         s.queue.mark_started("a")
         started = threading.Event()
 
-        def fake_worker(host, opts, total):
+        def fake_worker(host, opts):
             started.wait(10)
 
         with patch("hebrewscribe.core.worker.run_transcription_worker",
                    fake_worker):
-            s.start(opts=object(), total=1)
+            s.start(opts=object())
             try:
                 assert not s.cancel_requested and not s.stop_requested
                 assert s.queue.claimed == set()
@@ -272,15 +252,15 @@ class TestSessionStart:
         s, _ = _session()
         gate = threading.Event()
 
-        def fake_worker(host, opts, total):
+        def fake_worker(host, opts):
             gate.wait(10)
 
         with patch("hebrewscribe.core.worker.run_transcription_worker",
                    fake_worker):
-            s.start(opts=object(), total=1)
+            s.start(opts=object())
             try:
                 try:
-                    s.start(opts=object(), total=1)
+                    s.start(opts=object())
                 except RuntimeError:
                     pass
                 else:
@@ -294,12 +274,12 @@ class TestSessionStart:
         release them; a crash must never be a silent dead run."""
         s, events = _session()
 
-        def crashing_worker(host, opts, total):
+        def crashing_worker(host, opts):
             raise RuntimeError("boom")
 
         with patch("hebrewscribe.core.worker.run_transcription_worker",
                    crashing_worker):
-            s.start(opts=object(), total=1)
+            s.start(opts=object())
             s.thread.join(10)
         kinds = [k for k, _ in events]
         assert kinds == ["fatal_error"], kinds

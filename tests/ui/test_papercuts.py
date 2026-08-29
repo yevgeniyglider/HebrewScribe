@@ -149,7 +149,7 @@ class TestBatchLoopDiscardsConvertedFiles(_TempDirCase):
             for patcher in patches.values():
                 stack.enter_context(patcher)
             worker.run_transcription_worker(
-                app, _make_opts(str(out_dir)), len(files))
+                app, _make_opts(str(out_dir)))
         return discarded
 
     def test_every_finished_file_is_discarded(self):

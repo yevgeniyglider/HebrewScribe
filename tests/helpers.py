@@ -89,7 +89,7 @@ def install_file_queue(host, paths=(), statuses=None):
     return q
 
 
-def as_result(payload, source="fake.wav"):
+def as_result(payload):
     """Build a TranscriptionResult from a legacy result mapping.
 
     The inverse of TranscriptionResult.to_payload, so a test written against
@@ -98,13 +98,28 @@ def as_result(payload, source="fake.wav"):
     from hebrewscribe.core.worker import TranscriptionResult
     core = {"text", "segments", "language", "speakers"}
     return TranscriptionResult(
-        source_path=Path(source),
         text=payload.get("text", ""),
         segments=list(payload.get("segments", [])),
         language=payload.get("language"),
         speakers=payload.get("speakers"),
         payload_extra={k: v for k, v in payload.items() if k not in core},
     )
+
+
+def write_wav(path, rate=16000, channels=1, seconds=0.25):
+    """Write a small valid PCM WAV clip at *path* and return the path."""
+    import struct
+    import wave
+    n = int(rate * seconds)
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(channels)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        frames = b"".join(
+            struct.pack("<" + "h" * channels, *([1000] * channels))
+            for _ in range(n))
+        wf.writeframes(frames)
+    return path
 
 
 def install_session(host):

@@ -194,7 +194,6 @@ RemoveHarness._RUN_BUSY_TITLE = TranscriberApp._RUN_BUSY_TITLE
 RemoveHarness._run_active = TranscriberApp._run_active
 RemoveHarness._active_file_paths = TranscriberApp._active_file_paths
 RemoveHarness._removable_selection = TranscriberApp._removable_selection
-RemoveHarness.next_file = TranscriberApp.next_file
 RemoveHarness._on_dnd_drop = TranscriberApp._on_dnd_drop
 
 
@@ -708,7 +707,7 @@ def _handed_to_the_worker(harness, path):
     row will not say so until the GUI drains file_started."""
     harness.worker_thread = type("T", (), {"is_alive": lambda self: True})()
     harness._current_file_path = None  # a run that has begun no file yet
-    claimed = TranscriberApp.next_file(harness)
+    claimed = harness._queue.next_file()
     assert claimed == path
     assert harness.file_status[path] == "Queued"
     return claimed
@@ -737,7 +736,7 @@ def test_the_next_file_is_refused_while_the_run_is_still_on_the_previous_one():
                                 "c.wav": "Queued"})
     h.worker_thread = type("T", (), {"is_alive": lambda self: True})()
     h._current_file_path = "a.wav"
-    assert TranscriberApp.next_file(h) == "b.wav"
+    assert h._queue.next_file() == "b.wav"
     h.select(["b.wav"])
     with patch("hebrewscribe.ui.app.messagebox.showinfo"):
         h.remove_selected_files()

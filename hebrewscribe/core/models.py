@@ -16,6 +16,11 @@ OPENAI_MODELS = [
     "large", "turbo",
 ]
 
+# What openai-whisper loads when no model is named. Its models are named
+# directly rather than recommended per language, so the default is the
+# curated list's fast multilingual model.
+OPENAI_DEFAULT_MODEL = "turbo"
+
 # Curated repo IDs offered for download.
 # Order: Hebrew-specific, English-specific, multilingual.
 FASTER_WHISPER_MODELS = [

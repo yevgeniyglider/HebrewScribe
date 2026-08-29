@@ -4,28 +4,22 @@ host's behaviour — all against a monkeypatched worker."""
 import queue
 import sys
 import threading
-import wave
 from pathlib import Path
 
 import pytest
 
 from hebrewscribe import cli
+from tests.helpers import write_wav
 
 
 @pytest.fixture
 def wav(tmp_path):
-    p = tmp_path / "clip.wav"
-    with wave.open(str(p), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(16000)
-        w.writeframes(b"\x00\x00" * 16000)
-    return p
+    return write_wav(tmp_path / "clip.wav")
 
 
 def fake_worker(events):
     """A worker that replays *events* through the host and returns."""
-    def run(host, opts, total):
+    def run(host, opts):
         for kind, payload in events:
             host.post_event(kind, **payload)
     return run
@@ -113,7 +107,7 @@ class TestExitCodes:
                                                      capsys):
         """A crash in the worker thread reaches the terminal as the
         session's fatal_error event, never as a silent exit."""
-        def crashing_worker(host, opts, total):
+        def crashing_worker(host, opts):
             raise RuntimeError("boom")
 
         monkeypatch.setattr("hebrewscribe.core.worker.run_transcription_worker",
@@ -148,7 +142,7 @@ class TestCancelPath:
         cancelled done, and the exit code says so."""
         release = threading.Event()
 
-        def worker(host, opts, total):
+        def worker(host, opts):
             release.wait(10)
             host.post_event("done", done_count=0, failed_count=0,
                             cancelled=host.cancel_requested, stopped=False)
@@ -180,19 +174,13 @@ class TestConsoleEncoding:
         """Redirected output on Windows arrives through a legacy code page;
         printing a Hebrew file name must degrade, never end the batch."""
         import subprocess
-        import wave as wave_mod
-        clip = tmp_path / "שיחה.wav"
-        with wave_mod.open(str(clip), "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(16000)
-            w.writeframes(b"\x00\x00" * 16000)
+        clip = write_wav(tmp_path / "שיחה.wav")
         script = tmp_path / "run_cli.py"
         script.write_text(
             "import sys\n"
             "import hebrewscribe.cli as cli\n"
             "import hebrewscribe.core.worker as worker\n"
-            "def fake(host, opts, total):\n"
+            "def fake(host, opts):\n"
             "    path = sys.argv[1]\n"
             "    from pathlib import Path\n"
             "    host.post_event('file_started', path=path,\n"

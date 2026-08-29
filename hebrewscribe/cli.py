@@ -21,8 +21,11 @@ from hebrewscribe.core.events import (
     DONE, DOWNLOAD_PROGRESS, DOWNLOAD_START, FAILED, FATAL_ERROR,
     FILE_FAILED, FILE_FINISHED, FILE_STARTED, LOG,
 )
-from hebrewscribe.core.models import FASTER_WHISPER_MODELS, RECOMMENDED_MODEL
+from hebrewscribe.core.models import (
+    FASTER_WHISPER_MODELS, OPENAI_DEFAULT_MODEL, RECOMMENDED_MODEL,
+)
 from hebrewscribe.core.session import FileQueue, TranscriptionSession
+from hebrewscribe.core.settings import DEFAULT_PRESET, SPEED_PRESETS
 from hebrewscribe.core.utils import (
     AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, OUTPUT_FORMATS, download_percent,
     is_package_installed, setup_logging,
@@ -39,11 +42,11 @@ def _default_model(language: str, backend: str) -> str:
     """The model the given engine loads when none is named.
 
     faster-whisper follows the per-language recommendation. openai-whisper
-    has no recommended entry — its models are named directly — so the
-    default is its curated list's fast multilingual model.
+    has no recommended entry — its models are named directly — so it has
+    a single default of its own.
     """
     if backend == "openai-whisper":
-        return "turbo"
+        return OPENAI_DEFAULT_MODEL
     return RECOMMENDED_MODEL.get(language) or FASTER_WHISPER_MODELS[0]
 
 
@@ -158,15 +161,13 @@ def _run_transcribe(args) -> int:
         task="transcribe",
         device="auto",
         compute_type="auto",
-        beam_size=5,
-        vad_filter=True,
-        condition_on_previous_text=True,
-        batch_size=0,
         formats=args.format_list,
         diarize=args.diarize,
         num_speakers=max(0, args.speakers),
         diarize_device="auto",
         overwrite_outputs=args.overwrite,
+        # The default preset's tuning, exactly as the window applies it.
+        **SPEED_PRESETS[DEFAULT_PRESET],
     )
 
     # The batch runs against the same queue and session the application
@@ -177,7 +178,7 @@ def _run_transcribe(args) -> int:
     events: "queue.Queue" = queue.Queue()
     session = TranscriptionSession(
         files, lambda kind, payload: events.put((kind, payload)))
-    session.start(opts, files.run_total())
+    session.start(opts)
 
     state: dict = {}
     interrupted = 0

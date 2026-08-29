@@ -15,6 +15,7 @@ import logging
 import shutil
 from pathlib import Path
 
+from hebrewscribe.core import models
 from hebrewscribe.core.models import KNOWN_MODELS, MODEL_POLICY_VERSION
 from hebrewscribe.core.utils import load_json, save_json
 
@@ -22,6 +23,22 @@ logger = logging.getLogger("HebrewScribe")
 
 CONFIG_PATH = Path.home() / ".hebrewscribe_config.json"
 _OLD_CONFIG_PATH = Path.home() / ".whisper_hebrew_transcriber_config.json"
+
+# The engine tuning each speed preset applies. Every front end reads this
+# table rather than keeping a copy; the wording each preset is offered
+# under is the front end's own.
+SPEED_PRESETS = {
+    "fast":     {"beam_size": 1, "vad_filter": True,
+                 "condition_on_previous_text": False, "batch_size": 0},
+    "balanced": {"beam_size": 3, "vad_filter": True,
+                 "condition_on_previous_text": False, "batch_size": 0},
+    "quality":  {"beam_size": 5, "vad_filter": True,
+                 "condition_on_previous_text": True, "batch_size": 0},
+}
+
+# The preset a run uses when nobody has chosen one — a fresh install, and
+# a terminal batch. CONFIG_DEFAULTS derives its fine-tune values from it.
+DEFAULT_PRESET = "quality"
 
 # First-run configuration. load_config returns a copy of this table only when
 # no config file exists yet; the GUI's reset-to-recommended reads the same
@@ -34,13 +51,12 @@ CONFIG_DEFAULTS = {
     "last_task": "transcribe",
     "last_device": "auto",
     "last_compute_type": "auto",
-    "last_beam_size": 5,
-    "last_vad_filter": True,
-    # Matches SPEED_PRESETS["quality"], the default preset applied on
-    # every launch — the other three advanced values agree with it too.
-    "last_condition_on_previous_text": True,
-    "last_batch_size": 0,
-    "last_speed_preset": "quality",
+    "last_beam_size": SPEED_PRESETS[DEFAULT_PRESET]["beam_size"],
+    "last_vad_filter": SPEED_PRESETS[DEFAULT_PRESET]["vad_filter"],
+    "last_condition_on_previous_text":
+        SPEED_PRESETS[DEFAULT_PRESET]["condition_on_previous_text"],
+    "last_batch_size": SPEED_PRESETS[DEFAULT_PRESET]["batch_size"],
+    "last_speed_preset": DEFAULT_PRESET,
     "last_formats": ["txt", "srt"],
     "experimental_recording": False,
     "overwrite_outputs": False,
@@ -125,9 +141,6 @@ def _legacy_label(raw_name: str, source_tag: str,
     Given a *path*, a model whose size the table does not know is
     measured on disk, as the model list once did for a detected model.
     """
-    from hebrewscribe.core.models import (
-        KNOWN_MODELS, MODEL_SIZES, _infer_lang, dir_size_gb,
-    )
     info = KNOWN_MODELS.get(raw_name)
     if info:
         name = info["friendly"]
@@ -137,14 +150,14 @@ def _legacy_label(raw_name: str, source_tag: str,
         # The old grammar starred only known models: a folder whose own
         # name matches a starred display name was stored unstarred.
         name = raw_name
-        lang = _infer_lang(raw_name)
+        lang = models._infer_lang(raw_name)
         prefix = ""
-    size = MODEL_SIZES.get(name, "")
+    size = models.MODEL_SIZES.get(name, "")
     suffix = f" · {size}" if size else ""
     word = _LEGACY_LANG_WORDS.get(lang, "Multilingual") if lang else "Multilingual"
     label = f"{prefix}{name} [{source_tag}] — {word}{suffix}"
     if path and "·" not in label:
-        measured = dir_size_gb(Path(path))
+        measured = models.dir_size_gb(Path(path))
         if measured:
             label = f"{label} · {measured}"
     return label
@@ -170,18 +183,12 @@ def _labels_to_specs(config_data: dict) -> int:
     """
     if not _stored_label_keys(config_data):
         return 0
-    # Imported here: local-model detection walks the filesystem, which
-    # belongs at migration time, never at module import.
-    from hebrewscribe.core.models import (
-        FASTER_WHISPER_MODELS, OPENAI_MODELS,
-        detect_faster_whisper_local_models,
-    )
     label_to_spec = {}
-    for spec in list(FASTER_WHISPER_MODELS) + list(OPENAI_MODELS):
+    for spec in list(models.FASTER_WHISPER_MODELS) + list(models.OPENAI_MODELS):
         for tag in ("hub", "local"):
             label_to_spec[_legacy_label(spec, tag)] = spec
     try:
-        detected = detect_faster_whisper_local_models(
+        detected = models.detect_faster_whisper_local_models(
             config_data.get("extra_model_roots", []))
     except Exception:
         logger.debug("Local model detection failed during migration",

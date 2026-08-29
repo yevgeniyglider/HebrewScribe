@@ -422,43 +422,6 @@ class TestStartQueuesOnly:
 
 
 # ---------------------------------------------------------------------------
-# next_file must never touch the Treeview (worker thread — no Tk calls)
-# ---------------------------------------------------------------------------
-
-class _ExplodingTree:
-    def __getattr__(self, name):
-        raise AssertionError(f"next_file touched the Treeview (.{name})")
-
-
-class _NextFileHost:
-    def __init__(self):
-        install_file_queue(
-            self, ["a.mp3", "b.mp3", "c.mp3"],
-            {"a.mp3": "Done", "b.mp3": "Queued", "c.mp3": "Queued"})
-        self.file_tree = _ExplodingTree()
-
-
-def test_next_file_reads_status_map_not_tree():
-    from hebrewscribe.ui.app import TranscriberApp
-    host = _NextFileHost()
-    assert TranscriberApp.next_file(host) == "b.mp3"
-
-    host.file_status["b.mp3"] = "Running"
-    assert TranscriberApp.next_file(host) == "c.mp3"
-
-    host.file_status["c.mp3"] = "Failed"
-    assert TranscriberApp.next_file(host) is None
-
-
-def test_next_file_treats_unknown_path_as_queued():
-    from hebrewscribe.ui.app import TranscriberApp
-    host = _NextFileHost()
-    host.file_paths.append("new.mp3")  # appended before refresh ran
-    host.file_status.update({"b.mp3": "Done", "c.mp3": "Done"})
-    assert TranscriberApp.next_file(host) == "new.mp3"
-
-
-# ---------------------------------------------------------------------------
 # _append_files must refuse additions while a run is active
 # ---------------------------------------------------------------------------
 
@@ -819,56 +782,6 @@ class TestSavedSpecSelection:
 
 
 # ---------------------------------------------------------------------------
-# next_file claims what it hands out
-# ---------------------------------------------------------------------------
-
-class TestNextFileClaimsWhatItHandsOut:
-    """The row does not read "Running" until the GUI has drained
-    file_started, and the poll runs every 120 ms. A file that fails faster
-    than that was still "Queued" when the worker came back for the next one,
-    so the same file was handed out and failed again, several times over."""
-
-    def test_a_file_is_not_handed_out_twice_before_the_row_catches_up(self):
-        from hebrewscribe.ui.app import TranscriberApp
-        host = _NextFileHost()
-        # No GUI drain between the two calls: file_status stays untouched.
-        first = TranscriberApp.next_file(host)
-        second = TranscriberApp.next_file(host)
-        assert first == "b.mp3"
-        assert second == "c.mp3", "the same file was handed out twice"
-
-    def test_the_queue_runs_out_rather_than_repeating(self):
-        from hebrewscribe.ui.app import TranscriberApp
-        host = _NextFileHost()
-        handed = [TranscriberApp.next_file(host) for _ in range(4)]
-        assert handed == ["b.mp3", "c.mp3", None, None]
-
-    def test_releasing_a_claim_puts_a_still_queued_file_back(self):
-        from hebrewscribe.ui.app import TranscriberApp
-        host = _NextFileHost()
-        assert TranscriberApp.next_file(host) == "b.mp3"
-        TranscriberApp._release_claim(host, "b.mp3")
-        # The status map is the authority: a claim dropped while the row
-        # still reads Queued leaves the file free to be handed out again.
-        assert TranscriberApp.next_file(host) == "b.mp3"
-
-    def test_a_released_claim_defers_to_the_status_map(self):
-        from hebrewscribe.ui.app import TranscriberApp
-        host = _NextFileHost()
-        assert TranscriberApp.next_file(host) == "b.mp3"
-        host.file_status["b.mp3"] = "Running"
-        TranscriberApp._release_claim(host, "b.mp3")
-        assert TranscriberApp.next_file(host) == "c.mp3"
-
-    def test_releasing_nothing_is_harmless(self):
-        from hebrewscribe.ui.app import TranscriberApp
-        host = _NextFileHost()
-        TranscriberApp._release_claim(host, None)
-        TranscriberApp._release_claim(host, "never-claimed.mp3")
-        assert TranscriberApp.next_file(host) == "b.mp3"
-
-
-# ---------------------------------------------------------------------------
 # file_started is where the claim is handed back
 # ---------------------------------------------------------------------------
 
@@ -941,7 +854,6 @@ class _FileStartedHost:
 _FileStartedHost._handle_event = TranscriberApp._handle_event
 _FileStartedHost.set_tree_row = TranscriberApp.set_tree_row
 _FileStartedHost._status_tag = staticmethod(TranscriberApp._status_tag)
-_FileStartedHost.next_file = TranscriberApp.next_file
 _FileStartedHost._paused_now = TranscriberApp._paused_now
 
 
@@ -958,14 +870,14 @@ class TestFileStartedHandsTheClaimBack:
 
     def test_the_handler_gives_the_claim_back(self):
         host = _FileStartedHost()
-        assert TranscriberApp.next_file(host) == "a.mp3"
+        assert host._queue.next_file() == "a.mp3"
         _drain_file_started(host)
         assert host._claimed_paths == set(), "the claim outlived its purpose"
-        assert TranscriberApp.next_file(host) == "b.mp3"
+        assert host._queue.next_file() == "b.mp3"
 
     def test_the_claim_is_held_until_the_row_says_running(self):
         host = _FileStartedHost()
-        TranscriberApp.next_file(host)
+        host._queue.next_file()
         _drain_file_started(host)
         assert host.status_when_released == ["Running"], (
             "the claim was let go while the row still read Queued, leaving "

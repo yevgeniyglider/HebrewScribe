@@ -94,7 +94,7 @@ class TestWorkerHappyPath(unittest.TestCase):
                  patches["transcribe_openai"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, 1)
+                run_transcription_worker(app, opts)
             kinds = [e[0] for e in app.events]
             self.assertIn("file_started", kinds)
             self.assertIn("file_finished", kinds)
@@ -115,7 +115,7 @@ class TestWorkerHappyPath(unittest.TestCase):
                  patches["transcribe_openai"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, len(files))
+                run_transcription_worker(app, opts)
             done_event = [e for e in app.events if e[0] == "done"][0]
             self.assertEqual(done_event[1]["done_count"], 3)
             self.assertEqual(done_event[1]["failed_count"], 0)
@@ -130,7 +130,7 @@ class TestWorkerHappyPath(unittest.TestCase):
                  patches["transcribe_openai"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, 1)
+                run_transcription_worker(app, opts)
             self.assertTrue((Path(tmpdir) / "hello.txt").exists())
             self.assertTrue((Path(tmpdir) / "hello.srt").exists())
 
@@ -156,7 +156,7 @@ class TestWorkerStopAfterCurrent(unittest.TestCase):
                  patches["transcribe_openai"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, len(files))
+                run_transcription_worker(app, opts)
             done_event = [e for e in app.events if e[0] == "done"][0]
             self.assertTrue(done_event[1].get("stopped"))
             self.assertEqual(done_event[1]["done_count"], 1)
@@ -174,7 +174,7 @@ class TestWorkerCancel(unittest.TestCase):
                  patches["transcribe_openai"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, 1)
+                run_transcription_worker(app, opts)
             done_event = [e for e in app.events if e[0] == "done"][0]
             self.assertTrue(done_event[1].get("cancelled"))
             self.assertEqual(done_event[1]["done_count"], 0)
@@ -195,7 +195,7 @@ class TestWorkerCancel(unittest.TestCase):
                  patches["transcribe_openai"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, len(files))
+                run_transcription_worker(app, opts)
             done_event = [e for e in app.events if e[0] == "done"][0]
             self.assertTrue(done_event[1].get("cancelled"))
 
@@ -221,7 +221,7 @@ class TestWorkerFileError(unittest.TestCase):
                  patches["transcribe_openai"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, len(files))
+                run_transcription_worker(app, opts)
             done_event = [e for e in app.events if e[0] == "done"][0]
             self.assertEqual(done_event[1]["done_count"], 2)
             self.assertEqual(done_event[1]["failed_count"], 1)
@@ -244,7 +244,7 @@ class TestWorkerFileError(unittest.TestCase):
                  patches["transcribe_openai"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, len(files))
+                run_transcription_worker(app, opts)
             done_event = [e for e in app.events if e[0] == "done"][0]
             self.assertEqual(done_event[1]["done_count"], 0)
             self.assertEqual(done_event[1]["failed_count"], 2)
@@ -262,7 +262,7 @@ class TestWorkerFileError(unittest.TestCase):
                  patches["transcribe_openai"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, 1)
+                run_transcription_worker(app, opts)
             failed_events = [e for e in app.events if e[0] == "failed"]
             self.assertEqual(len(failed_events), 1)
             self.assertIn("Model not found", failed_events[0][1]["message"])
@@ -279,7 +279,7 @@ class TestWorkerOpenaiBackend(unittest.TestCase):
                  patches["transcribe_openai"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, 1)
+                run_transcription_worker(app, opts)
             done_event = [e for e in app.events if e[0] == "done"][0]
             self.assertEqual(done_event[1]["done_count"], 1)
 
@@ -296,7 +296,7 @@ class TestWorkerEventSequence(unittest.TestCase):
                  patches["transcribe_openai"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, 1)
+                run_transcription_worker(app, opts)
             kinds = [e[0] for e in app.events]
             job_status_idx = kinds.index("job_status")
             file_started_idx = kinds.index("file_started")
@@ -376,7 +376,7 @@ class TestValidateOpts(unittest.TestCase):
         with patches["load_model"], patches["transcribe_faster"], \
              patches["transcribe_openai"], patches["preconvert_audio"], \
              patches["probe_duration_seconds"]:
-            run_transcription_worker(app, opts, 1)
+            run_transcription_worker(app, opts)
         kinds = [e[0] for e in app.events]
         self.assertIn("failed", kinds)
         failed = [e for e in app.events if e[0] == "failed"][0]
@@ -618,7 +618,7 @@ class TestPauseResume(unittest.TestCase):
                  patches["transcribe_openai"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, 1)
+                run_transcription_worker(app, opts)
             kinds = [e[0] for e in app.events]
             self.assertIn("paused", kinds)
             self.assertIn("resumed", kinds)
@@ -644,7 +644,7 @@ class TestPauseResume(unittest.TestCase):
                  patches["transcribe_openai"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, 1)
+                run_transcription_worker(app, opts)
             done_event = [e for e in app.events if e[0] == "done"][0]
             self.assertTrue(done_event[1]["cancelled"])
 
@@ -1286,7 +1286,7 @@ class TestModelCorruptionRecovery(unittest.TestCase):
                  patches["validate_audio_file"], \
                  patch(f"{WORKER_MODULE}._purge_and_reload",
                        return_value=(fresh_model, "cpu")) as mock_purge:
-                run_transcription_worker(app, opts, 1)
+                run_transcription_worker(app, opts)
 
             # Recovery was attempted.
             mock_purge.assert_called_once()
@@ -1329,7 +1329,7 @@ class TestModelCorruptionRecovery(unittest.TestCase):
                  patches["validate_audio_file"], \
                  patch(f"{WORKER_MODULE}._purge_and_reload",
                        return_value=(fresh_model, "cpu")) as mock_purge:
-                run_transcription_worker(app, opts, len(files))
+                run_transcription_worker(app, opts)
 
             # Recovery attempted only once (for file 1).
             self.assertEqual(mock_purge.call_count, 1)
@@ -1354,7 +1354,7 @@ class TestModelCorruptionRecovery(unittest.TestCase):
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"], \
                  patch(f"{WORKER_MODULE}._purge_and_reload") as mock_purge:
-                run_transcription_worker(app, opts, 1)
+                run_transcription_worker(app, opts)
 
             mock_purge.assert_not_called()
             done_event = [e for e in app.events if e[0] == "done"][0]
@@ -1377,7 +1377,7 @@ class TestModelCorruptionRecovery(unittest.TestCase):
                  patches["validate_audio_file"], \
                  patch(f"{WORKER_MODULE}._purge_and_reload",
                        side_effect=RuntimeError("Download failed")):
-                run_transcription_worker(app, opts, 1)
+                run_transcription_worker(app, opts)
 
             done_event = [e for e in app.events if e[0] == "done"][0]
             self.assertEqual(done_event[1]["done_count"], 0)
@@ -1408,7 +1408,7 @@ class TestModelCorruptionRecovery(unittest.TestCase):
                  patches["validate_audio_file"], \
                  patch(f"{WORKER_MODULE}._purge_and_reload",
                        return_value=(fresh_model, "cpu")) as mock_purge:
-                run_transcription_worker(app, opts, 1)
+                run_transcription_worker(app, opts)
 
             # Recovery was triggered at load time.
             mock_purge.assert_called_once()
@@ -1439,7 +1439,7 @@ class TestModelCorruptionRecovery(unittest.TestCase):
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"], \
                  patch(f"{WORKER_MODULE}._purge_and_reload") as mock_purge:
-                run_transcription_worker(app, opts, 1)
+                run_transcription_worker(app, opts)
 
             mock_purge.assert_not_called()
             # Worker posts "failed" (not "done") because the job never started.
@@ -1475,7 +1475,7 @@ class TestDisplayPathInEvents(unittest.TestCase):
             with patches["load_model"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, 1)
+                run_transcription_worker(app, opts)
 
             # The model was fed the temp WAV...
             model.transcribe.assert_called_once()
@@ -1503,7 +1503,7 @@ class TestPullBasedFileOrder(unittest.TestCase):
                  patches["transcribe_openai"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, len(files))
+                run_transcription_worker(app, opts)
 
             # Extract the order files were started
             started_paths = [
@@ -1524,7 +1524,7 @@ class TestPullBasedFileOrder(unittest.TestCase):
                  patches["transcribe_openai"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, len(files))
+                run_transcription_worker(app, opts)
 
             started_paths = [
                 e[1]["path"] for e in app.events if e[0] == "file_started"
@@ -1541,7 +1541,7 @@ class TestPullBasedFileOrder(unittest.TestCase):
                  patches["transcribe_openai"], patches["preconvert_audio"], \
                  patches["probe_duration_seconds"], \
                  patches["validate_audio_file"]:
-                run_transcription_worker(app, opts, 0)
+                run_transcription_worker(app, opts)
 
             done_event = [e for e in app.events if e[0] == "done"][0]
             self.assertEqual(done_event[1]["done_count"], 0)
@@ -1578,7 +1578,7 @@ class TestWorkerDiarization(unittest.TestCase):
              dia_patches["load_diarization_pipeline"], \
              dia_patches["load_waveform"], dia_patches["diarize_waveform"], \
              dia_patches["annotation_to_turns"]:
-            run_transcription_worker(app, opts, 1)
+            run_transcription_worker(app, opts)
         return mocks, dia_mocks
 
     def test_runoptions_new_fields_default_off(self):
@@ -1991,7 +1991,7 @@ class TestStreamedSpeakerPreview(unittest.TestCase):
                        MagicMock(return_value="fake-annotation")), \
                  patch(f"{DIARIZE_MODULE}.annotation_to_turns",
                        MagicMock(return_value=self.TURNS)):
-                run_transcription_worker(app, opts, 1)
+                run_transcription_worker(app, opts)
 
             previews = [p for k, p in app.events if k == "preview"]
             self.assertTrue(previews, "no preview events reached the GUI")

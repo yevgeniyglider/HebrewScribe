@@ -74,7 +74,7 @@ class TestEndToEnd(unittest.TestCase):
             )
 
             app = MockApp(files=[str(SPEECH_WAV)])
-            run_transcription_worker(app, opts, 1)
+            run_transcription_worker(app, opts)
 
             # --- Worker completed without fatal error ---
             kinds = [e[0] for e in app.events]
@@ -140,7 +140,7 @@ class TestEndToEnd(unittest.TestCase):
             )
 
             app = MockApp(files=[str(SPEECH_WAV)])
-            run_transcription_worker(app, opts, 1)
+            run_transcription_worker(app, opts)
 
             log_messages = [e[1].get("message", "") for e in app.events
                            if e[0] == "log"]
@@ -200,7 +200,7 @@ class TestEndToEndDiarization(unittest.TestCase):
                 diarize_device="cpu",
             )
             app = MockApp(files=[str(SPEECH_WAV)])
-            run_transcription_worker(app, opts, 1)
+            run_transcription_worker(app, opts)
 
             done = [e for e in app.events if e[0] == "done"][0][1]
             self.assertEqual(done["done_count"], 1)

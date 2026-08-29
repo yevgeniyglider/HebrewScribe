@@ -10,7 +10,6 @@ import importlib.util
 import io
 import os
 import tarfile
-import wave as wave_mod
 from pathlib import Path
 
 import pytest
@@ -28,7 +27,7 @@ from hebrewscribe.core.diarize import (
     weights_complete,
 )
 
-from tests.helpers import MockApp
+from tests.helpers import MockApp, write_wav as _write_wav
 
 _HAS_TORCH = importlib.util.find_spec("torch") is not None
 
@@ -491,20 +490,6 @@ class TestAvailability:
 # ---------------------------------------------------------------------------
 # Waveform loading (needs torch)
 # ---------------------------------------------------------------------------
-
-def _write_wav(path, rate=16000, channels=1, seconds=0.25):
-    import struct
-    n = int(rate * seconds)
-    with wave_mod.open(str(path), "wb") as wf:
-        wf.setnchannels(channels)
-        wf.setsampwidth(2)
-        wf.setframerate(rate)
-        frames = b"".join(
-            struct.pack("<" + "h" * channels, *([1000] * channels))
-            for _ in range(n))
-        wf.writeframes(frames)
-    return path
-
 
 @pytest.mark.skipif(not _HAS_TORCH, reason="torch not installed")
 class TestLoadWaveform:

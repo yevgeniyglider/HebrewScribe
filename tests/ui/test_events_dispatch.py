@@ -15,11 +15,13 @@ from hebrewscribe.ui.app import TranscriberApp
 
 APP_SOURCE = (Path(__file__).parent.parent.parent
               / "hebrewscribe" / "ui" / "app.py")
+# Parsed once: the module is large and every test walks the same tree.
+_APP_TREE = ast.parse(APP_SOURCE.read_text(encoding="utf-8"))
 
 
 def _handled_kinds(func_name, class_name=None):
     """The literal kinds compared against ``kind`` inside *func_name*."""
-    tree = ast.parse(APP_SOURCE.read_text(encoding="utf-8"))
+    tree = _APP_TREE
     scope = tree
     if class_name is not None:
         scope = next(node for node in ast.walk(tree)

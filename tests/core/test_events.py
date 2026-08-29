@@ -55,10 +55,14 @@ def _posted_kinds():
     return posted
 
 
+# Collected once: both tests below walk the same files.
+_POSTED = _posted_kinds()
+
+
 class TestEventRegistry(unittest.TestCase):
 
     def test_every_posted_kind_is_a_registered_literal(self):
-        for kind, fname, lineno in _posted_kinds():
+        for kind, fname, lineno in _POSTED:
             with self.subTest(site=f"{fname}:{lineno}"):
                 self.assertIsNotNone(
                     kind, "event kind is not a string literal — the registry "
@@ -66,7 +70,7 @@ class TestEventRegistry(unittest.TestCase):
                 self.assertIn(kind, events.EVENT_KINDS)
 
     def test_every_registered_kind_is_posted(self):
-        posted = {k for k, _, _ in _posted_kinds() if k}
+        posted = {k for k, _, _ in _POSTED if k}
         stale = events.EVENT_KINDS - posted
         self.assertEqual(
             stale, set(),

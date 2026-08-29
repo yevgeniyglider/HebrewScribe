@@ -94,37 +94,6 @@ class FileQueue:
             self.status.clear()
             self.status.update(statuses)
 
-    def counts_by_status(self) -> Dict[str, int]:
-        """How many queued paths carry each status, missing entries Queued."""
-        counts: Dict[str, int] = {}
-        with self.lock:
-            for path in self.paths:
-                s = self.status.get(path, QUEUED)
-                counts[s] = counts.get(s, 0) + 1
-        return counts
-
-    def requeue(self, statuses, *, forget_claims: bool = False) -> List[str]:
-        """Reset every path whose status is in *statuses* to Queued.
-
-        Returns the paths changed, in queue order, so a display can repaint
-        exactly those rows.
-        """
-        wanted = set(statuses)
-        changed = []
-        with self.lock:
-            for path in self.paths:
-                if self.status.get(path) in wanted:
-                    self.status[path] = QUEUED
-                    if forget_claims:
-                        self.claimed.discard(path)
-                    changed.append(path)
-        return changed
-
-    def snapshot(self) -> Dict[str, str]:
-        """The queue as (path -> status), in order, missing entries Queued."""
-        with self.lock:
-            return {p: self.status.get(p, QUEUED) for p in self.paths}
-
     # -- the worker's pull surface ------------------------------------------
 
     def next_file(self) -> Optional[str]:
@@ -233,7 +202,7 @@ class TranscriptionSession:
     def is_running(self) -> bool:
         return bool(self.thread and self.thread.is_alive())
 
-    def start(self, opts, total: int) -> None:
+    def start(self, opts) -> None:
         """Reset the run state and start the worker on a daemon thread.
 
         The thread is guarded: a crash in the worker is an event
@@ -255,7 +224,7 @@ class TranscriptionSession:
 
         def _guarded_worker():
             try:
-                run_transcription_worker(self, opts, total)
+                run_transcription_worker(self, opts)
             except Exception:
                 logger.error("Worker thread crashed unexpectedly",
                              exc_info=True)

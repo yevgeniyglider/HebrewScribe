@@ -73,21 +73,30 @@ class TestCoreIsHeadless(unittest.TestCase):
                     f"{path.name} imports the GUI layer: {bad}")
 
     def test_every_core_module_imports_with_tkinter_poisoned(self):
-        for path in CORE_FILES:
-            module = _module_name(path)
-            with self.subTest(module=module):
-                code = (
-                    "import sys\n"
-                    "sys.modules['tkinter'] = None\n"
-                    f"import {module}\n"
-                )
-                result = subprocess.run(
-                    [sys.executable, "-c", code],
-                    capture_output=True, text=True, cwd=REPO_ROOT,
-                    timeout=60)
-                self.assertEqual(
-                    result.returncode, 0,
-                    f"{module} does not import headless:\n{result.stderr}")
+        # One child process imports every module in turn: the poisoned
+        # tkinter persists for its whole lifetime, so a module-scope
+        # tkinter touch still fails at first import, attributed by name.
+        modules = [_module_name(path) for path in CORE_FILES]
+        code = (
+            "import importlib\n"
+            "import sys\n"
+            "import traceback\n"
+            "sys.modules['tkinter'] = None\n"
+            "failed = False\n"
+            "for module in sys.argv[1:]:\n"
+            "    try:\n"
+            "        importlib.import_module(module)\n"
+            "    except Exception:\n"
+            "        failed = True\n"
+            "        print(f'{module} does not import headless:',\n"
+            "              file=sys.stderr)\n"
+            "        traceback.print_exc()\n"
+            "sys.exit(1 if failed else 0)\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code, *modules],
+            capture_output=True, text=True, cwd=REPO_ROOT, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class TestTheApiImportsLight(unittest.TestCase):

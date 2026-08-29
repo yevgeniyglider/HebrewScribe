@@ -29,20 +29,21 @@ from hebrewscribe.core.outputs import clear_temp_file, write_atomic
 from hebrewscribe.core.session import FileQueue, TranscriptionSession
 from hebrewscribe.ui import presenter
 from hebrewscribe.core.settings import (
-    CONFIG_PATH, CONFIG_DEFAULTS, load_config, migrate_model_policy,
+    CONFIG_DEFAULTS, SPEED_PRESETS as ENGINE_SPEED_PRESETS, load_config,
     save_config,
 )
 from hebrewscribe.core.models import (
-    OPENAI_MODELS, FASTER_WHISPER_MODELS, RECOMMENDED_MODEL,
-    KNOWN_MODELS, MODEL_POLICY_VERSION,
+    OPENAI_MODELS, FASTER_WHISPER_MODELS, KNOWN_MODELS,
     detect_openai_cached_models,
     detect_faster_whisper_local_models,
     dir_size_bytes, format_gb, model_lang, superseded_by,
     get_primary_model_cache_dir, faster_whisper_repo,
 )
-from hebrewscribe.ui.model_labels import friendly_label, parse_model_label
+from hebrewscribe.ui.model_labels import (
+    friendly_label, parse_model_label, recommended_display_name,
+)
 from hebrewscribe.core.worker import (
-    CancelledByUser, RunOptions, SelfTestResult, SELFTEST_CHECK_COUNT,
+    RunOptions, SelfTestResult, SELFTEST_CHECK_COUNT,
     cached_model_dir, delete_cached_model, run_selftest,
 )
 from hebrewscribe.core.power import SleepInhibitor
@@ -2780,7 +2781,7 @@ class TranscriberApp(tk.Tk):
     # --- Self-test -----------------------------------------------------------
 
     class _SelfTestHost:
-        """Minimal WorkerHost that keeps self-test events out of the main UI.
+        """Minimal ProgressHost that keeps self-test events out of the main UI.
 
         Queue rows, progress bars and the preview belong to a transcription run,
         so those events are dropped. Events describing the current step are kept
@@ -3162,11 +3163,9 @@ class TranscriberApp(tk.Tk):
 
     # --- Speed presets ---------------------------------------------------
 
-    SPEED_PRESETS = {
-        "fast":     {"beam_size": 1, "vad_filter": True,  "condition_on_previous_text": False, "batch_size": 0},
-        "balanced": {"beam_size": 3, "vad_filter": True,  "condition_on_previous_text": False, "batch_size": 0},
-        "quality":  {"beam_size": 5, "vad_filter": True,  "condition_on_previous_text": True,  "batch_size": 0},
-    }
+    # The engine values per preset live in core/settings.py, beside the
+    # defaults they seed; only the wording below is the dialog's own.
+    SPEED_PRESETS = ENGINE_SPEED_PRESETS
 
     # Output formats as the sentence names them.
     _FORMAT_SHORT = {"txt": "Text", "srt": "Subtitles", "json": "Data file"}
@@ -3434,14 +3433,14 @@ class TranscriberApp(tk.Tk):
         # what the offered labels resolve to. Paths are compared normalised,
         # so a spec written by the dialog on one launch still matches the
         # detection on the next.
+        def _norm(spec: str) -> str:
+            return str(Path(spec)) if ("/" in spec or "\\" in spec) else spec
+
         saved = self.config_data.get(f"last_model_{lang}", "")
         if saved:
-            saved_norm = str(Path(saved)) if (
-                "/" in saved or "\\" in saved) else saved
+            saved_norm = _norm(saved)
             for label, spec in self.model_map.items():
-                spec_norm = str(Path(spec)) if (
-                    "/" in spec or "\\" in spec) else spec
-                if spec_norm == saved_norm:
+                if _norm(spec) == saved_norm:
                     self.model_var.set(label)
                     return
             # A saved repository id whose model is cached is offered under
@@ -3458,8 +3457,7 @@ class TranscriberApp(tk.Tk):
         # 2. Recommended model for this language, matched by the display
         # name its spec carries — the same name whether the model is
         # cached or still to download.
-        rec_spec = RECOMMENDED_MODEL.get(lang, "")
-        rec_name = KNOWN_MODELS.get(rec_spec, {}).get("friendly", "")
+        rec_name = recommended_display_name(lang)
         if rec_name:
             for label in labels:
                 if rec_name in label:
@@ -4264,23 +4262,9 @@ class TranscriberApp(tk.Tk):
     def worker_thread(self) -> Optional[threading.Thread]:
         return self._session.thread
 
-    @worker_thread.setter
-    def worker_thread(self, thread) -> None:
-        self._session.thread = thread
-
     @property
     def pause_event(self) -> threading.Event:
         return self._session.pause_event
-
-    # Read-only: the flags are raised through the session's cancel and
-    # stop_after_current, which also release a pause in the same motion.
-    @property
-    def cancel_requested(self) -> bool:
-        return self._session.cancel_requested
-
-    @property
-    def stop_requested(self) -> bool:
-        return self._session.stop_requested
 
     def _active_file_paths(self) -> set:
         """The rows the run already has in hand, which Remove must leave alone.
@@ -4349,7 +4333,7 @@ class TranscriberApp(tk.Tk):
     def run_total(self) -> int:
         """How many files this run will process, as things stand.
 
-        Part of the WorkerHost surface, and read on the worker thread. Files
+        Part of the QueueHost surface, and read on the worker thread. Files
         can be removed from the queue while a run is going, so the figure is
         read here rather than held from the moment Start was pressed. Counted
         per run rather than from the whole queue: Done and Failed rows from
@@ -4654,8 +4638,7 @@ class TranscriberApp(tk.Tk):
         if all_labels:
             current = self.model_var.get()
             if current not in all_labels:
-                rec_spec = RECOMMENDED_MODEL.get(lang, "")
-                rec_name = KNOWN_MODELS.get(rec_spec, {}).get("friendly", "")
+                rec_name = recommended_display_name(lang)
                 preferred = [label for label in all_labels
                              if rec_name and rec_name in label]
                 self.model_var.set(preferred[0] if preferred else all_labels[0])
@@ -5426,7 +5409,7 @@ class TranscriberApp(tk.Tk):
 
             # The session resets the flags, the pause clock and the run
             # counters, then starts the guarded worker thread.
-            self._session.start(opts, queued_count)
+            self._session.start(opts)
         except Exception:
             # No worker was started, so nothing will post done/failed and
             # nothing else would ever call set_controls_running(False).
@@ -5843,15 +5826,6 @@ class TranscriberApp(tk.Tk):
             # What the quit prompt compares against. Stored as the pane
             # renders it, marks and all, because that is what it reads back.
             self._rec_saved_text = self._rec_text.get("1.0", "end-1c").strip()
-
-    def next_file(self) -> Optional[str]:
-        """Claim the next Queued file and return it, or None if none remain.
-
-        Called by the worker thread; the queue reads only plain-Python
-        state under its own lock — no Tk calls, and the claim it records is
-        what stops one file being handed out twice (see FileQueue.next_file).
-        """
-        return self._queue.next_file()
 
     def _release_claim(self, path_str: Optional[str]) -> None:
         """Forget a claim once the row itself carries the outcome."""
@@ -6315,9 +6289,7 @@ class TranscriberApp(tk.Tk):
             self._smooth_set_progress(self.current_progress, percent)
             self._current_file_pct = percent
             self.current_phase_var.set(
-                presenter.phase_label(payload["phase"],
-                                      idx=payload.get("idx"),
-                                      total=payload.get("total"))
+                presenter.phase_label(payload["phase"])
                 if payload.get("phase") else self.current_phase_var.get())
             # Store typed values for breathing line compose
             speed = payload.get("speed")
@@ -6651,9 +6623,8 @@ class TranscriberApp(tk.Tk):
 
     # Worker methods (run_transcription_worker, load_model, transcribe_*,
     # write_outputs) live in hebrewscribe.core.worker; hardware probes in
-    # hebrewscribe.core.hw. TranscriberApp implements the QueueHost protocol
-    # via: post_event, next_file, run_total, cancel_requested,
-    # stop_requested, pause_event.
+    # hebrewscribe.core.hw. The session (core/session.py) is the run's
+    # QueueHost; the app only drains its event queue.
 
     def open_output_folder(self) -> None:
         path = self.output_dir_var.get().strip()

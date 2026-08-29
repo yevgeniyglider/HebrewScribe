@@ -25,6 +25,12 @@ _RECOMMENDED_NAMES = frozenset(
 )
 
 
+def recommended_display_name(lang: str) -> str:
+    """The display name the recommendation for *lang* resolves to, or ""."""
+    spec = RECOMMENDED_MODEL.get(lang, "")
+    return KNOWN_MODELS.get(spec, {}).get("friendly", "")
+
+
 def _lang_tag(lang: Optional[str]) -> str:
     """Return a language tag for display."""
     return LANGUAGE_DISPLAY.get(lang, "Multilingual") if lang else "Multilingual"
