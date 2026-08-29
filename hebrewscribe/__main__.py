@@ -1,9 +1,12 @@
-"""Allow running as: python -m hebrewscribe"""
+"""Allow running as: python -m hebrewscribe
 
-from hebrewscribe.core.utils import setup_logging
+Delegates to the ``hebrewscribe`` command, so both invocations behave the
+same: no arguments opens the application window, ``transcribe`` runs a
+batch from the terminal.
+"""
 
-setup_logging()
+import sys
 
-from hebrewscribe.ui.app import main
+from hebrewscribe.cli import main
 
-main()
+sys.exit(main())

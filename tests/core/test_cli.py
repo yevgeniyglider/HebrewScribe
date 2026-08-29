@@ -227,3 +227,18 @@ class TestGuiDefault:
                             lambda: launched.append(True) or 0)
         assert cli.main([]) == 0
         assert launched == [True]
+
+
+class TestModuleEntryPoint:
+    def test_python_dash_m_runs_the_same_command(self, tmp_path):
+        """``python -m hebrewscribe`` and the installed command share one
+        entry point, so ``transcribe`` runs a batch either way instead of
+        opening a window."""
+        import subprocess
+        result = subprocess.run(
+            [sys.executable, "-m", "hebrewscribe", "transcribe",
+             str(tmp_path / "absent.wav")],
+            capture_output=True, text=True,
+            cwd=str(Path(__file__).parent.parent.parent), timeout=60)
+        assert result.returncode == cli.EXIT_FAILED
+        assert "Not a file" in result.stderr
