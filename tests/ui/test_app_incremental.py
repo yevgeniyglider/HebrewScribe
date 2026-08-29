@@ -158,7 +158,6 @@ class IncrementalHarness:
 
         # Batch stats
         self._batch_audio_done = 0.0
-        self._batch_audio_total = 0.0
 
         self._build_tree()
 
@@ -815,7 +814,6 @@ class _FileStartedHost:
         self._current_file_path = None
         self._log_current_file = None
         self._log_current_phase = ""
-        self._batch_audio_total = 0.0
         self._batch_audio_done_current = 0.0
         self._current_file_pct = 0.0
         self._current_file_idx = 0

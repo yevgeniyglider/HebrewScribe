@@ -130,6 +130,18 @@ class FileQueue:
         with self.lock:
             self.run_started.add(path)
 
+    def run_files(self) -> List[str]:
+        """The paths this run covers, in queue order.
+
+        What it has started plus what is still queued — the same rule
+        :meth:`run_total` counts by, for a consumer that needs the files
+        themselves rather than how many there are.
+        """
+        with self.lock:
+            return [p for p in self.paths
+                    if p in self.run_started
+                    or self.status.get(p, QUEUED) == QUEUED]
+
     def run_total(self) -> int:
         """How many files this run will process, as things stand.
 

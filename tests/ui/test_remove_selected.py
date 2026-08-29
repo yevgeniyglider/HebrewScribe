@@ -89,7 +89,6 @@ class RemoveHarness:
         self._session_failed_count = 0
         self._session_run_count = 0
         self._batch_audio_done = 0.0
-        self._batch_audio_total = 0.0
 
         # Log messages captured
         self._log_messages = []

@@ -384,7 +384,6 @@ class TranscriberApp(tk.Tk):
 
         # Batch-level ETA tracking
         self._batch_audio_done: float = 0.0    # cumulative audio seconds completed
-        self._batch_audio_total: float = 0.0   # total audio seconds in queue
         self._batch_wall_start: float = 0.0    # wall-clock start of batch
 
         # Session-level accumulators (across multiple runs)
@@ -4356,6 +4355,19 @@ class TranscriberApp(tk.Tk):
         """
         return self._queue.run_total()
 
+    def _run_audio_total(self) -> float:
+        """Seconds of audio this run covers, as things stand.
+
+        The same files :meth:`run_total` counts, measured from the durations
+        probed when they were added — so the figure is whole from the first
+        second rather than one that grows as each file starts. Never less
+        than the audio already transcribed: a file removed after it finished
+        leaves the queue, not the total.
+        """
+        listed = sum(self.file_durations.get(p) or 0.0
+                     for p in self._queue.run_files())
+        return max(listed, self._batch_audio_done)
+
     def _refresh_run_total(self) -> None:
         """Re-point the batch progress bar and counter at the current total."""
         if not self._run_active():
@@ -5306,7 +5318,6 @@ class TranscriberApp(tk.Tk):
                 self.file_errors.pop(path_str, None)
         self._job_wall_start = time.time()
         self._batch_audio_done = 0.0
-        self._batch_audio_total = 0.0
         self._batch_wall_start = time.time()
         self._file_paused_starts.clear()
         self._current_file_pct = 0.0
@@ -6015,7 +6026,7 @@ class TranscriberApp(tk.Tk):
                 lines.append(f"Total audio: {format_hms(audio_done)}")
         else:
             audio_done = self._batch_audio_done + getattr(self, "_batch_audio_done_current", 0.0)
-            audio_total_s = self._batch_audio_total
+            audio_total_s = self._run_audio_total()
             if audio_total_s > 0:
                 lines.append(f"Audio: {format_hms(audio_done)} of {format_hms(audio_total_s)}")
             elif audio_done > 0:
@@ -6078,7 +6089,7 @@ class TranscriberApp(tk.Tk):
             return
         batch_speed = audio_done / wall_elapsed  # audio-sec per wall-sec
         self._last_batch_speed = batch_speed
-        remaining_audio = max(0, self._batch_audio_total - audio_done)
+        remaining_audio = max(0, self._run_audio_total() - audio_done)
         if batch_speed > 0:
             self._last_batch_eta_s = remaining_audio / batch_speed
         else:
@@ -6295,10 +6306,6 @@ class TranscriberApp(tk.Tk):
             self._segments_done = 0
             self._words_transcribed = 0
             self._reset_preview()
-            # Store total audio duration for batch ETA
-            file_duration = payload.get("duration")
-            if file_duration and file_duration > 0:
-                self._batch_audio_total += file_duration
             self._apply_app_state("running",
                                   idx=payload.get("idx", 0),
                                   total=payload.get("total", 0),

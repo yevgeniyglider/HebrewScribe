@@ -335,9 +335,54 @@ class TestPausedTimeIsNotCountedAsWork(unittest.TestCase):
 
 
 class _RunTotalHarness:
-    def __init__(self, paths, statuses):
+    def __init__(self, paths, statuses, durations=None):
         from tests.helpers import install_file_queue
         install_file_queue(self, paths, statuses)
+        self.file_durations = dict(durations or {})
+        self._batch_audio_done = 0.0
+
+
+class TestTheRunKnowsItsAudioUpFront(unittest.TestCase):
+    """The run states how much audio it covers, so the figure has to be the
+    whole batch from the first second rather than one that grows as each
+    file starts."""
+
+    def _total(self, harness):
+        from hebrewscribe.ui.app import TranscriberApp
+        return TranscriberApp._run_audio_total(harness)
+
+    def test_before_anything_starts_it_is_the_whole_queue(self):
+        h = _RunTotalHarness(["a", "b", "c"], {p: "queued" for p in "abc"},
+                             {"a": 60.0, "b": 30.0, "c": 10.0})
+        self.assertEqual(self._total(h), 100.0)
+
+    def test_files_that_have_started_still_count(self):
+        h = _RunTotalHarness(["a", "b"], {"a": "done", "b": "queued"},
+                             {"a": 60.0, "b": 30.0})
+        h._run_started_paths.add("a")
+        self.assertEqual(self._total(h), 90.0)
+
+    def test_a_file_from_an_earlier_run_is_not_counted(self):
+        h = _RunTotalHarness(["old", "a"], {"old": "done", "a": "queued"},
+                             {"old": 500.0, "a": 30.0})
+        self.assertEqual(self._total(h), 30.0)
+
+    def test_a_file_whose_length_is_unknown_adds_nothing(self):
+        h = _RunTotalHarness(["a", "b"], {p: "queued" for p in "ab"},
+                             {"a": 60.0})
+        self.assertEqual(self._total(h), 60.0)
+
+    def test_removing_a_queued_file_shrinks_the_total(self):
+        h = _RunTotalHarness(["a", "b"], {p: "queued" for p in "ab"},
+                             {"a": 60.0, "b": 30.0})
+        h.file_paths.remove("b")
+        self.assertEqual(self._total(h), 60.0)
+
+    def test_it_is_never_less_than_the_audio_already_transcribed(self):
+        # A file removed after it finished leaves the queue, not the total.
+        h = _RunTotalHarness(["a"], {"a": "queued"}, {"a": 30.0})
+        h._batch_audio_done = 90.0
+        self.assertEqual(self._total(h), 90.0)
 
 
 class TestRunTotalFollowsTheQueue(unittest.TestCase):
