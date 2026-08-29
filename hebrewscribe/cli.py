@@ -28,7 +28,7 @@ from hebrewscribe.core.session import FileQueue, TranscriptionSession
 from hebrewscribe.core.settings import DEFAULT_PRESET, SPEED_PRESETS
 from hebrewscribe.core.utils import (
     AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, OUTPUT_FORMATS, download_percent,
-    is_package_installed, setup_logging,
+    is_package_installed, probe_output_dir, setup_logging,
 )
 from hebrewscribe.core.worker import RunOptions
 
@@ -151,7 +151,15 @@ def _run_transcribe(args) -> int:
     model_spec = args.model or _default_model(language, backend)
     out_dir = Path(args.output_dir) if args.output_dir else \
         Path(paths[0]).parent
-    out_dir.mkdir(parents=True, exist_ok=True)
+    # Settle the folder before any audio is read: creating it is not the
+    # same question as being allowed to write in it.
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        probe_output_dir(out_dir)
+    except OSError as e:
+        print(f"Cannot write to the output folder: {out_dir}\n"
+              f"{e.strerror or e}", file=sys.stderr)
+        return EXIT_FAILED
 
     opts = RunOptions(
         backend=backend,
