@@ -1,0 +1,170 @@
+"""The run card: one file's progress, stated once.
+
+The engine reports the speaker pass and the transcription on their own
+scales; the card turns them into the single figure it leads with, the two
+halves of its bar, and the line under them. A pause restyles the card — it
+never moves the figures.
+"""
+
+import unittest
+
+from hebrewscribe.ui import presenter
+from hebrewscribe.ui.app import TranscriberApp
+
+
+class _Var:
+    def __init__(self, value=""):
+        self._value = value
+
+    def get(self):
+        return self._value
+
+    def set(self, value):
+        self._value = value
+
+
+class _Bar:
+    def __init__(self):
+        self._opts = {"value": 0, "maximum": 100}
+
+    def __setitem__(self, key, value):
+        self._opts[key] = value
+
+    def __getitem__(self, key):
+        return self._opts[key]
+
+
+class _Widget:
+    def __init__(self):
+        self.config = {}
+
+    def configure(self, **kw):
+        self.config.update(kw)
+
+    def cget(self, key):
+        return self.config.get(key)
+
+
+class RunCardHarness:
+    """The parts of TranscriberApp the run card draws with."""
+
+    _render_run_progress = TranscriberApp._render_run_progress
+    _show_run_paused = TranscriberApp._show_run_paused
+    _run_details_lines = TranscriberApp._run_details_lines
+    _run_audio_total = TranscriberApp._run_audio_total
+    _elapsed = TranscriberApp._elapsed
+    CLR_RUNNING_ACCENT = "#2a5cdb"
+    CLR_PAUSED_FG = "#92400e"
+
+    def __init__(self, diarize=False):
+        self._run_diarize = diarize
+        self._run_pct_var = _Var("")
+        self._run_time_left_var = _Var("")
+        self._speaker_progress = _Bar()
+        self.current_progress = _Bar()
+        self._run_card_edge = _Widget()
+        self._run_pct_label = _Widget()
+        self._current_file_pct = 0.0
+        self._last_file_eta_s = None
+        # What the Details sentences read.
+        self._batch_audio_done = 0.0
+        self._batch_audio_done_current = 0.0
+        self._batch_wall_start = 0.0
+        self._last_batch_speed = None
+        self._last_batch_eta_s = None
+        self.file_durations = {}
+        from tests.helpers import install_file_queue, install_session
+        install_file_queue(self, [], {})
+        install_session(self)
+
+    def _progress(self, phase, percent, eta_seconds=None):
+        self._last_file_eta_s = eta_seconds
+        self._render_run_progress({"phase": phase, "percent": percent})
+
+
+class TestTheCardLeadsWithTheFilesPercentage(unittest.TestCase):
+    def test_with_speakers_off_it_is_the_transcription(self):
+        h = RunCardHarness(diarize=False)
+        h._progress("transcribing", 42.0)
+        self.assertEqual(h._run_pct_var.get(), "42%")
+        self.assertEqual(h.current_progress["value"], 42.0)
+
+    def test_with_speakers_on_the_pass_fills_the_left_half(self):
+        h = RunCardHarness(diarize=True)
+        h._progress("identifying_speakers", 60.0)
+        self.assertEqual(h._run_pct_var.get(), "30%")
+        self.assertEqual(h._speaker_progress["value"], 60.0)
+        self.assertEqual(h.current_progress["value"], 0.0)
+
+    def test_with_speakers_on_transcription_starts_at_half(self):
+        h = RunCardHarness(diarize=True)
+        h._progress("transcribing", 0.0)
+        self.assertEqual(h._run_pct_var.get(), "50%")
+        self.assertEqual(h._speaker_progress["value"], 100.0)
+
+    def test_the_card_reads_the_run_s_choice_not_the_live_one(self):
+        # A user toggling the checkbox mid-run must not re-split the bar.
+        h = RunCardHarness(diarize=False)
+        h.diarize_var = _Var(True)
+        h._progress("transcribing", 40.0)
+        self.assertEqual(h._run_pct_var.get(), "40%")
+
+    def test_the_line_under_it_says_how_long_is_left(self):
+        h = RunCardHarness()
+        h._progress("transcribing", 40.0, eta_seconds=480)
+        self.assertEqual(h._run_time_left_var.get(),
+                         presenter.time_left_line(presenter.duration_words(480)))
+
+
+class TestAPauseRestylesTheCard(unittest.TestCase):
+    def test_the_percentage_does_not_move(self):
+        h = RunCardHarness()
+        h._progress("transcribing", 42.0, eta_seconds=480)
+        h._show_run_paused(True)
+        self.assertEqual(h._run_pct_var.get(), "42%")
+        self.assertEqual(h.current_progress["value"], 42.0)
+
+    def test_the_line_says_what_resuming_would_take(self):
+        h = RunCardHarness()
+        h._progress("transcribing", 42.0, eta_seconds=480)
+        h._show_run_paused(True)
+        self.assertEqual(h._run_time_left_var.get(),
+                         presenter.time_left_line(presenter.duration_words(480),
+                                                  paused=True))
+
+    def test_the_card_turns_amber_and_back(self):
+        h = RunCardHarness()
+        h._show_run_paused(True)
+        self.assertEqual(h._run_card_edge.cget("background"),
+                         h.CLR_PAUSED_FG)
+        h._show_run_paused(False)
+        self.assertEqual(h._run_card_edge.cget("background"),
+                         h.CLR_RUNNING_ACCENT)
+
+
+class TestTheDetailsSentences(unittest.TestCase):
+    def _harness(self):
+        h = RunCardHarness()
+        h.file_paths.extend(["a.wav", "b.wav"])
+        h.file_status.update({"a.wav": "done", "b.wav": "queued"})
+        h._run_started_paths.add("a.wav")
+        h.file_durations.update({"a.wav": 3600.0, "b.wav": 5880.0})
+        h._batch_audio_done = 3240.0
+        h._last_batch_eta_s = 3000.0
+        h._last_batch_speed = 2.0
+        return h
+
+    def test_it_states_the_run_the_way_the_design_says(self):
+        lines = self._harness()._run_details_lines()
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0], "This run: 54 minutes of 2 hours 38 "
+                                   "transcribed, about 50 minutes to go.")
+        self.assertEqual(lines[1], "It transcribes an hour of audio in "
+                                   "about 30 minutes.")
+
+    def test_a_run_that_cannot_measure_itself_yet_says_nothing(self):
+        self.assertEqual(RunCardHarness()._run_details_lines(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

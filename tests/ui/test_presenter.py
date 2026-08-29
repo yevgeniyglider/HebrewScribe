@@ -102,6 +102,28 @@ class TestTranscriptAction:
                 f"{code!r} offered something"
 
 
+class TestDurationsInWords:
+    """The run card states lengths of time the way a reader says them."""
+
+    def test_minutes(self):
+        assert presenter.duration_words(60) == "1 minute"
+        assert presenter.duration_words(3240) == "54 minutes"
+        assert presenter.duration_words(1800) == "30 minutes"
+
+    def test_hours(self):
+        assert presenter.duration_words(9480) == "2 hours 38"
+        assert presenter.duration_words(3600) == "1 hour"
+        assert presenter.duration_words(7200) == "2 hours"
+
+    def test_anything_under_a_minute(self):
+        assert presenter.duration_words(0) == "less than a minute"
+        assert presenter.duration_words(59) == "less than a minute"
+
+    def test_nothing_to_say(self):
+        assert presenter.duration_words(None) is None
+        assert presenter.duration_words(-1) is None
+
+
 class TestTheRunCardsProgress:
     """The bar splits evenly when speakers are on, so a finished speaker
     pass reads 50%."""

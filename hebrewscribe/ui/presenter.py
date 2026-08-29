@@ -35,6 +35,28 @@ def phase_label(phase: str, idx: Optional[int] = None,
     return _PHASE_LABELS.get(phase, phase)
 
 
+# -- durations a reader says out loud --------------------------------------
+
+def duration_words(seconds: Optional[float]) -> Optional[str]:
+    """A length of time as a person says it: "8 minutes", "2 hours 38".
+
+    For the sentences the run card states, where a clock reading would ask
+    the reader to do the arithmetic. ``None`` for a duration there is no
+    sentence to write about.
+    """
+    if seconds is None or seconds < 0:
+        return None
+    total_minutes = int(seconds // 60)
+    if total_minutes < 1:
+        return "less than a minute"
+    hours, minutes = divmod(total_minutes, 60)
+    if not hours:
+        return f"{total_minutes} minute" if total_minutes == 1 \
+            else f"{total_minutes} minutes"
+    head = "1 hour" if hours == 1 else f"{hours} hours"
+    return head if not minutes else f"{head} {minutes}"
+
+
 # -- the run card's progress -----------------------------------------------
 
 # The phases of the speaker pass. Everything else the engine reports for a

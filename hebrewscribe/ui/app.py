@@ -367,6 +367,10 @@ class TranscriberApp(tk.Tk):
         self._current_lang: str = ""
         self._last_file_speed: Optional[float] = None
         self._last_file_eta: Optional[str] = None
+        # Whether this run identifies speakers, fixed at Start.
+        self._run_diarize: bool = False
+        # The same estimate in seconds: the run card says it in words.
+        self._last_file_eta_s: Optional[float] = None
         self._last_file_elapsed_s: float = 0.0
         self._last_batch_speed: Optional[float] = None
         self._last_batch_eta_s: Optional[float] = None
@@ -1223,63 +1227,100 @@ class TranscriberApp(tk.Tk):
         self._run_details_frame = ttk.Frame(details_frame)
         # NOT packed initially — shown by _show_stats() on first run
 
-        summary = ttk.Frame(self._run_details_frame)
-        summary.pack(fill="x", pady=(0, 8))
-        ttk.Label(summary, textvariable=self.job_status_var, font=self.FONT_SECTION).pack(anchor="w")
-        ttk.Label(summary, textvariable=self.overall_summary_var, font=self.FONT_LABEL,
-                  foreground=C.TEXT_MUTED).pack(anchor="w", pady=(2, 0))
+        # --- Run card: the file under way, stated once ---
+        # The 4px edge carries the run's colour; it turns amber on a pause.
+        self._run_card_edge = tk.Frame(self._run_details_frame,
+                                       background=self.CLR_RUNNING_ACCENT)
+        self._run_card_edge.pack(fill="x", pady=(0, _s(8)))
+        run_card = tk.Frame(self._run_card_edge, background=C.BG_CARD,
+                            highlightbackground=C.BORDER_CARD,
+                            highlightthickness=1)
+        run_card.pack(fill="both", padx=(_s(4), 0))
+        run_inner = tk.Frame(run_card, background=C.BG_CARD,
+                             padx=_s(14), pady=_s(12))
+        run_inner.pack(fill="x")
 
-        # --- Card: Current File (blue left accent border) ---
-        self._stats_frame = ttk.Frame(self._run_details_frame)
-        self._stats_frame.pack(fill="x")
+        self._run_pct_var = tk.StringVar(value="0%")
+        self._run_pct_label = tk.Label(
+            run_inner, textvariable=self._run_pct_var,
+            font=(SYSTEM_FONT, _fs(30), "bold"), background=C.BG_CARD,
+            foreground=self.CLR_RUNNING_ACCENT, anchor="w",
+            borderwidth=0, padx=0)
+        self._run_pct_label.pack(fill="x")
 
-        self._file_card_outer = tk.Frame(self._stats_frame, background=self.CLR_RUNNING_ACCENT)
-        file_card_outer = self._file_card_outer
-        file_card_outer.pack(fill="x", pady=(0, 8))
-        # 4px blue left border via padx asymmetry
-        file_card = tk.Frame(file_card_outer, background=C.BG_CARD,
-                             highlightbackground=C.BORDER_CARD, highlightthickness=1)
-        file_card.pack(fill="both", padx=(4, 0))
-        file_inner = tk.Frame(file_card, background=C.BG_CARD, padx=10, pady=8)
-        file_inner.pack(fill="x")
-
-        tk.Label(file_inner, textvariable=self.current_file_var, font=self.FONT_VALUE,
-                 background=C.BG_CARD, foreground=C.TEXT_PRIMARY, anchor="w").pack(fill="x")
-
-        # Progress bar inside file card
-        bar_frame = tk.Frame(file_inner, background=C.BG_CARD)
-        bar_frame.pack(fill="x", pady=(6, 0))
-        self.current_progress = ttk.Progressbar(bar_frame, mode="determinate")
+        # The bar: one track, or two even halves when the run is also
+        # identifying speakers — left half finding them, right transcribing.
+        self._run_bars = tk.Frame(run_inner, background=C.BG_CARD)
+        self._run_bars.pack(fill="x", pady=(_s(10), 0))
+        self._run_bars.grid_columnconfigure(0, weight=1, uniform="bar")
+        self._run_bars.grid_columnconfigure(1, weight=1, uniform="bar")
+        self._speaker_bar_column = tk.Frame(self._run_bars,
+                                            background=C.BG_CARD)
+        self._speaker_progress = ttk.Progressbar(self._speaker_bar_column,
+                                                 mode="determinate")
+        self._speaker_progress.pack(fill="x")
+        tk.Label(self._speaker_bar_column, text="Speakers",
+                 font=self.FONT_SMALL, background=C.BG_CARD,
+                 foreground=C.TEXT_TERTIARY, anchor="w",
+                 borderwidth=0, padx=0).pack(fill="x", pady=(_s(3), 0))
+        self._transcribe_bar_column = tk.Frame(self._run_bars,
+                                               background=C.BG_CARD)
+        self.current_progress = ttk.Progressbar(self._transcribe_bar_column,
+                                                mode="determinate")
         self.current_progress.pack(fill="x")
+        tk.Label(self._transcribe_bar_column, text="Transcribing",
+                 font=self.FONT_SMALL, background=C.BG_CARD,
+                 foreground=C.TEXT_TERTIARY, anchor="w",
+                 borderwidth=0, padx=0).pack(fill="x", pady=(_s(3), 0))
+        self._set_run_bar_split(False)
 
-        # Breathing line (single composed status line, color-coded by state)
-        self._file_breathing_label = tk.Label(
-            file_inner, textvariable=self.file_breathing_var, font=self.FONT_SMALL,
-            background=C.BG_CARD, foreground=self.CLR_IDLE_FG, anchor="w")
-        self._file_breathing_label.pack(fill="x", pady=(4, 0))
+        # How long is left, and the way in to the run's own totals.
+        info_row = tk.Frame(run_inner, background=C.BG_CARD)
+        info_row.pack(fill="x", pady=(_s(12), 0))
+        self._run_time_left_var = tk.StringVar(value="")
+        tk.Label(info_row, textvariable=self._run_time_left_var,
+                 font=self.FONT_SMALL, background=C.BG_CARD,
+                 foreground=C.TEXT_SECONDARY, anchor="w",
+                 borderwidth=0, padx=0).pack(side="left")
+        self._run_details_open = False
+        self._run_details_link = tk.Label(
+            info_row, text="Details ▾", font=self.FONT_SMALL,
+            background=C.BG_CARD, foreground=self.CLR_RUNNING_ACCENT,
+            cursor="hand2", borderwidth=0, padx=0)
+        self._run_details_link.pack(side="right")
+        self._run_details_link.bind("<Button-1>",
+                                    lambda _e: self._toggle_run_details())
 
-        # --- Card: Batch ---
-        self._batch_card = tk.Frame(self._stats_frame, background=C.BG_CARD,
-                              highlightbackground=C.BORDER_CARD, highlightthickness=1)
-        batch_card = self._batch_card
-        batch_card.pack(fill="x", pady=(0, 6))
-        batch_inner = tk.Frame(batch_card, background=C.BG_CARD, padx=10, pady=8)
-        batch_inner.pack(fill="x")
+        self._run_details_panel = tk.Frame(run_inner, background=C.BG_CARD)
+        # NOT packed — opened by Details
+        self._run_details_var = tk.StringVar(value="")
+        tk.Label(self._run_details_panel, textvariable=self._run_details_var,
+                 font=self.FONT_SMALL, background=C.BG_CARD,
+                 foreground=C.TEXT_SECONDARY, anchor="w", justify="left",
+                 borderwidth=0, padx=0).pack(fill="x")
+        # Feeds the taskbar; the run's own totals read as sentences above.
+        self.overall_progress = ttk.Progressbar(self._run_details_panel,
+                                                mode="determinate")
 
-        # Batch identity label (adaptive: "1 of 3 files" → "2 files · 05:31 audio")
-        self._batch_identity_label = tk.Label(
-            batch_inner, textvariable=self.batch_identity_var, font=self.FONT_VALUE,
-            background=C.BG_CARD, foreground=C.TEXT_PRIMARY, anchor="w")
-        self._batch_identity_label.pack(fill="x")
-
-        self.overall_progress = ttk.Progressbar(batch_inner, mode="determinate")
-        self.overall_progress.pack(fill="x", pady=(4, 0))
-
-        # Batch breathing line
-        self._batch_breathing_label = tk.Label(
-            batch_inner, textvariable=self.batch_breathing_var, font=self.FONT_SMALL,
-            background=C.BG_CARD, foreground=self.CLR_IDLE_FG, anchor="w")
-        self._batch_breathing_label.pack(fill="x", pady=(4, 0))
+        # The controls that act on the run, in the card that describes it.
+        self._run_footer = tk.Frame(run_inner, background=C.BG_CARD)
+        self._run_footer.pack(fill="x", pady=(_s(13), 0))
+        self._run_controls = ttk.Frame(self._run_footer)
+        # NOT packed initially — shown by _show_run_controls()
+        self.pause_button = self._make_button(
+            self._run_controls, text="Pause", command=self.pause_processing)
+        self.pause_button.pack(side="left")
+        self.resume_button = self._make_button(
+            self._run_controls, text="Resume", command=self.resume_processing)
+        self.resume_button.pack(side="left", padx=(_s(6), 0))
+        self.stop_button = self._make_button(
+            self._run_controls, text="Stop after this file",
+            command=self.request_stop_after_current)
+        self.stop_button.pack(side="left", padx=(_s(6), 0))
+        self.cancel_button = self._make_button(
+            self._run_footer, text="Cancel", command=self.request_cancel_now,
+            variant="destructive")
+        # NOT packed initially — shown alongside _run_controls when running
 
         # Tabbed panel: Preview / Log (inside run details, shown on first run)
         self._detail_notebook = ttk.Notebook(self._run_details_frame)
@@ -1961,9 +2002,6 @@ class TranscriberApp(tk.Tk):
                 "Prevent the computer from sleeping during transcription.\n"
                 "Recommended for long batches that run unattended.")
         ToolTip(self._adv_btn, "Open settings: speed, output files,\ntranslation, speakers, troubleshooting")
-        # Card tooltips (live-updated via _refresh_breathing_lines)
-        self._file_card_tooltip = ToolTip(self._file_card_outer, "")
-        self._batch_card_tooltip = ToolTip(self._batch_card, "")
         ToolTip(self._btn_clear,
                 "Clear the file list and reset this session's\nactivity log and statistics")
         ToolTip(self.start_button, "Start transcription  (Ctrl+Enter)")
@@ -4455,6 +4493,84 @@ class TranscriberApp(tk.Tk):
         """
         return self._queue.run_total()
 
+    # --- The run card: one file's progress, stated once -------------------
+
+    def _set_run_bar_split(self, speakers: bool) -> None:
+        """Give the run card one bar, or two even halves when the run is
+        also identifying speakers."""
+        if speakers:
+            self._speaker_bar_column.grid(row=0, column=0, sticky="ew",
+                                          padx=(0, self._s(6)))
+            self._transcribe_bar_column.grid(row=0, column=1, sticky="ew",
+                                             columnspan=1)
+        else:
+            self._speaker_bar_column.grid_remove()
+            self._transcribe_bar_column.grid(row=0, column=0, sticky="ew",
+                                             columnspan=2)
+
+    def _toggle_run_details(self) -> None:
+        """Open or close the run's own totals under the file's progress."""
+        self._run_details_open = not self._run_details_open
+        if self._run_details_open:
+            self._refresh_run_details()
+            self._run_details_panel.pack(fill="x", pady=(self._s(12), 0))
+            self._run_details_link.configure(text="Details ▴")
+        else:
+            self._run_details_panel.pack_forget()
+            self._run_details_link.configure(text="Details ▾")
+
+    def _refresh_run_details(self) -> None:
+        """Restate the run's totals, while anyone is reading them."""
+        if not getattr(self, "_run_details_open", False):
+            return
+        self._run_details_var.set("\n".join(self._run_details_lines()))
+
+    def _render_run_progress(self, payload: dict) -> None:
+        """Draw one file's progress on the run card.
+
+        The single point where the engine's per-pass percentages become the
+        one figure the card leads with. Whether the bar splits is the run's
+        own choice, fixed at Start — a checkbox toggled mid-run must not
+        redraw the pass that is already under way.
+        """
+        phase = payload.get("phase", "")
+        percent = payload.get("percent", 0.0)
+        left, right = presenter.split_progress(phase, percent,
+                                               self._run_diarize)
+        whole = presenter.file_percent(phase, percent, self._run_diarize)
+        self._run_pct_var.set(f"{whole:.0f}%")
+        self._current_file_pct = whole
+        if left is not None:
+            self._speaker_progress["value"] = left
+        self.current_progress["value"] = right
+        self._run_time_left_var.set(presenter.time_left_line(
+            presenter.duration_words(self._last_file_eta_s)))
+
+    def _show_run_paused(self, paused: bool) -> None:
+        """Restyle the run card for a pause. The figures do not move: the
+        run is where it was, and says so when it resumes."""
+        self._run_time_left_var.set(presenter.time_left_line(
+            presenter.duration_words(self._last_file_eta_s), paused=paused))
+        colour = self.CLR_PAUSED_FG if paused else self.CLR_RUNNING_ACCENT
+        self._run_card_edge.configure(background=colour)
+        self._run_pct_label.configure(foreground=colour)
+
+    def _run_details_lines(self) -> List[str]:
+        """The run's own totals, as the sentences behind Details."""
+        done = self._batch_audio_done + getattr(
+            self, "_batch_audio_done_current", 0.0)
+        total = self._run_audio_total()
+        working = self._elapsed(self._batch_wall_start)
+        speed = self._last_batch_speed
+        words = presenter.duration_words
+        return presenter.run_details(
+            words(done) if done > 0 else None,
+            words(total) if total > 0 else None,
+            words(self._last_batch_eta_s) if self._last_batch_eta_s else None,
+            words(working) if working > 0 else None,
+            words(3600.0 / speed) if speed and speed > 0 else None,
+        )
+
     def _run_audio_total(self) -> float:
         """Seconds of audio this run covers, as things stand.
 
@@ -5316,9 +5432,9 @@ class TranscriberApp(tk.Tk):
     def _show_run_controls(self) -> None:
         """Show Pause/Resume/Stop buttons and Cancel (separated)."""
         if not self._run_controls.winfo_manager():
-            self._run_controls.pack(side="left", padx=(16, 0))
+            self._run_controls.pack(side="left")
         if not self.cancel_button.winfo_manager():
-            self.cancel_button.pack(side="left", padx=(24, 0))
+            self.cancel_button.pack(side="right")
 
     def _hide_run_controls(self) -> None:
         """Hide Pause/Resume/Stop/Cancel buttons when idle."""
@@ -5434,6 +5550,13 @@ class TranscriberApp(tk.Tk):
         self._current_file_pct = 0.0
         self._current_file_idx = 0
         self._current_file_total = queued_count
+        # Fixed here, not read live: a checkbox toggled mid-run must not
+        # redraw the pass already under way.
+        self._run_diarize = bool(opts.diarize)
+        self._set_run_bar_split(self._run_diarize)
+        self._run_pct_var.set("0%")
+        self._speaker_progress["value"] = 0
+        self._show_run_paused(False)
         self.set_controls_running(True)
         # Everything from here to worker_thread.start() runs with the
         # controls already locked. An exception in it is caught by the
@@ -5456,6 +5579,7 @@ class TranscriberApp(tk.Tk):
             self._current_lang = ""
             self._last_file_speed = None
             self._last_file_eta = None
+            self._last_file_eta_s = None
             self._last_file_elapsed_s = 0.0
             self._last_batch_speed = None
             self._last_batch_eta_s = None
@@ -6166,23 +6290,12 @@ class TranscriberApp(tk.Tk):
         return "--:--"
 
     def _refresh_breathing_lines(self) -> None:
-        """Recompute and apply all breathing line text and colors."""
-        # File card
-        text, color = self._compose_file_breathing()
+        """Recompute the composed status lines for whoever reads them."""
+        text, _color = self._compose_file_breathing()
         self.file_breathing_var.set(text)
-        self._file_breathing_label.configure(foreground=color)
-
-        # Batch card
         self.batch_identity_var.set(self._compose_batch_identity())
-        text, color = self._compose_batch_breathing()
+        text, _color = self._compose_batch_breathing()
         self.batch_breathing_var.set(text)
-        self._batch_breathing_label.configure(foreground=color)
-
-        # Tooltips
-        if hasattr(self, "_file_card_tooltip"):
-            self._file_card_tooltip.text = self._compose_file_tooltip()
-        if hasattr(self, "_batch_card_tooltip"):
-            self._batch_card_tooltip.text = self._compose_batch_tooltip()
 
     def _update_batch_eta(self) -> None:
         """Recompute batch-level ETA from cumulative audio processed vs wall time."""
@@ -6358,12 +6471,15 @@ class TranscriberApp(tk.Tk):
             speed = payload.get("speed")
             self._last_file_speed = float(speed) if isinstance(speed, (int, float)) and speed > 0 else None
             eta_val = payload.get("eta")
+            self._last_file_eta_s = eta_val if eta_val is not None else None
             self._last_file_eta = format_hms(eta_val) if eta_val is not None else None
             elapsed_val = payload.get("elapsed")
             if isinstance(elapsed_val, (int, float)):
                 self._last_file_elapsed_s = float(elapsed_val)
             processed = payload.get("processed_seconds")
             total_sec = payload.get("total_seconds")
+            self._render_run_progress(payload)
+            self._refresh_run_details()
             # Update title with per-file percent
             self._apply_app_state("running",
                                   idx=self._current_file_idx,
@@ -6411,6 +6527,7 @@ class TranscriberApp(tk.Tk):
             # Reset per-file state for breathing line
             self._last_file_speed = None
             self._last_file_eta = None
+            self._last_file_eta_s = None
             self._last_file_elapsed_s = 0.0
             self._segments_done = 0
             self._words_transcribed = 0
@@ -6473,12 +6590,14 @@ class TranscriberApp(tk.Tk):
             # The session's clock already recorded the pause on its way here;
             # this branch owns only the display.
             self.current_phase_var.set("Paused")
+            self._show_run_paused(True)
             self._taskbar.set_state(TaskbarProgress.TBPF_PAUSED)
             self._update_banner("paused", "Paused \u2014 waiting to resume\u2026")
             self._refresh_breathing_lines()
         elif kind == "resumed":
             if self.pause_event.is_set() and self.current_phase_var.get() == "Paused":
                 self.current_phase_var.set("Running")
+                self._show_run_paused(False)
                 self._taskbar.set_state(TaskbarProgress.TBPF_NORMAL)
                 self._update_banner("running", "Resumed")
                 self._refresh_breathing_lines()
