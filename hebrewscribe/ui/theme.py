@@ -103,6 +103,7 @@ class Colors:
 
     STATUS_PAUSED_BG = "#fef3c7"
     STATUS_PAUSED_FG = "#92400e"
+    STATUS_PAUSED_BORDER = "#f0d98c"  # amber card edge and border
 
     STATUS_SUCCESS_BG = "#dcfce7"
     STATUS_SUCCESS_FG = "#166534"

@@ -1126,6 +1126,63 @@ class TranscriberApp(tk.Tk):
         details_frame = ttk.Frame(right, padding=(10, 0))
         details_frame.pack(fill="both", expand=True)
 
+        # --- Result card: what the run produced, once it is over ---
+        # Built before the plan card so it packs above it: the outcome
+        # first, then what a further Start would do.
+        self._result_card_edge = tk.Frame(details_frame,
+                                          background=self.CLR_SUCCESS_FG)
+        # NOT packed — shown by _show_result_card()
+        result_box = tk.Frame(self._result_card_edge, background=C.BG_CARD,
+                              highlightbackground=C.BORDER_CARD,
+                              highlightthickness=1)
+        result_box.pack(fill="both", padx=(_s(4), 0))
+        result_inner = tk.Frame(result_box, background=C.BG_CARD,
+                                padx=_s(14), pady=_s(12))
+        result_inner.pack(fill="x")
+        result_inner.grid_columnconfigure(0, weight=1)
+        self._result_headline_var = tk.StringVar(value="")
+        self._result_headline_label = tk.Label(
+            result_inner, textvariable=self._result_headline_var,
+            font=self.FONT_VALUE, background=C.BG_CARD,
+            foreground=C.TEXT_PRIMARY, anchor="w", borderwidth=0, padx=0)
+        self._result_headline_label.grid(row=0, column=0, sticky="w")
+        self._result_detail_var = tk.StringVar(value="")
+        tk.Label(result_inner, textvariable=self._result_detail_var,
+                 font=self.FONT_SMALL, background=C.BG_CARD,
+                 foreground=C.TEXT_SECONDARY, anchor="w", justify="left",
+                 borderwidth=0, padx=0).grid(row=1, column=0, sticky="w",
+                                             pady=(_s(2), 0))
+        self._result_show_btn = self._make_button(
+            result_inner, text="  Show them in the folder  ",
+            command=self._show_run_outputs, variant="primary")
+        self._result_show_btn.grid(row=0, column=1, rowspan=2,
+                                   sticky="e", padx=(_s(12), 0))
+
+        # The amber strip: what did not work, beside the file it names.
+        # The same amber the paused state uses.
+        self._failure_strip_edge = tk.Frame(
+            details_frame, background=C.STATUS_PAUSED_BORDER)
+        # NOT packed — shown alongside the result card when a file failed
+        strip = tk.Frame(self._failure_strip_edge,
+                         background=C.STATUS_PAUSED_BG,
+                         highlightbackground=C.STATUS_PAUSED_BORDER,
+                         highlightthickness=1)
+        strip.pack(fill="both", padx=(_s(4), 0))
+        strip_inner = tk.Frame(strip, background=C.STATUS_PAUSED_BG,
+                               padx=_s(12), pady=_s(7))
+        strip_inner.pack(fill="x")
+        self._failure_strip_var = tk.StringVar(value="")
+        tk.Label(strip_inner, textvariable=self._failure_strip_var,
+                 font=self.FONT_SMALL, background=C.STATUS_PAUSED_BG,
+                 foreground=C.STATUS_PAUSED_FG, anchor="w",
+                 borderwidth=0, padx=0).pack(side="left")
+        self._retry_link = tk.Label(
+            strip_inner, text="Try it again", font=self.FONT_SMALL,
+            background=C.STATUS_PAUSED_BG, foreground=C.STATUS_PAUSED_FG,
+            cursor="hand2", borderwidth=0, padx=0)
+        self._retry_link.pack(side="right")
+        self._retry_link.bind("<Button-1>", lambda _e: self._retry_failed())
+
         # --- Plan card: what a Start would do, stated before it is pressed ---
         self._plan_card = tk.Frame(details_frame, background=C.BG_PRIMARY)
         self._plan_card.pack(fill="x")
@@ -3126,6 +3183,66 @@ class TranscriberApp(tk.Tk):
         except Exception:
             pass
 
+    def _show_result_card(self, done: int, failed_paths: List[str],
+                          ended_early: bool) -> None:
+        """Put the run's outcome where the run card was.
+
+        The plan card follows it, so a further Start is beside the plan it
+        would run; the amber strip appears only when a file did not work.
+        """
+        not_started = self._count_by_status()[QUEUED]
+        rows = dict(self._plan_row_values())
+        self._result_headline_var.set(
+            presenter.result_headline(done, ended_early))
+        self._result_detail_var.set(presenter.result_detail(
+            rows.get("Save to", ""), rows.get("Save as", ""), not_started))
+        self._result_show_btn.config(
+            text=f"  {presenter.result_show_button(done)}  ")
+        self._set_button_enabled(self._result_show_btn, done > 0)
+        edge = self.CLR_SUCCESS_FG if done and not ended_early             else C.TEXT_SECONDARY
+        self._result_card_edge.configure(background=edge)
+        if self._run_card_edge.winfo_manager():
+            self._run_card_edge.pack_forget()
+        if not self._result_card_edge.winfo_manager():
+            self._result_card_edge.pack(
+                fill="x", pady=(0, self._s(2)),
+                **self._pane_position(before=self._plan_card))
+        self._failure_strip_var.set(presenter.failure_strip(
+            [Path(p).name for p in failed_paths]))
+        if failed_paths:
+            if not self._failure_strip_edge.winfo_manager():
+                self._failure_strip_edge.pack(
+                    fill="x", pady=(0, self._s(8)),
+                    **self._pane_position(before=self._plan_card))
+        elif self._failure_strip_edge.winfo_manager():
+            self._failure_strip_edge.pack_forget()
+
+    def _hide_result_card(self) -> None:
+        """Take the outcome down — a new run has its own card."""
+        for widget in (self._result_card_edge, self._failure_strip_edge):
+            if widget.winfo_manager():
+                widget.pack_forget()
+        if not self._run_card_edge.winfo_manager():
+            self._run_card_edge.pack(fill="x", pady=(0, self._s(8)),
+                                     before=self._detail_notebook)
+
+    def _pane_position(self, before) -> dict:
+        """Pack *before* that widget when it is on screen, else at the end."""
+        if before is not None and before.winfo_manager():
+            return {"before": before}
+        if self._run_details_frame.winfo_manager():
+            return {"before": self._run_details_frame}
+        return {}
+
+    def _show_run_outputs(self) -> None:
+        """Show the transcripts this run produced in the folder they went to."""
+        for path_str in self.file_paths:
+            written = self.file_outputs.get(path_str)
+            if written:
+                self._show_transcripts(path_str)
+                return
+        self.open_output_folder()
+
     def _hide_plan_card(self) -> None:
         """Take the plan card down — the run itself is what the pane shows.
 
@@ -4135,6 +4252,12 @@ class TranscriberApp(tk.Tk):
             self.file_tree.item(self._hover_row_id, tags=new_tags)
         self._hover_row_id = None
         self._row_tip._cancel()
+
+    def _failed_paths(self) -> List[str]:
+        """The queued files this run could not transcribe."""
+        statuses = self.file_status
+        return [p for p in self.file_paths
+                if statuses.get(p, QUEUED) == FAILED]
 
     def _retryable_paths(self) -> List[str]:
         """The queued files a retry would run again — failed and cancelled."""
@@ -5553,6 +5676,7 @@ class TranscriberApp(tk.Tk):
         # Fixed here, not read live: a checkbox toggled mid-run must not
         # redraw the pass already under way.
         self._run_diarize = bool(opts.diarize)
+        self._hide_result_card()
         self._set_run_bar_split(self._run_diarize)
         self._run_pct_var.set("0%")
         self._speaker_progress["value"] = 0
@@ -6640,6 +6764,11 @@ class TranscriberApp(tk.Tk):
                 self.current_phase_var.set("Finished")
             self._refresh_breathing_lines()
             self.update_overall_summary()
+            self._show_result_card(
+                done_n, self._failed_paths(),
+                ended_early=bool(payload.get("cancelled")
+                                 or payload.get("stopped")))
+            self._show_plan_card()
             self._apply_app_state("complete",
                                   message=msg,
                                   done=done_n,

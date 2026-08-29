@@ -1,0 +1,98 @@
+"""The result card: what the run produced, once it is over.
+
+It reads the same state the plan card does, so where the transcripts went
+is described in one vocabulary; the amber strip names the file the run
+could not transcribe.
+"""
+
+import unittest
+from pathlib import Path
+
+from hebrewscribe.core.session import DONE, FAILED, QUEUED
+from hebrewscribe.ui import presenter
+from hebrewscribe.ui.app import TranscriberApp
+from tests.helpers import install_file_queue
+
+
+class _Var:
+    def __init__(self, value=""):
+        self._value = value
+
+    def get(self):
+        return self._value
+
+    def set(self, value):
+        self._value = value
+
+
+class ResultHarness:
+    """What _show_result_card composes its lines from."""
+
+    _failed_paths = TranscriberApp._failed_paths
+    _count_by_status = TranscriberApp._count_by_status
+    _plan_row_values = TranscriberApp._plan_row_values
+    _output_is_beside_audio = TranscriberApp._output_is_beside_audio
+
+    def __init__(self, statuses, output_dir=""):
+        paths = list(statuses)
+        install_file_queue(self, paths, dict(statuses))
+        self.language_var = _Var("he")
+        self.speed_preset_var = _Var("quality")
+        self.diarize_var = _Var(False)
+        self.format_vars = {f: _Var(f in ("txt", "srt"))
+                            for f in ("txt", "srt", "json")}
+        self.output_dir_var = _Var(output_dir)
+        self.model_var = _Var("★ turbo [local] — Hebrew · 1.6 GB")
+
+    def lines(self, done, ended_early):
+        """The three strings the card would show."""
+        rows = dict(self._plan_row_values())
+        not_started = self._count_by_status()[QUEUED]
+        return (
+            presenter.result_headline(done, ended_early),
+            presenter.result_detail(rows["Save to"], rows["Save as"],
+                                    not_started),
+            presenter.failure_strip(
+                [Path(p).name for p in self._failed_paths()]),
+        )
+
+
+class TestWhatTheCardSays(unittest.TestCase):
+    def _finished(self):
+        audio = str(Path("/audio"))
+        return ResultHarness(
+            {str(Path("/audio/meeting.wav")): DONE,
+             str(Path("/audio/interview.wav")): DONE,
+             str(Path("/audio/voice_memo.wav")): FAILED},
+            output_dir=audio)
+
+    def test_a_finished_run_names_what_it_produced(self):
+        headline, detail, strip = self._finished().lines(2, False)
+        self.assertEqual(headline, "2 transcripts ready")
+        self.assertEqual(detail,
+                         "Saved next to the audio as Text and Subtitles.")
+
+    def test_the_strip_names_the_file_not_its_path(self):
+        _headline, _detail, strip = self._finished().lines(2, False)
+        self.assertEqual(strip, "voice_memo.wav could not be transcribed.")
+
+    def test_a_run_that_stopped_says_what_is_left(self):
+        h = ResultHarness(
+            {str(Path("/audio/a.wav")): DONE,
+             str(Path("/audio/b.wav")): QUEUED,
+             str(Path("/audio/c.wav")): QUEUED},
+            output_dir=str(Path("/audio")))
+        headline, detail, strip = h.lines(1, True)
+        self.assertEqual(headline, "Stopped — 1 transcript ready")
+        self.assertEqual(detail, "2 files were not started. Start again to "
+                                 "carry on with them.")
+        self.assertEqual(strip, "")
+
+    def test_nothing_failed_leaves_the_strip_empty(self):
+        h = ResultHarness({str(Path("/audio/a.wav")): DONE},
+                          output_dir=str(Path("/audio")))
+        self.assertEqual(h.lines(1, False)[2], "")
+
+
+if __name__ == "__main__":
+    unittest.main()

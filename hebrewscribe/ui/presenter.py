@@ -235,6 +235,46 @@ def plan_subtitle(files: int, audio: Optional[str] = None) -> str:
     return f"{counted} · {audio} of audio" if audio else counted
 
 
+# -- the result card -------------------------------------------------------
+
+def _transcripts(count: int) -> str:
+    return "1 transcript" if count == 1 else f"{count} transcripts"
+
+
+def result_headline(done: int, ended_early: bool) -> str:
+    """The line the card leads with once the run is over."""
+    if not done:
+        return "Stopped — no transcripts" if ended_early \
+            else "No transcripts"
+    ready = f"{_transcripts(done)} ready"
+    return f"Stopped — {ready}" if ended_early else ready
+
+
+def result_detail(save_to: str, formats: str, not_started: int) -> str:
+    """The line under it: where the transcripts went, or what is left."""
+    if not_started > 0:
+        counted, rest = ("1 file was", "it") if not_started == 1 \
+            else (f"{not_started} files were", "them")
+        return (f"{counted} not started. Start again to carry on with "
+                f"{rest}.")
+    return f"Saved {save_to.lower()} as {formats}."
+
+
+def result_show_button(done: int) -> str:
+    """The button that opens the folder the transcripts landed in."""
+    return "Show it in the folder" if done == 1 \
+        else "Show them in the folder"
+
+
+def failure_strip(names: "list[str]") -> str:
+    """The amber strip: what did not work, named while it can be."""
+    if not names:
+        return ""
+    if len(names) == 1:
+        return f"{bidi_name(names[0])} could not be transcribed."
+    return f"{len(names)} files could not be transcribed."
+
+
 def run_summary(done: int, failed: int, cancelled: bool = False,
                 stopped: bool = False) -> str:
     if cancelled:

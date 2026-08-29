@@ -246,6 +246,52 @@ class TestPlanCard:
             "5 files · 2:37:42 of audio"
 
 
+class TestTheResultCard:
+    """What the pane says once the run is over."""
+
+    def test_a_finished_run_counts_its_transcripts(self):
+        assert presenter.result_headline(4, False) == "4 transcripts ready"
+        assert presenter.result_headline(1, False) == "1 transcript ready"
+
+    def test_a_run_that_ended_early_says_so_first(self):
+        assert presenter.result_headline(1, True) == \
+            "Stopped — 1 transcript ready"
+
+    def test_a_run_that_produced_nothing(self):
+        assert presenter.result_headline(0, False) == "No transcripts"
+        assert presenter.result_headline(0, True) == "Stopped — no transcripts"
+
+    def test_the_detail_says_where_they_went(self):
+        assert presenter.result_detail("Next to the audio",
+                                       "Text and Subtitles", 0) == \
+            "Saved next to the audio as Text and Subtitles."
+
+    def test_the_detail_says_what_is_left_instead(self):
+        assert presenter.result_detail("Next to the audio", "Text", 3) == \
+            "3 files were not started. Start again to carry on with them."
+        assert presenter.result_detail("Next to the audio", "Text", 1) == \
+            "1 file was not started. Start again to carry on with it."
+
+    def test_the_button_names_what_it_opens(self):
+        assert presenter.result_show_button(1) == "Show it in the folder"
+        assert presenter.result_show_button(4) == "Show them in the folder"
+
+    def test_one_failure_is_named(self):
+        assert presenter.failure_strip(["voice_memo.wav"]) == \
+            "voice_memo.wav could not be transcribed."
+
+    def test_several_failures_are_counted(self):
+        assert presenter.failure_strip(["a.wav", "b.wav"]) == \
+            "2 files could not be transcribed."
+
+    def test_a_hebrew_name_gets_its_bidi_base(self):
+        strip = presenter.failure_strip(["שיחה.mp3"])
+        assert "‫" in strip and "‬" in strip
+
+    def test_nothing_failed_says_nothing(self):
+        assert presenter.failure_strip([]) == ""
+
+
 class TestRunSummary:
     def test_finished(self):
         assert presenter.run_summary(3, 1) == \
