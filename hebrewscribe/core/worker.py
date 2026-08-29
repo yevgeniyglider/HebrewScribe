@@ -1341,7 +1341,13 @@ class _SpeakerPreview:
 # ---------------------------------------------------------------------------
 
 def write_outputs(host: QueueHost, source_file: Path, opts: RunOptions,
-                  result: TranscriptionResult, used_stems: set) -> None:
+                  result: TranscriptionResult, used_stems: set) -> List[str]:
+    """Write one file's transcripts and return the paths written.
+
+    The collision rule can pick a stem other than the source file's, so the
+    names are only known here — a consumer that wants to reveal them is told
+    rather than left to rebuild them.
+    """
     out_dir = Path(opts.output_dir)
     stem = unique_stem(source_file, out_dir, opts.formats, used_stems,
                        overwrite=opts.overwrite_outputs)
@@ -1352,15 +1358,22 @@ def write_outputs(host: QueueHost, source_file: Path, opts: RunOptions,
             (out_dir / f"{stem}.{fmt}").exists() for fmt in opts.formats):
         host.post_event("log", message=f"Replacing the existing '{stem}.*'")
 
+    written: List[str] = []
     if "txt" in opts.formats:
-        write_txt(out_dir / f"{stem}.txt", result.text,
+        path = out_dir / f"{stem}.txt"
+        write_txt(path, result.text,
                   segments=result.segments, speakers=result.speakers)
+        written.append(str(path))
     if "srt" in opts.formats:
-        write_srt(out_dir / f"{stem}.srt", result.segments,
-                  speakers=result.speakers)
+        path = out_dir / f"{stem}.srt"
+        write_srt(path, result.segments, speakers=result.speakers)
+        written.append(str(path))
     if "json" in opts.formats:
-        write_json(out_dir / f"{stem}.json", str(source_file),
+        path = out_dir / f"{stem}.json"
+        write_json(path, str(source_file),
                    opts.backend, opts.model_spec, result.to_payload())
+        written.append(str(path))
+    return written
 
 
 def _process_one_file(host: QueueHost, model, opts: RunOptions,
@@ -1414,7 +1427,8 @@ def _process_one_file(host: QueueHost, model, opts: RunOptions,
     host.post_event("current_file", name=source_file.name,
                     path=str(source_file), phase="writing_outputs",
                     language=result.language)
-    write_outputs(host, source_file, opts, result, used_stems)
+    file_state["outputs"] = write_outputs(host, source_file, opts, result,
+                                          used_stems)
     return result
 
 
@@ -1523,7 +1537,10 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
                                            used_stems, file_state)
                 done_count += 1
                 running_count = 0
-                host.post_event("file_finished", path=file_path, language=result.language, audio_seconds=file_duration)
+                host.post_event("file_finished", path=file_path,
+                                language=result.language,
+                                audio_seconds=file_duration,
+                                outputs=file_state.get("outputs", []))
                 host.post_event("overall_progress", value=done_count, done=done_count, failed=failed_count, running=running_count)
                 host.post_event("log", message=f"Done: {p.name}")
             except CancelledByUser:
@@ -1564,7 +1581,8 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
                         running_count = 0
                         host.post_event("file_finished", path=file_path,
                                         language=result.language,
-                                        audio_seconds=file_duration)
+                                        audio_seconds=file_duration,
+                                        outputs=file_state.get("outputs", []))
                         host.post_event("overall_progress", value=done_count,
                                         done=done_count, failed=failed_count,
                                         running=running_count)

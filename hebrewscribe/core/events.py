@@ -80,6 +80,9 @@ OPTIONAL_KEYS: Dict[str, FrozenSet[str]] = {
     # processed/total seconds are OMITTED by the diarization pass so the
     # batch-ETA audio accounting is not double-counted.
     CURRENT_PROGRESS: frozenset({"processed_seconds", "total_seconds"}),
+    # The transcripts the run wrote for this file, so a consumer can reveal
+    # them: the collision rule may have renamed one, and only the run knows.
+    FILE_FINISHED: frozenset({"outputs"}),
     FILE_FAILED: frozenset({"error_message"}),
     PREVIEW: frozenset({"new_turn", "speaker_label", "segment_advance"}),
     REC_STOPPED: frozenset({"finished"}),

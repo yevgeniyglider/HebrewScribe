@@ -135,6 +135,53 @@ class TestWorkerHappyPath(unittest.TestCase):
             self.assertTrue((Path(tmpdir) / "hello.srt").exists())
 
 
+class TestTheRunReportsWhatItWrote(unittest.TestCase):
+    """A finished file names the transcripts it produced.
+
+    The collision rule can rename an output, so the names cannot be rebuilt
+    from the source file and the output folder — the run is the only place
+    that knows them.
+    """
+
+    def _finish(self, tmpdir, name="hello.wav", formats=("txt", "srt")):
+        opts = _make_opts(tmpdir, formats=list(formats))
+        app = MockApp(files=[_make_fake_audio(tmpdir, name)])
+        patches, _ = _patch_worker()
+        with patches["load_model"], patches["transcribe_faster"], \
+             patches["transcribe_openai"], patches["preconvert_audio"], \
+             patches["probe_duration_seconds"], \
+             patches["validate_audio_file"]:
+            run_transcription_worker(app, opts)
+        return [p for k, p in app.events if k == "file_finished"][0]
+
+    def test_every_written_file_is_named(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            payload = self._finish(tmpdir)
+            self.assertEqual([Path(p).name for p in payload["outputs"]],
+                             ["hello.txt", "hello.srt"])
+
+    def test_only_the_chosen_formats_are_named(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            payload = self._finish(tmpdir, formats=("txt",))
+            self.assertEqual([Path(p).name for p in payload["outputs"]],
+                             ["hello.txt"])
+
+    def test_a_renamed_output_is_named_as_it_was_written(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            (Path(tmpdir) / "hello.txt").write_text("earlier", encoding="utf-8")
+            payload = self._finish(tmpdir, formats=("txt",))
+            written = [Path(p) for p in payload["outputs"]]
+            self.assertEqual(len(written), 1)
+            self.assertNotEqual(written[0].name, "hello.txt")
+            self.assertTrue(written[0].exists(),
+                            f"{written[0]} was named but not written")
+
+    def test_the_names_are_absolute_paths(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            payload = self._finish(tmpdir, formats=("txt",))
+            self.assertTrue(Path(payload["outputs"][0]).is_absolute())
+
+
 class TestWorkerStopAfterCurrent(unittest.TestCase):
     def test_stop_after_first_file(self):
         with tempfile.TemporaryDirectory() as tmpdir:
