@@ -13,17 +13,21 @@ cannot run at all (bad usage, or no transcription engine installed);
 import argparse
 import queue
 import sys
-import threading
 import time
 from pathlib import Path
 from typing import List, Optional
 
+from hebrewscribe.core.events import (
+    DONE, DOWNLOAD_PROGRESS, DOWNLOAD_START, FAILED, FATAL_ERROR,
+    FILE_FAILED, FILE_FINISHED, FILE_STARTED, LOG,
+)
 from hebrewscribe.core.models import FASTER_WHISPER_MODELS, RECOMMENDED_MODEL
+from hebrewscribe.core.session import FileQueue, TranscriptionSession
 from hebrewscribe.core.utils import (
     AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, OUTPUT_FORMATS, download_percent,
-    setup_logging,
+    is_package_installed, setup_logging,
 )
-from hebrewscribe.core.worker import RunOptions, run_transcription_worker
+from hebrewscribe.core.worker import RunOptions
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -31,42 +35,23 @@ EXIT_ENVIRONMENT = 2
 EXIT_CANCELLED = 130
 
 
-class _CliHost:
-    """The queue-tier host a terminal batch runs against."""
+def _default_model(language: str, backend: str) -> str:
+    """The model the given engine loads when none is named.
 
-    def __init__(self, paths: List[str]) -> None:
-        self.events: "queue.Queue" = queue.Queue()
-        self.pause_event = threading.Event()
-        self.pause_event.set()
-        self.cancel_requested = False
-        self.stop_requested = False
-        self._files = list(paths)
-        self._started = 0
-
-    def post_event(self, kind: str, **payload) -> None:
-        self.events.put((kind, payload))
-
-    def next_file(self) -> Optional[str]:
-        if not self._files:
-            return None
-        self._started += 1
-        return self._files.pop(0)
-
-    def run_total(self) -> int:
-        return max(1, self._started + len(self._files))
-
-
-def _default_model(language: str) -> str:
-    """The repository the given language resolves to when none is named."""
+    faster-whisper follows the per-language recommendation. openai-whisper
+    has no recommended entry — its models are named directly — so the
+    default is its curated list's fast multilingual model.
+    """
+    if backend == "openai-whisper":
+        return "turbo"
     return RECOMMENDED_MODEL.get(language) or FASTER_WHISPER_MODELS[0]
 
 
 def _backend_or_exit() -> str:
     """The installed engine's name, or a message and exit code 2."""
-    import importlib.util
-    if importlib.util.find_spec("faster_whisper") is not None:
+    if is_package_installed("faster_whisper"):
         return "faster-whisper"
-    if importlib.util.find_spec("whisper") is not None:
+    if is_package_installed("whisper"):
         return "openai-whisper"
     print('No transcription engine is installed. Install one with:\n'
           '  pip install "hebrewscribe[faster]"', file=sys.stderr)
@@ -91,7 +76,8 @@ def _build_parser() -> argparse.ArgumentParser:
                    help="spoken language (default: he)")
     t.add_argument("-m", "--model", metavar="SPEC",
                    help="model repository id or local path "
-                        "(default: the language's recommended model)")
+                        "(default: picked for the language and the "
+                        "installed engine)")
     t.add_argument("--formats", default="txt,srt",
                    help="comma-separated output formats: "
                         f"{','.join(OUTPUT_FORMATS)} (default: txt,srt)")
@@ -128,30 +114,30 @@ def _validate(args) -> List[str]:
 
 def _render(kind: str, payload: dict, state: dict) -> None:
     """One terse line per meaningful event; progress stays on one line."""
-    if kind == "file_started":
+    if kind == FILE_STARTED:
         print(f"[{payload['idx']}/{payload['total']}] {payload['name']}")
-    elif kind == "file_finished":
+    elif kind == FILE_FINISHED:
         print(f"    done: {Path(payload['path']).name}")
-    elif kind == "file_failed":
+    elif kind == FILE_FAILED:
         print(f"    {payload.get('status', 'failed').lower()}: "
               f"{Path(payload['path']).name}", file=sys.stderr)
         detail = payload.get("error_message")
         if detail:
             print(f"    {detail.splitlines()[0]}", file=sys.stderr)
-    elif kind == "download_start":
+    elif kind == DOWNLOAD_START:
         print(f"Downloading model {payload['repo_id']}…")
-    elif kind == "download_progress":
+    elif kind == DOWNLOAD_PROGRESS:
         pct = download_percent(payload.get("downloaded"), payload.get("total"))
         now = time.monotonic()
         if pct is not None and now - state.get("dl_last", 0.0) >= 1.0:
             state["dl_last"] = now
             print(f"  {pct:.0f}%")
-    elif kind == "log" and payload.get("level") == "warning":
+    elif kind == LOG and payload.get("level") == "warning":
         print(payload["message"], file=sys.stderr)
-    elif kind == "failed":
+    elif kind in (FAILED, FATAL_ERROR):
         print(payload["message"].splitlines()[0], file=sys.stderr)
         state["fatal"] = True
-    elif kind == "done":
+    elif kind == DONE:
         state["done"] = payload
 
 
@@ -159,7 +145,7 @@ def _run_transcribe(args) -> int:
     paths = _validate(args)
     backend = _backend_or_exit()
     language = args.language
-    model_spec = args.model or _default_model(language)
+    model_spec = args.model or _default_model(language, backend)
     out_dir = Path(args.output_dir) if args.output_dir else \
         Path(paths[0]).parent
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -183,21 +169,24 @@ def _run_transcribe(args) -> int:
         overwrite_outputs=args.overwrite,
     )
 
-    host = _CliHost(paths)
-    total = host.run_total()
-    worker = threading.Thread(
-        target=run_transcription_worker, args=(host, opts, total),
-        daemon=True)
-    worker.start()
+    # The batch runs against the same queue and session the application
+    # uses, so a worker crash surfaces as an event rather than a dead run.
+    files = FileQueue()
+    for p in paths:
+        files.add(p)
+    events: "queue.Queue" = queue.Queue()
+    session = TranscriptionSession(
+        files, lambda kind, payload: events.put((kind, payload)))
+    session.start(opts, files.run_total())
 
     state: dict = {}
     interrupted = 0
     # The main thread drains with a timeout so Ctrl+C is seen promptly on
     # Windows, where a blocking Queue.get cannot be interrupted.
-    while worker.is_alive() or not host.events.empty():
+    while session.is_running() or not events.empty():
         try:
             try:
-                kind, payload = host.events.get(timeout=0.2)
+                kind, payload = events.get(timeout=0.2)
             except queue.Empty:
                 continue
             _render(kind, payload, state)
@@ -206,8 +195,7 @@ def _run_transcribe(args) -> int:
             if interrupted > 1:
                 print("\nForced quit.", file=sys.stderr)
                 return EXIT_CANCELLED
-            host.cancel_requested = True
-            host.pause_event.set()
+            session.cancel()
             print("\nCancelling — finishing the current safe point. "
                   "Press Ctrl+C again to force quit.", file=sys.stderr)
 
@@ -230,6 +218,16 @@ def _launch_gui() -> int:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    # A console code page that cannot encode a Hebrew file name must not
+    # end the batch: the status line degrades to replacement characters
+    # instead. Windows consoles and redirected output can both default to
+    # a legacy code page.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(errors="replace")
+            except (ValueError, OSError):
+                pass
     argv = list(sys.argv[1:]) if argv is None else list(argv)
     if not argv:
         return _launch_gui()

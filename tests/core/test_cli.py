@@ -64,13 +64,22 @@ class TestParsing:
         assert e.value.code == 2
 
     def test_default_model_follows_the_language(self):
-        assert "ivrit-ai" in cli._default_model("he")
-        assert "distil" in cli._default_model("en")
+        assert "ivrit-ai" in cli._default_model("he", "faster-whisper")
+        assert "distil" in cli._default_model("en", "faster-whisper")
+
+    def test_default_model_follows_the_engine(self):
+        """A repository id is not loadable by openai-whisper, so its
+        default must come from its own model list."""
+        from hebrewscribe.core.models import OPENAI_MODELS
+        picked = cli._default_model("he", "openai-whisper")
+        assert picked in OPENAI_MODELS
 
 
 class TestExitCodes:
     def _run(self, wav, monkeypatch, events, argv_extra=()):
-        monkeypatch.setattr(cli, "run_transcription_worker",
+        # The session imports the worker when the run starts, so the patch
+        # goes on the worker module rather than on cli.
+        monkeypatch.setattr("hebrewscribe.core.worker.run_transcription_worker",
                             fake_worker(events))
         monkeypatch.setattr(cli, "_backend_or_exit",
                             lambda: "faster-whisper")
@@ -101,6 +110,20 @@ class TestExitCodes:
         assert self._run(wav, monkeypatch, [
             ("failed", {"message": "engine exploded"}),
         ]) == cli.EXIT_FAILED
+
+    def test_a_worker_crash_exits_one_with_a_message(self, wav, monkeypatch,
+                                                     capsys):
+        """A crash in the worker thread reaches the terminal as the
+        session's fatal_error event, never as a silent exit."""
+        def crashing_worker(host, opts, total):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr("hebrewscribe.core.worker.run_transcription_worker",
+                            crashing_worker)
+        monkeypatch.setattr(cli, "_backend_or_exit",
+                            lambda: "faster-whisper")
+        assert cli.main(["transcribe", str(wav)]) == cli.EXIT_FAILED
+        assert "internal error" in capsys.readouterr().err.lower()
 
     def test_a_cancelled_run_exits_130(self, wav, monkeypatch):
         assert self._run(wav, monkeypatch, [
@@ -133,7 +156,8 @@ class TestCancelPath:
                             cancelled=host.cancel_requested, stopped=False,
                             show_warning=False)
 
-        monkeypatch.setattr(cli, "run_transcription_worker", worker)
+        monkeypatch.setattr("hebrewscribe.core.worker.run_transcription_worker",
+                            worker)
         monkeypatch.setattr(cli, "_backend_or_exit",
                             lambda: "faster-whisper")
 
@@ -153,25 +177,47 @@ class TestCancelPath:
         assert "Cancelling" in capsys.readouterr().err
 
 
-class TestHost:
-    def test_next_file_hands_out_each_path_once(self):
-        h = cli._CliHost(["a", "b"])
-        assert h.next_file() == "a"
-        assert h.next_file() == "b"
-        assert h.next_file() is None
-
-    def test_run_total_stays_stable_as_files_are_taken(self):
-        h = cli._CliHost(["a", "b", "c"])
-        assert h.run_total() == 3
-        h.next_file()
-        assert h.run_total() == 3
-
-    def test_events_are_queued_in_order(self):
-        h = cli._CliHost([])
-        h.post_event("log", message="one")
-        h.post_event("log", message="two")
-        assert h.events.get_nowait()[1]["message"] == "one"
-        assert h.events.get_nowait()[1]["message"] == "two"
+class TestConsoleEncoding:
+    def test_a_hebrew_name_survives_a_console_that_cannot_encode_it(
+            self, tmp_path):
+        """Redirected output on Windows arrives through a legacy code page;
+        printing a Hebrew file name must degrade, never end the batch."""
+        import subprocess
+        import wave as wave_mod
+        clip = tmp_path / "שיחה.wav"
+        with wave_mod.open(str(clip), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\x00\x00" * 16000)
+        script = tmp_path / "run_cli.py"
+        script.write_text(
+            "import sys\n"
+            "import hebrewscribe.cli as cli\n"
+            "import hebrewscribe.core.worker as worker\n"
+            "def fake(host, opts, total):\n"
+            "    path = sys.argv[1]\n"
+            "    from pathlib import Path\n"
+            "    host.post_event('file_started', path=path,\n"
+            "                    name=Path(path).name, idx=1, total=1,\n"
+            "                    duration=1.0, phase='preparing')\n"
+            "    host.post_event('done', done_count=1, failed_count=0,\n"
+            "                    cancelled=False, stopped=False,\n"
+            "                    show_warning=False)\n"
+            "worker.run_transcription_worker = fake\n"
+            "cli._backend_or_exit = lambda: 'faster-whisper'\n"
+            "raise SystemExit(cli.main(['transcribe', sys.argv[1]]))\n",
+            encoding="utf-8")
+        import os
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "cp1252"
+        env.pop("PYTHONUTF8", None)
+        result = subprocess.run(
+            [sys.executable, str(script), str(clip)],
+            capture_output=True, text=True, env=env,
+            cwd=str(Path(__file__).parent.parent.parent), timeout=60)
+        assert result.returncode == 0, result.stderr
+        assert "[1/1]" in result.stdout
 
 
 class TestGuiDefault:
