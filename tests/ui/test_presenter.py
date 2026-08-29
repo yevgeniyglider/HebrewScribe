@@ -102,6 +102,79 @@ class TestTranscriptAction:
                 f"{code!r} offered something"
 
 
+class TestTheRunCardsProgress:
+    """The bar splits evenly when speakers are on, so a finished speaker
+    pass reads 50%."""
+
+    def test_with_speakers_off_transcription_has_the_whole_bar(self):
+        assert presenter.split_progress("transcribing", 42.0, False) == \
+            (None, 42.0)
+        assert presenter.file_percent("transcribing", 42.0, False) == 42.0
+
+    def test_the_speaker_pass_fills_the_left_half(self):
+        assert presenter.split_progress(
+            "identifying_speakers", 60.0, True) == (60.0, 0.0)
+        assert presenter.file_percent(
+            "identifying_speakers", 60.0, True) == 30.0
+
+    def test_grouping_speakers_is_still_the_left_half(self):
+        assert presenter.split_progress(
+            "grouping_speakers", 95.0, True) == (95.0, 0.0)
+
+    def test_a_finished_speaker_pass_reads_half(self):
+        assert presenter.file_percent("transcribing", 0.0, True) == 50.0
+
+    def test_transcription_fills_the_right_half(self):
+        assert presenter.split_progress("transcribing", 42.0, True) == \
+            (100.0, 42.0)
+        assert presenter.file_percent("transcribing", 42.0, True) == 71.0
+
+    def test_a_percentage_outside_the_bar_is_clamped(self):
+        assert presenter.split_progress("transcribing", 140.0, False) == \
+            (None, 100.0)
+        assert presenter.split_progress("transcribing", -5.0, False) == \
+            (None, 0.0)
+
+
+class TestTheRunCardsDetails:
+    def test_all_three_sentences(self):
+        assert presenter.run_details("54 minutes", "2 hours 38",
+                                     "50 minutes", "27 minutes",
+                                     "30 minutes") == [
+            "This run: 54 minutes of 2 hours 38 transcribed, about "
+            "50 minutes to go.",
+            "The app has been working for 27 minutes.",
+            "It transcribes an hour of audio in about 30 minutes.",
+        ]
+
+    def test_a_figure_it_cannot_state_yet_drops_its_sentence(self):
+        assert presenter.run_details("54 minutes", "2 hours 38", None,
+                                     "27 minutes", None) == [
+            "This run: 54 minutes of 2 hours 38 transcribed.",
+            "The app has been working for 27 minutes.",
+        ]
+
+    def test_nothing_known_says_nothing(self):
+        assert presenter.run_details(None, None, None, None, None) == []
+
+
+class TestTheTimeLeftLine:
+    def test_running(self):
+        assert presenter.time_left_line("8 minutes") == \
+            "about 8 minutes left on this file"
+
+    def test_running_before_it_can_tell(self):
+        assert presenter.time_left_line(None) == \
+            "working out how long this will take"
+
+    def test_paused(self):
+        assert presenter.time_left_line("8 minutes", paused=True) == \
+            "Paused — about 8 minutes left when you resume"
+
+    def test_paused_before_it_can_tell(self):
+        assert presenter.time_left_line(None, paused=True) == "Paused"
+
+
 class TestPlanCard:
     """The plan card states what a Start would do, in the words the design
     settled on."""

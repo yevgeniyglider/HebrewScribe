@@ -35,6 +35,71 @@ def phase_label(phase: str, idx: Optional[int] = None,
     return _PHASE_LABELS.get(phase, phase)
 
 
+# -- the run card's progress -----------------------------------------------
+
+# The phases of the speaker pass. Everything else the engine reports for a
+# file is transcription.
+SPEAKER_PHASES = frozenset({"identifying_speakers", "grouping_speakers"})
+
+
+def split_progress(phase: str, percent: float,
+                   speakers: bool) -> "tuple[Optional[float], float]":
+    """The run card's bar as (finding speakers, transcribing), each 0–100.
+
+    With speaker identification on the bar splits evenly, so the left half
+    is full the moment the speakers are known. With it off there is no left
+    half and transcription has the whole bar.
+    """
+    percent = max(0.0, min(100.0, float(percent)))
+    if not speakers:
+        return None, percent
+    if phase in SPEAKER_PHASES:
+        return percent, 0.0
+    return 100.0, percent
+
+
+def file_percent(phase: str, percent: float, speakers: bool) -> float:
+    """The one figure the run card leads with, over the whole file.
+
+    Evenly split when speakers are on, so a finished speaker pass reads 50%.
+    """
+    left, right = split_progress(phase, percent, speakers)
+    if left is None:
+        return right
+    return (left + right) / 2.0
+
+
+def run_details(audio_done: Optional[str], audio_total: Optional[str],
+                remaining: Optional[str], working_for: Optional[str],
+                hour_takes: Optional[str]) -> "list[str]":
+    """The run's own totals, as the plain sentences behind Details.
+
+    A figure the run cannot state yet drops its sentence rather than
+    printing a placeholder.
+    """
+    lines = []
+    if audio_done and audio_total:
+        line = f"This run: {audio_done} of {audio_total} transcribed"
+        line += f", about {remaining} to go." if remaining else "."
+        lines.append(line)
+    if working_for:
+        lines.append(f"The app has been working for {working_for}.")
+    if hour_takes:
+        lines.append(f"It transcribes an hour of audio in about "
+                     f"{hour_takes}.")
+    return lines
+
+
+def time_left_line(remaining: Optional[str], paused: bool = False) -> str:
+    """The small line under the run card's percentage."""
+    if paused:
+        return (f"Paused — about {remaining} left when you resume"
+                if remaining else "Paused")
+    if remaining:
+        return f"about {remaining} left on this file"
+    return "working out how long this will take"
+
+
 # -- run status ------------------------------------------------------------
 
 _JOB_STATUS_LINES = {
