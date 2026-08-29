@@ -45,9 +45,10 @@ MODEL_POLICY_VERSION = 2
 # name (whisper-large-v3-turbo-ct2), or openai model name (tiny.en).
 # ---------------------------------------------------------------------------
 
-# Friendly names must not contain one another: RECOMMENDED_MODEL and
-# model_lang() match them as substrings of a rendered label, so an overlapping
-# pair would make the result depend on iteration order. A test pins this.
+# Friendly names must not contain one another: the model list matches them
+# as substrings of a rendered label when it deduplicates entries and re-picks
+# a selection, so an overlapping pair would make the result depend on
+# iteration order. A test pins this.
 KNOWN_MODELS: Dict[str, dict] = {
     # --- Hebrew ---
     "ivrit-ai/whisper-large-v3-turbo-ct2": {
@@ -103,14 +104,14 @@ KNOWN_MODELS: Dict[str, dict] = {
 }
 
 # Recommended model per language (used for auto-selection).
-# Values are substrings matched against the model label.
+# Values are the specs the engine loads.
 RECOMMENDED_MODEL: Dict[str, str] = {
-    "he": "ivrit-ai turbo v3",
-    "en": "distil-large-v3",
-    "ru": "whisper large-v3",
-    "fr": "whisper large-v3",
-    "pl": "whisper large-v3",
-    "zh": "whisper large-v3",
+    "he": "ivrit-ai/whisper-large-v3-turbo-ct2",
+    "en": "Systran/faster-distil-whisper-large-v3",
+    "ru": "Systran/faster-whisper-large-v3",
+    "fr": "Systran/faster-whisper-large-v3",
+    "pl": "Systran/faster-whisper-large-v3",
+    "zh": "Systran/faster-whisper-large-v3",
 }
 
 # Download size of each model, decimal GB, for display. Key = friendly name or
@@ -138,20 +139,6 @@ MODEL_SIZES: Dict[str, str] = {
 }
 
 
-_LANG_NAMES: Dict[str, str] = {
-    "he": "Hebrew",
-    "en": "English",
-    "ru": "Russian",
-    "fr": "French",
-    "pl": "Polish",
-    "zh": "Chinese",
-}
-
-def _lang_tag(lang: Optional[str]) -> str:
-    """Return a language tag for display."""
-    return _LANG_NAMES.get(lang, "Multilingual") if lang else "Multilingual"
-
-
 def _infer_lang(name: str) -> Optional[str]:
     """Infer language affinity from a model name string using heuristics."""
     low = name.lower()
@@ -162,48 +149,17 @@ def _infer_lang(name: str) -> Optional[str]:
     return None
 
 
-def _size_suffix(friendly_name: str) -> str:
-    """Return ' · 3.1 GB' if size is known, else empty string."""
-    size = MODEL_SIZES.get(friendly_name, "")
-    return f" \u00b7 {size}" if size else ""
+def model_lang(model_spec: str) -> Optional[str]:
+    """The language affinity of *model_spec*: 'he', 'en', or None.
 
-
-def _recommended_prefix(friendly_name: str) -> str:
-    """Return a star prefix if this model is recommended for any language."""
-    for _lang, rec_name in RECOMMENDED_MODEL.items():
-        if rec_name == friendly_name:
-            return "\u2605 "  # filled star
-    return ""
-
-
-def friendly_label(raw_name: str, source_tag: str = "local") -> str:
-    """Build a human-readable label for *raw_name* (repo slug or dir name).
-
-    Returns e.g. ``"\u2605 ivrit-ai turbo v3 [local] \u2014 Hebrew \u00b7 1.6 GB"``
+    Reads the known-model table first, then falls back to heuristics over
+    the whole name — an uncurated repository can carry its language in
+    its org segment, which is as much its identity as the basename.
     """
-    info = KNOWN_MODELS.get(raw_name)
-    if info:
-        fname = info["friendly"]
-        prefix = _recommended_prefix(fname)
-        size = _size_suffix(fname)
-        return f"{prefix}{fname} [{source_tag}] \u2014 {_lang_tag(info['lang'])}{size}"
-    # Fallback: use raw name + heuristic language tag
-    lang = _infer_lang(raw_name)
-    size = _size_suffix(raw_name)
-    return f"{raw_name} [{source_tag}] \u2014 {_lang_tag(lang)}{size}"
-
-
-def model_lang(label: str) -> Optional[str]:
-    """Extract the language affinity from a model *label* string.
-
-    Checks KNOWN_MODELS first, then falls back to heuristic.
-    Returns 'he', 'en', or None (multilingual).
-    """
-    # Check by known friendly names embedded in the label
-    for info in KNOWN_MODELS.values():
-        if info["friendly"] in label:
-            return info.get("lang")
-    return _infer_lang(label)
+    info = KNOWN_MODELS.get(model_spec)
+    if info is not None:
+        return info.get("lang")
+    return _infer_lang(model_spec)
 
 
 def superseded_by(model_spec: str) -> List[str]:
@@ -376,7 +332,7 @@ def format_gb(num_bytes: int) -> str:
     return f"{num_bytes / 1_000_000_000:.1f} GB"
 
 
-def _dir_size_gb(path: Path) -> Optional[str]:
+def dir_size_gb(path: Path) -> Optional[str]:
     """Return total size of files in *path* formatted as 'X.X GB', or None."""
     total = dir_size_bytes(path)
     if total is None or total < 10_000_000:
@@ -385,19 +341,23 @@ def _dir_size_gb(path: Path) -> Optional[str]:
 
 
 def detect_faster_whisper_local_models(extra_roots: List[str]) -> List[Tuple[str, str]]:
+    """Find locally cached CT2 models as ``(name, resolved_path)`` pairs.
+
+    The name is the model's identity \u2014 a repository id for a hub-cached
+    copy, otherwise the directory's own name. What a person sees it
+    called is composed from that identity on the display side.
+
+    Pairs come back in scan order. A consumer sorts by the names it
+    composes, and a stable sort then keeps first-scanned precedence for
+    two copies whose composed names collide.
+    """
     results: List[Tuple[str, str]] = []
     seen_paths = set()
 
     def _add(raw_name: str, resolved_path: str) -> None:
         if resolved_path not in seen_paths:
             seen_paths.add(resolved_path)
-            label = friendly_label(raw_name, "local")
-            # If label has no size from the hardcoded table, measure on disk
-            if "\u00b7" not in label:
-                measured = _dir_size_gb(Path(resolved_path))
-                if measured:
-                    label = f"{label} \u00b7 {measured}"
-            results.append((label, resolved_path))
+            results.append((raw_name, resolved_path))
 
     roots = get_cache_dirs() + [Path(x) for x in extra_roots if x]
     for root in roots:
@@ -437,5 +397,4 @@ def detect_faster_whisper_local_models(extra_roots: List[str]) -> List[Tuple[str
                 except Exception:
                     logger.debug("Error scanning subdirectory %s", depth1, exc_info=True)
 
-    results.sort(key=lambda x: x[0].lower())
     return results

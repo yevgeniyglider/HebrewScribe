@@ -103,18 +103,62 @@ def migrate_model_policy(config_data: dict) -> bool:
     return True
 
 
+# The label grammar of versions before 2.4.0, frozen. The version-2
+# migration recognises the strings those versions wrote to the config by
+# rebuilding them, so this must go on producing exactly what was written
+# then, whatever the display later shows. The starred names and language
+# words are literals for that reason — the tables they once came from
+# move with the product. A test pins the output against stored strings.
+_LEGACY_STARRED = frozenset({
+    "ivrit-ai turbo v3", "distil-large-v3", "whisper large-v3",
+})
+_LEGACY_LANG_WORDS = {"he": "Hebrew", "en": "English"}
+
+
+def _legacy_label(raw_name: str, source_tag: str,
+                  path: str = "") -> str:
+    """Compose the label an earlier version stored for *raw_name*.
+
+    Given a *path*, a model whose size the table does not know is
+    measured on disk, as the model list once did for a detected model.
+    """
+    from hebrewscribe.core.models import (
+        KNOWN_MODELS, MODEL_SIZES, _infer_lang, dir_size_gb,
+    )
+    info = KNOWN_MODELS.get(raw_name)
+    if info:
+        name = info["friendly"]
+        lang = info.get("lang")
+        prefix = "★ " if name in _LEGACY_STARRED else ""
+    else:
+        # The old grammar starred only known models: a folder whose own
+        # name matches a starred display name was stored unstarred.
+        name = raw_name
+        lang = _infer_lang(raw_name)
+        prefix = ""
+    size = MODEL_SIZES.get(name, "")
+    suffix = f" · {size}" if size else ""
+    word = _LEGACY_LANG_WORDS.get(lang, "Multilingual") if lang else "Multilingual"
+    label = f"{prefix}{name} [{source_tag}] — {word}{suffix}"
+    if path and "·" not in label:
+        measured = dir_size_gb(Path(path))
+        if measured:
+            label = f"{label} · {measured}"
+    return label
+
+
 def _labels_to_specs(config_data: dict) -> None:
     """Convert cached display labels to the specs they were composed from."""
     # Imported here: local-model detection walks the filesystem, which
     # belongs at migration time, never at module import.
     from hebrewscribe.core.models import (
         FASTER_WHISPER_MODELS, OPENAI_MODELS,
-        detect_faster_whisper_local_models, friendly_label,
+        detect_faster_whisper_local_models,
     )
     label_to_spec = {}
     for spec in list(FASTER_WHISPER_MODELS) + list(OPENAI_MODELS):
         for tag in ("hub", "local"):
-            label_to_spec[friendly_label(spec, tag)] = spec
+            label_to_spec[_legacy_label(spec, tag)] = spec
     try:
         detected = detect_faster_whisper_local_models(
             config_data.get("extra_model_roots", []))
@@ -122,7 +166,10 @@ def _labels_to_specs(config_data: dict) -> None:
         logger.debug("Local model detection failed during migration",
                      exc_info=True)
         detected = []
-    for label, actual in detected:
+    pairs = [(_legacy_label(name, "local", path), path)
+             for name, path in detected]
+    pairs.sort(key=lambda x: x[0].lower())
+    for label, actual in pairs:
         # A curated repository id wins over a detected copy of the same
         # model: the id stays loadable wherever the cache moves.
         label_to_spec.setdefault(label, actual)

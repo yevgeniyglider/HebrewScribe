@@ -532,7 +532,7 @@ class _DownloadHost:
 def _bind_download_methods():
     from hebrewscribe.ui.app import TranscriberApp
     for name in ("_confirm_first_download", "_superseded_on_disk",
-                 "_remove_superseded", "_parse_model_label"):
+                 "_remove_superseded"):
         setattr(_DownloadHost, name, getattr(TranscriberApp, name))
 
 
@@ -706,14 +706,17 @@ class _RefreshHost:
         self.config_data = {}
 
 
-for _name in ("refresh_models", "_parse_model_label"):
+for _name in ("refresh_models",):
     setattr(_RefreshHost, _name, getattr(TranscriberApp, _name))
 
 
 # What the cache holds after a user takes the prompt's default "Download"
-# button: the new model arrives and the retired one stays.
-_TURBO_LOCAL = ("★ ivrit-ai turbo v3 [local] — Hebrew · 1.6 GB", "/c/turbo")
-_OLD_LOCAL = ("ivrit-ai large-v3 [local] — Hebrew · 3.1 GB", "/c/old")
+# button: the new model arrives and the retired one stays. Detection reports
+# identities; the labels are what refresh_models composes for them.
+_TURBO_LOCAL = ("whisper-large-v3-turbo-ct2", "/c/turbo")
+_TURBO_LOCAL_LABEL = "★ ivrit-ai turbo v3 [local] — Hebrew · 1.6 GB"
+_OLD_LOCAL = ("whisper-large-v3-ct2", "/c/old")
+_OLD_LOCAL_LABEL = "ivrit-ai large-v3 [local] — Hebrew · 3.1 GB"
 
 
 class TestRefreshModelsReselection:
@@ -731,7 +734,7 @@ class TestRefreshModelsReselection:
         """
         host = _RefreshHost()
         self._refresh(host, [_OLD_LOCAL, _TURBO_LOCAL])
-        assert host.model_combo["values"][0] == _OLD_LOCAL[0]
+        assert host.model_combo["values"][0] == _OLD_LOCAL_LABEL
 
     def test_a_finished_download_keeps_the_recommended_model(self):
         """The selection held a "[hub]" label; the download makes it "[local]".
@@ -739,16 +742,16 @@ class TestRefreshModelsReselection:
         The old label is gone from the list, so a model has to be re-picked, and
         it must be the recommendation rather than whatever sorts first.
         """
-        from hebrewscribe.core.models import RECOMMENDED_MODEL
+        from hebrewscribe.core.models import KNOWN_MODELS, RECOMMENDED_MODEL
         host = _RefreshHost(selected=TURBO_HUB_LABEL)
         picked = self._refresh(host, [_OLD_LOCAL, _TURBO_LOCAL])
-        assert picked == _TURBO_LOCAL[0]
-        assert RECOMMENDED_MODEL["he"] in picked
+        assert picked == _TURBO_LOCAL_LABEL
+        assert KNOWN_MODELS[RECOMMENDED_MODEL["he"]]["friendly"] in picked
 
     def test_a_still_valid_selection_is_left_alone(self):
-        host = _RefreshHost(selected=_OLD_LOCAL[0])
+        host = _RefreshHost(selected=_OLD_LOCAL_LABEL)
         picked = self._refresh(host, [_OLD_LOCAL, _TURBO_LOCAL])
-        assert picked == _OLD_LOCAL[0]
+        assert picked == _OLD_LOCAL_LABEL
 
     def test_the_recommendation_wins_even_when_it_must_be_downloaded(self):
         """Only the retired model is cached, so the recommendation is a hub entry.

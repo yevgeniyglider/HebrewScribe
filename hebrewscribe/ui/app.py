@@ -37,9 +37,10 @@ from hebrewscribe.core.models import (
     KNOWN_MODELS, MODEL_POLICY_VERSION,
     detect_openai_cached_models,
     detect_faster_whisper_local_models,
-    dir_size_bytes, friendly_label, format_gb, model_lang, superseded_by,
+    dir_size_bytes, format_gb, model_lang, superseded_by,
     get_primary_model_cache_dir, faster_whisper_repo,
 )
+from hebrewscribe.ui.model_labels import friendly_label, parse_model_label
 from hebrewscribe.core.worker import (
     CancelledByUser, RunOptions, SelfTestResult, SELFTEST_CHECK_COUNT,
     cached_model_dir, delete_cached_model, run_selftest,
@@ -290,6 +291,9 @@ class TranscriberApp(tk.Tk):
         self._recording_locked: bool = False
 
         self.model_map: Dict[str, str] = {}
+        # Language affinity per offered label, recorded from each model's
+        # identity when the list is built — labels are never parsed for it.
+        self.model_langs: Dict[str, Optional[str]] = {}
         self.file_items: Dict[str, str] = {}
         self.file_errors: Dict[str, str] = {}  # path -> error message for failed files
         self.file_durations: Dict[str, Optional[float]] = {}  # path -> audio seconds
@@ -1504,7 +1508,7 @@ class TranscriberApp(tk.Tk):
         if not label:
             self._model_info_var.set("Model: none available for this language")
             return
-        friendly, _lang_tag, size_str = self._parse_model_label(label)
+        friendly, _lang_tag, size_str = parse_model_label(label)
         parts = [f"Model: {friendly}"]
         if size_str:
             parts.append(size_str)
@@ -1531,14 +1535,14 @@ class TranscriberApp(tk.Tk):
             # or a repository already in the model cache.
             if Path(spec).exists() or cached_model_dir(spec) is not None:
                 return True
-            friendly, _lang, size_str = self._parse_model_label(
+            friendly, _lang, size_str = parse_model_label(
                 friendly_label(spec, "hub"))
         else:
             label = self.model_var.get()
             if "[hub]" not in label:
                 return True
             spec = self.model_map.get(label, "")
-            friendly, _lang, size_str = self._parse_model_label(label)
+            friendly, _lang, size_str = parse_model_label(label)
         confirmed = self.config_data.get("download_confirmed_models", [])
         if spec in confirmed:
             return True
@@ -1692,7 +1696,7 @@ class TranscriberApp(tk.Tk):
         label = self.model_var.get()
         if not label:
             return "No model available for this language."
-        friendly, lang_tag, size_str = self._parse_model_label(label)
+        friendly, lang_tag, size_str = parse_model_label(label)
 
         # Line 1: model name + size
         model_line = friendly
@@ -3446,17 +3450,20 @@ class TranscriberApp(tk.Tk):
                     self.model_var.set(label)
                     return
 
-        # 2. Recommended model for this language
-        recommended_substr = RECOMMENDED_MODEL.get(lang, "")
-        if recommended_substr:
+        # 2. Recommended model for this language, matched by the display
+        # name its spec carries — the same name whether the model is
+        # cached or still to download.
+        rec_spec = RECOMMENDED_MODEL.get(lang, "")
+        rec_name = KNOWN_MODELS.get(rec_spec, {}).get("friendly", "")
+        if rec_name:
             for label in labels:
-                if recommended_substr in label:
+                if rec_name in label:
                     self.model_var.set(label)
                     return
 
         # 3. Any model with matching language affinity
         for label in labels:
-            if model_lang(label) == lang:
+            if self.model_langs.get(label) == lang:
                 self.model_var.set(label)
                 return
 
@@ -4575,49 +4582,58 @@ class TranscriberApp(tk.Tk):
         backend = self.backend_var.get()
         lang = self.language_var.get().strip()
         self.model_map = {}
+        self.model_langs = {}
 
-        # Phase 1: collect raw data
-        # local_raw: {friendly_name -> (label, actual_path)}
-        # hub_raw:   {friendly_name -> (label, repo)}
-        local_raw: dict[str, tuple[str, str]] = {}
-        hub_raw: dict[str, tuple[str, str]] = {}
+        # Phase 1: collect raw data. Language affinity is read off each
+        # model's identity here, while it is still in hand.
+        # local_raw: {friendly_name -> (label, actual_path, lang)}
+        # hub_raw:   {friendly_name -> (label, repo, lang)}
+        local_raw: dict[str, tuple[str, str, Optional[str]]] = {}
+        hub_raw: dict[str, tuple[str, str, Optional[str]]] = {}
 
         if backend == "openai-whisper":
             cached = detect_openai_cached_models()
             for model in cached:
                 label = friendly_label(model, "local")
-                local_raw[model] = (label, model)
+                local_raw[model] = (label, model, model_lang(model))
             for model in OPENAI_MODELS:
                 if model not in cached:
                     label = friendly_label(model, "hub")
-                    hub_raw[model] = (label, model)
+                    hub_raw[model] = (label, model, model_lang(model))
         else:
             extra_roots = self.config_data.get("extra_model_roots", [])
-            local_models = detect_faster_whisper_local_models(extra_roots)
-            for label, actual in local_models:
-                # Extract a dedup key from the label's friendly name
-                friendly, _, _ = self._parse_model_label(label)
-                local_raw[friendly] = (label, actual)
+            local_models = [
+                (friendly_label(name, "local", path), name, path)
+                for name, path in
+                detect_faster_whisper_local_models(extra_roots)
+            ]
+            local_models.sort(key=lambda x: x[0].lower())
+            for label, name, actual in local_models:
+                # The dedup key is the display name the label leads with
+                friendly, _, _ = parse_model_label(label)
+                local_raw[friendly] = (label, actual, model_lang(name))
             for repo in FASTER_WHISPER_MODELS:
                 label = friendly_label(repo, "hub")
-                friendly, _, _ = self._parse_model_label(label)
+                friendly, _, _ = parse_model_label(label)
                 # Only add hub entry if not already local
                 if friendly not in local_raw:
-                    hub_raw[friendly] = (label, repo)
+                    hub_raw[friendly] = (label, repo, model_lang(repo))
 
         # Phase 2: build deduplicated entry list
         # Each entry: (label, source) where source is "local" or "hub"
         entries: list[tuple[str, str]] = []
-        for _key, (label, actual) in local_raw.items():
+        for _key, (label, actual, mlang) in local_raw.items():
             self.model_map[label] = actual
+            self.model_langs[label] = mlang
             entries.append((label, "local"))
-        for _key, (label, repo) in hub_raw.items():
+        for _key, (label, repo, mlang) in hub_raw.items():
             self.model_map[label] = repo
+            self.model_langs[label] = mlang
             entries.append((label, "hub"))
 
         # Sort: language-matching first, then multilingual, then others
         def _lang_sort_key(entry: tuple) -> tuple:
-            mlang = model_lang(entry[0])
+            mlang = self.model_langs.get(entry[0])
             if mlang == lang:
                 return (0, entry[0].lower())
             if mlang is None:
@@ -4639,46 +4655,15 @@ class TranscriberApp(tk.Tk):
         if all_labels:
             current = self.model_var.get()
             if current not in all_labels:
-                recommended = RECOMMENDED_MODEL.get(lang)
+                rec_spec = RECOMMENDED_MODEL.get(lang, "")
+                rec_name = KNOWN_MODELS.get(rec_spec, {}).get("friendly", "")
                 preferred = [label for label in all_labels
-                             if recommended and recommended in label]
+                             if rec_name and rec_name in label]
                 self.model_var.set(preferred[0] if preferred else all_labels[0])
         else:
             self.model_var.set("")
 
         logger.debug("Model list refreshed for backend: %s", backend)
-
-    def _parse_model_label(self, label: str) -> tuple:
-        """Extract (friendly_name, language_tag, size) from a model label.
-
-        Handles labels like:
-          "★ ivrit-ai turbo v3 [local] — Hebrew · 1.6 GB"
-          "distil-large-v3 [hub] — English · 1.5 GB"
-        Returns (friendly, lang_tag, size_str).
-        """
-        # Strip star prefix
-        text = label.lstrip("\u2605 ")
-        # Split on " — " to separate name+source from metadata
-        if " \u2014 " in text:
-            name_part, meta_part = text.split(" \u2014 ", 1)
-        else:
-            name_part = text
-            meta_part = ""
-
-        # Remove [local], [hub], [cached], [download] tags from name
-        friendly = re.sub(r"\s*\[(local|hub|cached|download)\]\s*", " ", name_part).strip()
-
-        # Parse metadata: "Hebrew · 3.1 GB" or "Multilingual"
-        lang_tag = "Multilingual"
-        size_str = ""
-        if meta_part:
-            parts = [p.strip() for p in meta_part.split("\u00b7")]
-            if parts:
-                lang_tag = parts[0]
-            if len(parts) > 1:
-                size_str = parts[1]
-
-        return friendly, lang_tag, size_str
 
     def choose_output_dir(self) -> None:
         initial = self.output_dir_var.get() or str(Path.home())

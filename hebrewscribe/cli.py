@@ -18,9 +18,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from hebrewscribe.core.models import (
-    FASTER_WHISPER_MODELS, KNOWN_MODELS, RECOMMENDED_MODEL,
-)
+from hebrewscribe.core.models import FASTER_WHISPER_MODELS, RECOMMENDED_MODEL
 from hebrewscribe.core.utils import (
     AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, OUTPUT_FORMATS, download_percent,
     setup_logging,
@@ -60,11 +58,7 @@ class _CliHost:
 
 def _default_model(language: str) -> str:
     """The repository the given language resolves to when none is named."""
-    wanted = RECOMMENDED_MODEL.get(language)
-    for repo in FASTER_WHISPER_MODELS:
-        if KNOWN_MODELS.get(repo, {}).get("friendly") == wanted:
-            return repo
-    return FASTER_WHISPER_MODELS[0]
+    return RECOMMENDED_MODEL.get(language) or FASTER_WHISPER_MODELS[0]
 
 
 def _backend_or_exit() -> str:

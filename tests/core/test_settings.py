@@ -155,18 +155,15 @@ class TestMigrateModelPolicy:
 
     def test_a_migrated_config_resolves_hebrew_to_the_current_model(self):
         """End to end: the stale label is gone, so the recommendation wins."""
-        from hebrewscribe.core.models import (FASTER_WHISPER_MODELS, KNOWN_MODELS,
-                                         RECOMMENDED_MODEL, friendly_label)
+        from hebrewscribe.core.models import (FASTER_WHISPER_MODELS,
+                                         RECOMMENDED_MODEL)
         config = {"last_model_he": "★ ivrit-ai large-v3 [local] — Hebrew · 3.1 GB"}
         self._migrate(config)
         assert config.get("last_model_he", "") == ""
         # What _on_language_changed falls through to: the recommendation, which
         # must name a model the app actually offers.
-        labels = [friendly_label(repo, "hub") for repo in FASTER_WHISPER_MODELS]
-        picked = [lbl for lbl in labels if RECOMMENDED_MODEL["he"] in lbl]
-        assert len(picked) == 1
-        assert KNOWN_MODELS["ivrit-ai/whisper-large-v3-turbo-ct2"][
-            "friendly"] in picked[0]
+        assert RECOMMENDED_MODEL["he"] == "ivrit-ai/whisper-large-v3-turbo-ct2"
+        assert RECOMMENDED_MODEL["he"] in FASTER_WHISPER_MODELS
 
 
 class TestLabelToSpecMigration:
@@ -176,8 +173,7 @@ class TestLabelToSpecMigration:
         return migrate_model_policy(config)
 
     def test_a_hub_label_becomes_its_repository_id(self):
-        from hebrewscribe.core.models import friendly_label
-        label = friendly_label("Systran/faster-distil-whisper-large-v3", "hub")
+        label = "★ distil-large-v3 [hub] — English · 1.5 GB"
         config = {"model_policy_version": 1, "last_model_en": label}
         assert self._migrate(config) is True
         assert config["last_model_en"] == "Systran/faster-distil-whisper-large-v3"
@@ -201,13 +197,49 @@ class TestLabelToSpecMigration:
         (model_dir / "config.json").write_text("{}", encoding="utf-8")
         from hebrewscribe.core.models import detect_faster_whisper_local_models
         detected = dict(detect_faster_whisper_local_models([str(tmp_path)]))
-        label = next((l for l in detected if "my-custom-model" in l), None)
-        assert label, detected
+        assert "my-custom-model" in detected
         config = {"model_policy_version": 1,
                   "extra_model_roots": [str(tmp_path)],
-                  "last_model_he": label}
+                  "last_model_he": "my-custom-model [local] — Multilingual"}
         assert self._migrate(config) is True
-        assert config["last_model_he"] == detected[label]
+        assert config["last_model_he"] == detected["my-custom-model"]
+
+    def test_a_folder_named_like_a_curated_model_converts_to_its_path(
+            self, tmp_path):
+        """The folder's own name borrows a curated display name; its stored
+        label was composed by the fallback grammar, unstarred, so it must
+        convert to the folder's path — not collide with the curated entry."""
+        model_dir = tmp_path / "distil-large-v3"
+        model_dir.mkdir()
+        (model_dir / "model.bin").write_bytes(b"x" * 1024)
+        (model_dir / "config.json").write_text("{}", encoding="utf-8")
+        from hebrewscribe.core.models import detect_faster_whisper_local_models
+        detected = dict(detect_faster_whisper_local_models([str(tmp_path)]))
+        assert "distil-large-v3" in detected
+        config = {"model_policy_version": 1,
+                  "extra_model_roots": [str(tmp_path)],
+                  "last_model_en": "distil-large-v3 [local] — English · 1.5 GB"}
+        assert self._migrate(config) is True
+        assert config["last_model_en"] == detected["distil-large-v3"]
+
+    def test_two_copies_composing_one_label_keep_scan_precedence(
+            self, tmp_path, monkeypatch):
+        """Two folders holding the same model compose the same stored
+        label; the first one detection meets is what the label converts
+        to, as it always has."""
+        monkeypatch.setattr("hebrewscribe.core.models.get_cache_dirs", lambda: [])
+        first = tmp_path / "a" / "whisper-large-v3-ct2"
+        second = tmp_path / "b" / "whisper-large-v3-ct2"
+        for d in (first, second):
+            d.mkdir(parents=True)
+            (d / "model.bin").write_bytes(b"x" * 1024)
+            (d / "config.json").write_text("{}", encoding="utf-8")
+        config = {"model_policy_version": 1,
+                  "extra_model_roots": [str(tmp_path / "a"),
+                                        str(tmp_path / "b")],
+                  "last_model_he": "ivrit-ai large-v3 [local] — Hebrew · 3.1 GB"}
+        assert self._migrate(config) is True
+        assert config["last_model_he"] == str(first.resolve())
 
     def test_an_unresolvable_label_is_left_in_place(self):
         """The selection ladder falls through to the recommendation for a
@@ -236,3 +268,43 @@ class TestLabelToSpecMigration:
         assert "last_model_he" not in config       # governed: cleared
         assert config["last_model_ru"] == "large"  # openai: converted
         assert config["model_policy_version"] == 2
+
+
+class TestLegacyLabelGrammar:
+    """The migration's frozen replica of the pre-2.4 label grammar.
+
+    These are the strings earlier versions wrote to the config, pinned as
+    literals: if a display table ever drifts under the replica, this fails
+    and the migration keeps recognising what installs actually stored.
+    """
+
+    def test_the_curated_labels_match_what_was_stored(self):
+        from hebrewscribe.core.settings import _legacy_label
+        assert _legacy_label("ivrit-ai/whisper-large-v3-turbo-ct2", "local") \
+            == "★ ivrit-ai turbo v3 [local] — Hebrew · 1.6 GB"
+        assert _legacy_label("Systran/faster-distil-whisper-large-v3", "hub") \
+            == "★ distil-large-v3 [hub] — English · 1.5 GB"
+        assert _legacy_label("Systran/faster-whisper-large-v3", "hub") \
+            == "★ whisper large-v3 [hub] — Multilingual · 3.1 GB"
+
+    def test_an_openai_name_and_a_detected_folder(self):
+        from hebrewscribe.core.settings import _legacy_label
+        assert _legacy_label("large", "local") \
+            == "large [local] — Multilingual · 3.1 GB"
+        assert _legacy_label("my-custom-model", "local") \
+            == "my-custom-model [local] — Multilingual"
+
+    def test_a_folder_named_like_a_curated_model_was_never_starred(self):
+        """The old grammar starred only known models, so a folder whose
+        own name matches a starred display name was stored plain."""
+        from hebrewscribe.core.settings import _legacy_label
+        assert _legacy_label("distil-large-v3", "local") \
+            == "distil-large-v3 [local] — English · 1.5 GB"
+
+    def test_a_measured_size_joins_a_folder_the_table_does_not_know(
+            self, monkeypatch):
+        from hebrewscribe.core import models
+        from hebrewscribe.core.settings import _legacy_label
+        monkeypatch.setattr(models, "dir_size_gb", lambda p: "2.0 GB")
+        assert _legacy_label("my-custom-model", "local", "/models/x") \
+            == "my-custom-model [local] — Multilingual · 2.0 GB"

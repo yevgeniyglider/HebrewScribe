@@ -10,9 +10,9 @@ from unittest.mock import patch
 from tests.helpers import NEEDS_SYMLINKS, SYMLINKS_AVAILABLE
 
 from hebrewscribe.core.models import (
-    _dir_size_gb, _looks_like_ct2_model_dir, detect_openai_cached_models,
-    detect_faster_whisper_local_models, dir_size_bytes, format_gb,
-    friendly_label, get_cache_dirs, model_lang, superseded_by,
+    _looks_like_ct2_model_dir, detect_openai_cached_models,
+    detect_faster_whisper_local_models, dir_size_bytes, dir_size_gb,
+    format_gb, get_cache_dirs, model_lang, superseded_by,
     FASTER_WHISPER_MODELS, KNOWN_MODELS, MODEL_SIZES, RECOMMENDED_MODEL,
     SUPERSEDED_MODELS, faster_whisper_repo, OPENAI_MODELS,
 )
@@ -29,13 +29,12 @@ class TestHebrewModelPolicy(unittest.TestCase):
         self.assertIn(HEBREW_MODEL, FASTER_WHISPER_MODELS)
 
     def test_repo_id_and_directory_name_agree(self):
-        """A hub download and a hand-placed directory must look the same."""
+        """A hub download and a hand-placed directory must answer the same."""
         for raw in (HEBREW_MODEL, "whisper-large-v3-turbo-ct2"):
-            label = friendly_label(raw, "local")
-            self.assertIn("ivrit-ai turbo v3", label, raw)
-            self.assertIn("Hebrew", label, raw)
-            self.assertIn("1.6 GB", label, raw)
-            self.assertEqual(model_lang(label), "he", raw)
+            self.assertEqual(KNOWN_MODELS[raw]["friendly"],
+                             "ivrit-ai turbo v3", raw)
+            self.assertEqual(model_lang(raw), "he", raw)
+        self.assertEqual(MODEL_SIZES["ivrit-ai turbo v3"], "1.6 GB")
 
     def test_superseded_model_is_not_offered(self):
         for old in SUPERSEDED_MODELS:
@@ -47,7 +46,6 @@ class TestHebrewModelPolicy(unittest.TestCase):
             self.assertIn(old, KNOWN_MODELS, old)
             friendly = KNOWN_MODELS[old]["friendly"]
             self.assertIn(friendly, MODEL_SIZES, old)
-            self.assertIn(friendly, friendly_label(old, "local"), old)
 
     def test_superseded_models_point_at_an_offered_replacement(self):
         for old, new in SUPERSEDED_MODELS.items():
@@ -60,13 +58,13 @@ class TestHebrewModelPolicy(unittest.TestCase):
 
     def test_every_recommendation_resolves_to_an_offered_model(self):
         """Stops the offer list and the recommendation drifting apart."""
-        offered = {KNOWN_MODELS[repo]["friendly"]
-                   for repo in FASTER_WHISPER_MODELS if repo in KNOWN_MODELS}
-        for lang, friendly in RECOMMENDED_MODEL.items():
-            self.assertIn(friendly, offered, lang)
+        for lang, spec in RECOMMENDED_MODEL.items():
+            self.assertIn(spec, FASTER_WHISPER_MODELS, lang)
+            self.assertIn(spec, KNOWN_MODELS, lang)
 
     def test_no_friendly_name_contains_another(self):
-        """RECOMMENDED_MODEL and model_lang() match names as substrings.
+        """The model list matches names as substrings of a rendered label
+        when it deduplicates entries and re-picks a selection.
 
         An overlapping pair would make the answer depend on dict order, so the
         names must stay mutually exclusive.
@@ -156,7 +154,7 @@ class TestSizeFormatting(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             (root / "tiny.bin").write_bytes(b"x" * 1024)
-            self.assertIsNone(_dir_size_gb(root))
+            self.assertIsNone(dir_size_gb(root))
 
 
 class TestLooksLikeCt2ModelDir(unittest.TestCase):
@@ -243,8 +241,8 @@ class TestDetectFasterWhisperLocalModels(unittest.TestCase):
             (model_dir / "model.bin").write_bytes(b"fake")
             (model_dir / "config.json").write_text("{}")
             result = detect_faster_whisper_local_models([str(model_dir)])
-            labels = [r[0] for r in result]
-            self.assertTrue(any("my-model" in label for label in labels))
+            names = [r[0] for r in result]
+            self.assertIn("my-model", names)
 
     def test_finds_model_as_child_of_root(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -254,8 +252,8 @@ class TestDetectFasterWhisperLocalModels(unittest.TestCase):
             (model_dir / "model.bin").write_bytes(b"fake")
             (model_dir / "config.json").write_text("{}")
             result = detect_faster_whisper_local_models([str(root)])
-            labels = [r[0] for r in result]
-            self.assertTrue(any("whisper-large-v3" in label for label in labels))
+            names = [r[0] for r in result]
+            self.assertIn("whisper-large-v3", names)
 
     def test_finds_huggingface_snapshot_model(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -265,9 +263,9 @@ class TestDetectFasterWhisperLocalModels(unittest.TestCase):
             (model_dir / "model.bin").write_bytes(b"fake")
             (model_dir / "config.json").write_text("{}")
             result = detect_faster_whisper_local_models([str(root)])
-            labels = [r[0] for r in result]
-            # friendly_label maps Systran/faster-whisper-large-v3 → "whisper large-v3"
-            self.assertTrue(any("whisper large-v3" in label for label in labels))
+            names = [r[0] for r in result]
+            # A hub-cached copy is identified by its repository id.
+            self.assertIn("Systran/faster-whisper-large-v3", names)
 
     def test_empty_root_returns_empty(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -290,6 +288,28 @@ class TestDetectFasterWhisperLocalModels(unittest.TestCase):
             paths = [r[1] for r in result]
             model_resolved = str(model_dir.resolve())
             self.assertEqual(paths.count(model_resolved), 1)
+
+
+class TestModelLang(unittest.TestCase):
+    """Language affinity is read off the model's identity, never a label."""
+
+    def test_a_curated_repository_id(self):
+        self.assertEqual(model_lang(HEBREW_MODEL), "he")
+
+    def test_a_directory_name_variant(self):
+        self.assertEqual(model_lang("whisper-large-v3-turbo-ct2"), "he")
+
+    def test_an_uncurated_repository_keeps_its_org_signal(self):
+        """The org segment is part of the identity: a community build
+        under a language-specific org groups with that language."""
+        self.assertEqual(model_lang("ivrit-ai/some-community-build"), "he")
+
+    def test_an_english_only_suffix(self):
+        self.assertEqual(model_lang("tiny.en"), "en")
+
+    def test_a_multilingual_model(self):
+        self.assertIsNone(model_lang("Systran/faster-whisper-large-v3"))
+        self.assertIsNone(model_lang("large"))
 
 
 class TestGetCacheDirs(unittest.TestCase):
