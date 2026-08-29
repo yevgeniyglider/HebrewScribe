@@ -55,7 +55,9 @@ def file_line(idx: int, total: int, name: str, retry: bool = False) -> str:
 def job_status_line(code: str, idx: Optional[int] = None,
                     total: Optional[int] = None, name: Optional[str] = None,
                     retry: bool = False) -> str:
-    if code == "file":
+    # The registry marks the file details optional, so a post without them
+    # degrades to the code, per this module's contract.
+    if code == "file" and name is not None:
         return file_line(idx, total, name, retry=retry)
     return _JOB_STATUS_LINES.get(code, code)
 

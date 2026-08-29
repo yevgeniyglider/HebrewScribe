@@ -58,6 +58,11 @@ class TestJobStatus:
         # RLE ... PDF + trailing LRM, exactly as bidi_name wraps names.
         assert "‫" in line and "‬" in line
 
+    def test_a_file_status_without_its_details_degrades_to_the_code(self):
+        """The registry marks the file details optional, so a post without
+        them must render something visible rather than raise."""
+        assert presenter.job_status_line("file") == "file"
+
 
 class TestRunSummary:
     def test_finished(self):
