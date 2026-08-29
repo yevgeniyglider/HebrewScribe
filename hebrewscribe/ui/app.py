@@ -277,7 +277,7 @@ class TranscriberApp(tk.Tk):
         self.event_queue: "queue.Queue[Tuple[str, dict]]" = queue.Queue()
         # The queue and the run lifecycle live in core; the session forwards
         # every worker event onto the queue above, and properties expose the
-        # pieces under the names this class has always used.
+        # pieces under the names the rest of this class reads.
         self._queue = FileQueue()
         self._session = TranscriptionSession(
             self._queue,
@@ -4248,7 +4248,7 @@ class TranscriberApp(tk.Tk):
         self._move_capability = {"top": top, "up": up,
                                  "down": down, "bottom": bottom}
 
-    # -- queue facade: the FileQueue's pieces under their historical names --
+    # -- queue facade: the FileQueue's pieces under the app's names ---------
 
     @property
     def file_paths(self) -> List[str]:
@@ -4258,7 +4258,7 @@ class TranscriberApp(tk.Tk):
     def file_status(self) -> Dict[str, str]:
         return self._queue.status
 
-    # -- session facade: the run's flags under their historical names ------
+    # -- session facade: the run's flags under the app's names --------------
 
     @property
     def worker_thread(self) -> Optional[threading.Thread]:

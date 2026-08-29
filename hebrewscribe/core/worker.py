@@ -30,7 +30,7 @@ from hebrewscribe.core.outputs import write_txt, write_srt, write_json
 
 logger = logging.getLogger("HebrewScribe")
 
-# The batch worker's signatures use the queue tier under its historical name.
+# The batch worker's signatures name the queue tier by this alias.
 WorkerHost = QueueHost
 
 

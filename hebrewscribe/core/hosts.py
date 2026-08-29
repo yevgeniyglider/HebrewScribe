@@ -79,7 +79,7 @@ def wait_if_paused(host: ProgressHost) -> float:
         host.post_event("paused")
         time.sleep(0.15)
     # Cancel can land between the last in-loop check and the resume; without
-    # this, "Cancel" pressed while paused let the worker start (and
+    # this, "Cancel" pressed while paused would let the worker start (and
     # preconvert) the next file before taking effect.
     check_for_cancel(host)
     # Posted on every call, paused or not: the GUI restarts its elapsed clock

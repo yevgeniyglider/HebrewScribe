@@ -51,7 +51,7 @@ def bidi_name(name: str) -> str:
         if 0x0590 <= o <= 0x08FF or 0xFB1D <= o <= 0xFDFF or 0xFE70 <= o <= 0xFEFF:
             # RLE … PDF, then LRM: without the trailing mark, neutrals that
             # FOLLOW the name in a larger LTR string (" (42%)" in the banner)
-            # got pulled into the RTL run and rendered scrambled.
+            # are pulled into the RTL run and render scrambled.
             return chr(0x202B) + name + chr(0x202C) + chr(0x200E)
         if (0x41 <= o <= 0x5A) or (0x61 <= o <= 0x7A) or o >= 0xC0:
             return name  # first strong character is LTR

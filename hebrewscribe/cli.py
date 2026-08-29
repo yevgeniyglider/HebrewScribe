@@ -1,6 +1,6 @@
 """The command-line entry point.
 
-With no arguments this opens the application window, exactly as before.
+With no arguments this opens the application window.
 ``hebrewscribe transcribe`` runs a batch from the terminal instead — it
 imports only the engine, so it works wherever the core's dependencies do,
 graphical session or not.

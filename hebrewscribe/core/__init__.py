@@ -2,11 +2,12 @@
 identification, output writing, and the run lifecycle.
 
 Everything under this package is headless — no module here imports tkinter or
-anything from :mod:`hebrewscribe.ui`, and a test enforces it. The names below
-are the curated surface the rest of the application builds on; importing them
-costs no engine, no numpy and no torch, so a consumer can reach the API
-before deciding what to run. (:mod:`hebrewscribe.core.recorder` is engine
-code too, but imports numpy at module scope — reach it by its own name.)
+anything from :mod:`hebrewscribe.ui`, and a test enforces it. The submodules
+are the engine's API; the names re-exported below are the quick-start set for
+embedding a run, and importing them costs no engine, no numpy and no torch,
+so a consumer can reach them before deciding what to run.
+(:mod:`hebrewscribe.core.recorder` is engine code too, but imports numpy at
+module scope — reach it by its own name.)
 """
 
 from hebrewscribe.core.events import EVENT_KINDS

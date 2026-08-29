@@ -69,7 +69,7 @@ def fake_cuda_torch(free_gb, total_gb=None):
 
 
 def install_file_queue(host, paths=(), statuses=None):
-    """Give a harness the real FileQueue under the app's historical names.
+    """Give a harness the real FileQueue under the app's attribute names.
 
     Borrowed TranscriberApp methods reach the queue as ``self._queue``; the
     aliases keep every harness assertion that reads the plain attributes

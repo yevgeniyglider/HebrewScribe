@@ -1,8 +1,8 @@
 """The presenter's strings, pinned exactly.
 
-These are the words the app has always shown; the presenter is now their
-single source. Every expectation is written out in full so a drifted word
-fails loudly rather than passing a property check.
+The presenter is the single source of the words the app shows. Every
+expectation is written out in full so a drifted word fails loudly rather
+than passing a property check.
 """
 
 from hebrewscribe.ui import presenter
