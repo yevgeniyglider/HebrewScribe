@@ -60,6 +60,19 @@ class _FakeProgress:
         return self._opts[key]
 
 
+class _FakePanel:
+    """A panel that only has to answer whether it is on screen."""
+
+    def __init__(self, mapped=False):
+        self._mapped = mapped
+
+    def winfo_manager(self):
+        return "pack" if self._mapped else ""
+
+    def pack_forget(self):
+        self._mapped = False
+
+
 class RemoveHarness:
     """Mimics the subset of TranscriberApp needed by remove_selected_files."""
 
@@ -73,6 +86,9 @@ class RemoveHarness:
         self.file_durations = {}
         self.file_errors = {}
         self.file_outputs = {}
+        # The last run's outcome, which a newly added file takes down.
+        self._result_card_edge = _FakePanel()
+        self._hide_result_card = self._result_card_edge.pack_forget
 
         # Banner
         self._banner_last_state = "idle"

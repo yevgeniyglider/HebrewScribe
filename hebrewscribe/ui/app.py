@@ -3218,10 +3218,13 @@ class TranscriberApp(tk.Tk):
             self._failure_strip_edge.pack_forget()
 
     def _hide_result_card(self) -> None:
-        """Take the outcome down — a new run has its own card."""
+        """Take the last run's outcome down."""
         for widget in (self._result_card_edge, self._failure_strip_edge):
             if widget.winfo_manager():
                 widget.pack_forget()
+
+    def _show_run_card(self) -> None:
+        """Put the running file's card back above the transcript."""
         if not self._run_card_edge.winfo_manager():
             self._run_card_edge.pack(fill="x", pady=(0, self._s(8)),
                                      before=self._detail_notebook)
@@ -5114,6 +5117,8 @@ class TranscriberApp(tk.Tk):
                 self._queue.add(f)
                 existing.add(f)
                 added += 1
+        if added and self._result_card_edge.winfo_manager():
+            self._hide_result_card()
         if new_files and added == 0:
             # Everything was a duplicate — say so visibly (the log pane may
             # not be shown yet, see add_folder).
@@ -5677,6 +5682,7 @@ class TranscriberApp(tk.Tk):
         # redraw the pass already under way.
         self._run_diarize = bool(opts.diarize)
         self._hide_result_card()
+        self._show_run_card()
         self._set_run_bar_split(self._run_diarize)
         self._run_pct_var.set("0%")
         self._speaker_progress["value"] = 0
