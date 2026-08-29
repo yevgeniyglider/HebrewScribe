@@ -66,3 +66,24 @@ def _open_path(path: Path) -> None:
         subprocess.Popen(["open", str(path)])
     else:
         subprocess.Popen(["xdg-open", str(path)])
+
+
+def reveal_path(path: Path) -> None:
+    """Open a window on the folder holding *path*, with the file selected.
+
+    Windows and macOS can highlight the file; elsewhere the folder alone is
+    what a file manager can be asked for. A file that is no longer there
+    also falls back to its folder, which is still where the user was going.
+    """
+    folder = Path(path).parent
+    if not Path(path).exists():
+        _open_path(folder)
+        return
+    if sys.platform == "win32":
+        # Explorer answers a non-zero exit code even when it opens the
+        # window, so the call is fire-and-forget.
+        subprocess.Popen(["explorer", f"/select,{path}"])
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", str(path)])
+    else:
+        _open_path(folder)

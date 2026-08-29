@@ -483,24 +483,6 @@ class TestPauseEventsAlwaysPair(unittest.TestCase):
         self.assertEqual(host.kinds, ["resumed"])
 
 
-class TestQueueColumnsFitTheirPanel(unittest.TestCase):
-    """The queue's columns are budgeted to the width the panel gives them."""
-
-    def test_the_fixed_columns_leave_the_file_column_its_minimum(self):
-        from hebrewscribe.ui.app import QUEUE_COLUMNS, QUEUE_COLUMN_BUDGET_PX
-        fixed = sum(width for key, (width, _min) in QUEUE_COLUMNS.items()
-                    if key != "file")
-        floor = QUEUE_COLUMNS["file"][1]
-        self.assertLessEqual(
-            fixed + floor, QUEUE_COLUMN_BUDGET_PX,
-            "the queue row must fit the panel at the default window size")
-
-    def test_the_file_column_is_the_only_one_that_stretches(self):
-        from hebrewscribe.ui.app import QUEUE_COLUMNS
-        self.assertIn("file", QUEUE_COLUMNS)
-        self.assertEqual(len(QUEUE_COLUMNS), 6)
-
-
 class TestQueueOverflowIsMeasuredInPixels(unittest.TestCase):
     """The horizontal scrollbar answers to hidden content, not to rounding."""
 

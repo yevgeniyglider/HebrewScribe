@@ -72,8 +72,7 @@ class RemoveHarness:
         self.worker_thread = None
         self.file_durations = {}
         self.file_errors = {}
-        self._tree_progress = {}
-        self._tree_bar_widgets = []
+        self.file_outputs = {}
 
         # Banner
         self._banner_last_state = "idle"
@@ -124,9 +123,8 @@ class RemoveHarness:
             status = self.file_status.get(path, "queued")
             ordinal = idx + 1
             item_id = self.file_tree.insert(
-                "", "end",
-                values=(ordinal, status, "", "", Path(path).name, str(Path(path))),
-                tags=(status,)
+                "", "end", text=Path(path).name,
+                values=("", status, ""), tags=(status,)
             )
             self.file_items[path] = item_id
 

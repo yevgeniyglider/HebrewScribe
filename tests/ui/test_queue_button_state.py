@@ -82,7 +82,7 @@ class QueueButtonHarness:
         for idx, p in enumerate(self.file_paths):
             item_id = self.file_tree.insert(
                 "", "end",
-                values=(idx + 1, "Queued", "", "", Path(p).name, p),
+                text=Path(p).name, values=("", "Queued", ""),
                 tags=("queued",),
             )
             self.file_items[p] = item_id

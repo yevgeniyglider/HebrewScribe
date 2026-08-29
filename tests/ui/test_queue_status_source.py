@@ -31,6 +31,8 @@ class StatusHarness:
     _is_queued = TranscriberApp._is_queued
     _is_movable_index = TranscriberApp._is_movable_index
     _retryable_paths = TranscriberApp._retryable_paths
+    _row_cells = TranscriberApp._row_cells
+    _transcript_cell = TranscriberApp._transcript_cell
     _status_tag = staticmethod(TranscriberApp._status_tag)
     set_tree_row = TranscriberApp.set_tree_row
     refresh_file_tree = TranscriberApp.refresh_file_tree
@@ -41,15 +43,14 @@ class StatusHarness:
         self.file_tree = MockTreeview()
         self.file_durations = {}
         self.file_errors = {}
-        self._tree_progress = {}
+        self.file_outputs = {}
         self._build_tree(cell_statuses or {})
 
     def _build_tree(self, cell_statuses):
         for idx, path in enumerate(self.file_paths):
             shown = presenter.status_text(cell_statuses.get(path, QUEUED))
             item_id = self.file_tree.insert(
-                "", "end",
-                values=(idx + 1, shown, "", "", Path(path).name, path))
+                "", "end", text=Path(path).name, values=("", shown, ""))
             self.file_items[path] = item_id
 
     def cell_status(self, path):
@@ -59,9 +60,6 @@ class StatusHarness:
 
     def _tree_file_display(self, name):
         return name
-
-    def _redraw_tree_progress(self):
-        pass
 
     def _update_empty_state(self):
         pass
@@ -145,7 +143,7 @@ class TestSetTreeRowRecordsTheStatus(unittest.TestCase):
     def test_a_row_written_without_a_status_keeps_the_queue_s_own(self):
         h = StatusHarness(["a.wav"], statuses={"a.wav": RUNNING},
                           cell_statuses={"a.wav": QUEUED})
-        h.set_tree_row("a.wav", progress_text="12%")
+        h.set_tree_row("a.wav")
         self.assertEqual(h.file_status["a.wav"], RUNNING)
         self.assertEqual(h.cell_status("a.wav"),
                          presenter.status_text(RUNNING))

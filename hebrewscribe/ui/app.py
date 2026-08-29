@@ -22,7 +22,7 @@ from hebrewscribe.core.utils import (
     format_hms, get_log_dir, setup_logging,
 )
 from hebrewscribe.ui.format import (
-    LANGUAGE_DISPLAY, SYSTEM_FONT, _open_path, bidi_name,
+    LANGUAGE_DISPLAY, SYSTEM_FONT, _open_path, bidi_name, reveal_path,
 )
 from hebrewscribe.core.events import EVENT_KINDS
 from hebrewscribe.core.outputs import clear_temp_file, write_atomic
@@ -84,16 +84,20 @@ logger = logging.getLogger(APP_TITLE)
 # ---------------------------------------------------------------------------
 
 # Width and minimum width of each queue column, in pixels at 100% DPI; every
-# value is scaled for the display. "file" is the sole stretch column, so it
-# takes whatever the panel has left over and the rest form a fixed budget.
+# value is scaled for the display. "#0" is the tree column, which is what
+# lets a row carry a file-type icon beside its name, and it is the sole
+# stretch column: it takes whatever the panel has left over, and the rest
+# form a fixed budget.
 QUEUE_COLUMNS = {
-    "ordinal": (32, 28),
-    "status": (72, 64),
-    "progress": (150, 84),
-    "duration": (64, 64),
-    "file": (220, 100),
-    "path": (240, 100),
+    "#0": (232, 120),
+    "length": (80, 60),
+    "status": (120, 100),
+    "transcript": (80, 70),
 }
+
+# Where the Transcript column lands in a click. A ttk.Treeview cannot host a
+# widget, so the column's offer is text and the click is placed by column.
+TRANSCRIPT_COLUMN = "#3"
 
 # What the panel gives the queue at the default window size: 716 px at the
 # 60/40 sash and 100% DPI, of which 4 px goes to the treeview's own border.
@@ -300,6 +304,9 @@ class TranscriberApp(tk.Tk):
         self.model_langs: Dict[str, Optional[str]] = {}
         self.file_items: Dict[str, str] = {}
         self.file_errors: Dict[str, str] = {}  # path -> error message for failed files
+        # path -> the transcripts the run wrote for it, in the order they
+        # were written; what the row's "Show" reveals.
+        self.file_outputs: Dict[str, List[str]] = {}
         self.file_durations: Dict[str, Optional[float]] = {}  # path -> audio seconds
         self._file_wall_starts: Dict[str, float] = {}  # path -> wall-clock start of transcription
         # Paused seconds already accumulated when each file started, so a pause
@@ -951,8 +958,8 @@ class TranscriberApp(tk.Tk):
 
         self.file_tree = ttk.Treeview(
             tree_container,
-            columns=("ordinal", "status", "progress", "duration", "file", "path"),
-            show="headings",
+            columns=("length", "status", "transcript"),
+            show="tree headings",
             selectmode="extended",
             height=16,
         )
@@ -975,25 +982,21 @@ class TranscriberApp(tk.Tk):
 
         # Headings anchored to match their cells; fixed-vocabulary columns
         # sized to content with stretch=False so shrinkage never shears
-        # "Running" into "Runnin(" — File is the sole stretch column.
-        self.file_tree.heading("ordinal", text="#")
+        # "Transcribing" into "Transcribin(" — File is the sole stretch column.
+        self.file_tree.heading("#0", text="File", anchor="w")
+        self.file_tree.heading("length", text="Length", anchor="e")
         self.file_tree.heading("status", text="Status", anchor="w")
-        self.file_tree.heading("progress", text="Progress", anchor="w")
-        self.file_tree.heading("duration", text="Duration", anchor="e")
-        self.file_tree.heading("file", text="File", anchor="w")
-        self.file_tree.heading("path", text="Path", anchor="w")
+        self.file_tree.heading("transcript", text="Transcript", anchor="w")
         _s = self._s
 
         def _column(key, **kwargs):
             width, minwidth = QUEUE_COLUMNS[key]
             self.file_tree.column(key, width=_s(width), minwidth=_s(minwidth), **kwargs)
 
-        _column("ordinal", anchor="center", stretch=False)
+        _column("#0", anchor="w", stretch=True)
+        _column("length", anchor="e", stretch=False)
         _column("status", anchor="w", stretch=False)
-        _column("progress", anchor="w", stretch=False)
-        _column("duration", anchor="e", stretch=False)
-        _column("file", anchor="w", stretch=True)
-        _column("path", anchor="w", stretch=False)
+        _column("transcript", anchor="w", stretch=False)
 
         # State colors + alternating row backgrounds
         self.file_tree.tag_configure("queued", foreground=self.CLR_IDLE_FG)
@@ -1015,22 +1018,13 @@ class TranscriberApp(tk.Tk):
         tree_container.rowconfigure(0, weight=1)
         tree_container.columnconfigure(1, weight=1)
 
-        # Progress bar overlays drawn as tk.Frame widgets placed on the treeview.
-        # Each visible row with progress gets a thin bar widget at the bottom of its
-        # "progress" column cell. Bars are children of the treeview (scroll with it)
-        # and are non-interactive (no event bindings).
-        self._tree_progress: Dict[str, tuple] = {}  # item_id -> (percent, status)
-        self._tree_bar_widgets: list = []  # list of placed Frame widgets (reused/recycled)
-        # Redraw on scroll and resize
         def _on_tree_scroll(first, last):
             sync_queue_scrollbar(tree_vsb, first, last,
                                  self.file_tree.winfo_height(),
                                  has_rows=bool(self.file_paths))
-            self._redraw_tree_progress()
         self.file_tree.configure(yscrollcommand=_on_tree_scroll)
 
         def _on_tree_resize(_e=None):
-            self._redraw_tree_progress()
             self._reelide_tree_names()
             # The panel narrows when a run starts and widens when it ends;
             # neither moves the view, so neither fires a scroll command.
@@ -1097,6 +1091,9 @@ class TranscriberApp(tk.Tk):
             # Activity tree's darwin binding).
             self.file_tree.bind("<Button-2>", self._on_tree_right_click)
         self.file_tree.bind("<Double-1>", self._on_tree_double_click)
+        # The Transcript column's offer is text, so the click is placed by
+        # column rather than delivered by a widget the row cannot host.
+        self.file_tree.bind("<Button-1>", self._on_tree_click, add="+")
 
         # Keyboard shortcuts for reorder
         self.bind("<Alt-Home>", lambda e: self._move_selection_top())
@@ -1113,9 +1110,12 @@ class TranscriberApp(tk.Tk):
         # Flash tag for reorder feedback
         self.file_tree.tag_configure("flash", background=C.HIGHLIGHT_FLASH)
 
-        # Row hover highlight
+        # Row hover highlight, and the tip naming the hovered file's folder —
+        # one tooltip over the whole list, re-aimed as the row under the
+        # pointer changes.
         self._hover_row_id: Optional[str] = None
         self.file_tree.tag_configure("hover", background=C.HIGHLIGHT_HOVER)
+        self._row_tip = ToolTip(self.file_tree, self._hovered_row_path)
         self.file_tree.bind("<Motion>", self._on_tree_hover)
         self.file_tree.bind("<Leave>", self._on_tree_leave)
 
@@ -3954,6 +3954,15 @@ class TranscriberApp(tk.Tk):
             messagebox.showerror(f"Error: {bidi_name(Path(path_str).name)}",
                                  self.file_errors[path_str], parent=self)
 
+    def _hovered_row_path(self) -> str:
+        """The full path of the row under the pointer, for its tooltip."""
+        if not self._hover_row_id:
+            return ""
+        for path_str, item_id in self.file_items.items():
+            if item_id == self._hover_row_id:
+                return path_str
+        return ""
+
     def _on_tree_hover(self, event) -> None:
         """Highlight the row under cursor with a subtle tint."""
         row_id = self.file_tree.identify_row(event.y)
@@ -3970,6 +3979,8 @@ class TranscriberApp(tk.Tk):
             tags = self.file_tree.item(row_id, "tags")
             if "hover" not in tags:
                 self.file_tree.item(row_id, tags=tags + ("hover",))
+        # The row changed, so the tip's text has: start its delay again.
+        self._row_tip._schedule()
 
     def _on_tree_leave(self, event) -> None:
         """Remove hover highlight when cursor leaves the tree."""
@@ -3978,6 +3989,7 @@ class TranscriberApp(tk.Tk):
             new_tags = tuple(t for t in tags if t != "hover")
             self.file_tree.item(self._hover_row_id, tags=new_tags)
         self._hover_row_id = None
+        self._row_tip._cancel()
 
     def _retryable_paths(self) -> List[str]:
         """The queued files a retry would run again — failed and cancelled."""
@@ -4727,9 +4739,8 @@ class TranscriberApp(tk.Tk):
             # Normalize path separators so file_paths always uses OS-native
             # format.  tkinter's filedialog on Windows returns forward-slash
             # paths (C:/…) while Path(...) normalises to backslashes (C:\…).
-            # Without normalisation, treeview values[5] (which stores
-            # str(Path(…))) would differ from file_paths entries, breaking
-            # remove_selected_files, error lookups, etc.
+            # One spelling per file is what keeps the queue, the row map, the
+            # durations and the errors all keyed alike.
             f = str(Path(f))
             if f not in existing:
                 self._queue.add(f)
@@ -4785,6 +4796,19 @@ class TranscriberApp(tk.Tk):
         """
         return status if status in STATUS_CODES else QUEUED
 
+    def _transcript_cell(self, path_str: str, status: str) -> str:
+        """What *path_str*'s Transcript column offers."""
+        return presenter.transcript_action(
+            status, has_outputs=bool(self.file_outputs.get(path_str)))
+
+    def _row_cells(self, path_str: str) -> tuple:
+        """One row's three value cells, each from the state that owns it: the
+        probed duration, the queue's status, and the file's transcripts."""
+        status = self.file_status.get(path_str, QUEUED)
+        return (format_hms(self.file_durations.get(path_str)),
+                presenter.status_text(status),
+                self._transcript_cell(path_str, status))
+
     def _tree_file_display(self, name: str) -> str:
         """Elide a filename to the File column and give RTL names a proper
         bidi base — Treeview hard-clips mid-glyph and scrambles mixed
@@ -4794,7 +4818,7 @@ class TranscriberApp(tk.Tk):
     def _elide_middle(self, name: str) -> str:
         """Middle-ellipsize a filename to fit the current File column width."""
         try:
-            width = int(self.file_tree.column("file", "width")) - self._s(14)
+            width = int(self.file_tree.column("#0", "width")) - self._s(28)
             if width <= 40:
                 return name
             if not hasattr(self, "_tree_font"):
@@ -4823,67 +4847,41 @@ class TranscriberApp(tk.Tk):
             for path_str, item_id in self.file_items.items():
                 if not self.file_tree.exists(item_id):
                     continue
-                vals = list(self.file_tree.item(item_id, "values"))
                 disp = self._tree_file_display(Path(path_str).name)
-                if len(vals) >= 5 and vals[4] != disp:
-                    vals[4] = disp
-                    self.file_tree.item(item_id, values=tuple(vals))
+                if self.file_tree.item(item_id, "text") != disp:
+                    self.file_tree.item(item_id, text=disp)
         except Exception:
             logger.debug("Tree name re-elision failed", exc_info=True)
 
     def refresh_file_tree(self) -> None:
-        """Rebuild every row from the state that owns it.
-
-        The status comes from the queue and the length from the probed
-        durations; only the estimate text is the row's own, so it is the one
-        thing carried across from the cells.
-        """
-        old_estimate = {}
-        old_progress = {}
-        for path_str, item_id in self.file_items.items():
-            if item_id in self._tree_progress:
-                old_progress[path_str] = self._tree_progress[item_id]
-            if self.file_tree.exists(item_id):
-                values = self.file_tree.item(item_id, "values")
-                if len(values) > 2:
-                    old_estimate[path_str] = values[2]
-        self._tree_progress.clear()
+        """Rebuild every row from the state that owns it."""
         for item in self.file_tree.get_children():
             self.file_tree.delete(item)
         self.file_items = {}
         statuses = self.file_status
         for idx, path_str in enumerate(self.file_paths):
-            p = Path(path_str)
             status = statuses.get(path_str, QUEUED)
-            progress = old_estimate.get(path_str, "")
-            duration_str = format_hms(self.file_durations.get(path_str))
             tag = self._status_tag(status)
             # alternating row stripe
             tags = (tag, "stripe") if idx % 2 == 1 else (tag,)
-            ordinal = idx + 1
             item_id = self.file_tree.insert(
                 "", "end",
-                values=(ordinal, presenter.status_text(status), progress,
-                        duration_str, self._tree_file_display(p.name), str(p)),
+                text=self._tree_file_display(Path(path_str).name),
+                values=self._row_cells(path_str),
                 tags=tags)
             self.file_items[path_str] = item_id
-            # Restore progress data
-            if path_str in old_progress:
-                self._tree_progress[item_id] = old_progress[path_str]
         self._update_empty_state()
-        self._redraw_tree_progress()
         # Rows changed: emptying the queue moves no view fraction, so the
         # bars have to be asked again rather than waiting for a scroll.
         self.sync_queue_bars()
 
-    def set_tree_row(self, path_str: str, status: Optional[str] = None,
-                     progress_text: Optional[str] = None, duration_text: Optional[str] = None,
-                     progress_pct: Optional[float] = None) -> None:
+    def set_tree_row(self, path_str: str, status: Optional[str] = None) -> None:
         """Record a row's new state and redraw it.
 
-        A status goes to the queue, which is what the run reads, and the cell
-        is written from there — so the row can never carry a status the
-        scheduler has not been told about.
+        A status goes to the queue, which is what the run reads, and the
+        cells are composed from there — so the row can never carry a status
+        the scheduler has not been told about. Called with no status, the
+        row is simply redrawn from state that has moved on its own.
         """
         item_id = self.file_items.get(path_str)
         if not item_id or not self.file_tree.exists(item_id):
@@ -4891,86 +4889,37 @@ class TranscriberApp(tk.Tk):
         if status is not None:
             self._queue.set_status(path_str, status)
         current = self.file_status.get(path_str, QUEUED)
-        values = list(self.file_tree.item(item_id, "values"))
-        values[1] = presenter.status_text(current)
-        if progress_text is not None:
-            values[2] = progress_text
-        if duration_text is not None:
-            values[3] = duration_text
-        self.file_tree.item(item_id, values=tuple(values),
+        self.file_tree.item(item_id, values=self._row_cells(path_str),
                             tags=(self._status_tag(current),))
-        # Track progress percent for canvas bar overlay
-        if progress_pct is not None:
-            self._tree_progress[item_id] = (progress_pct, current)
-        elif status == DONE:
-            self._tree_progress[item_id] = (100.0, DONE)
-        elif status in (FAILED, CANCELLED):
-            self._tree_progress.pop(item_id, None)
-        self._redraw_tree_progress()
 
-    def _redraw_tree_progress(self) -> None:
-        """Redraw progress bar widgets for all visible treeview rows.
-
-        Places a thin tk.Frame at the bottom of each row's "progress" column cell.
-        Color: blue for running, green for done.
-        Frames are children of file_tree so they scroll with it automatically.
-        """
-        # Hide all existing bar widgets
-        for w in self._tree_bar_widgets:
-            w.place_forget()
-
-        if not self._tree_progress or not self.file_paths:
+    def _on_tree_click(self, event) -> None:
+        """A click in the Transcript column acts on the row it landed on."""
+        if self.file_tree.identify_column(event.x) != TRANSCRIPT_COLUMN:
             return
+        row_id = self.file_tree.identify_row(event.y)
+        if not row_id:
+            return
+        item_to_path = {v: k for k, v in self.file_items.items()}
+        path_str = item_to_path.get(row_id)
+        if path_str:
+            self._show_transcripts(path_str)
 
-        BAR_HEIGHT = self._s(3)
-        BAR_YPAD = self._s(2)
-
-        color_map = {
-            RUNNING: self.CLR_RUNNING_ACCENT,
-            DONE: self.CLR_SUCCESS_FG,
-        }
-        bg_color = C.BORDER_LIGHT
-
-        widget_idx = 0
-        for item_id, (pct, status) in self._tree_progress.items():
-            if not self.file_tree.exists(item_id):
-                continue
-            try:
-                bbox = self.file_tree.bbox(item_id, column="progress")
-            except Exception:
-                continue
-            if not bbox:
-                continue  # row not visible
-            x, y, w, h = bbox
-            if w < 8 or h < 4:
-                continue
-
-            bar_y = y + h - BAR_HEIGHT - BAR_YPAD
-            track_x = x + 4
-            track_w = w - 8
-            fill_w = max(0, int(track_w * min(100.0, max(0.0, pct)) / 100.0))
-
-            # Ensure we have enough recycled widgets (track + fill = 2 per row)
-            while len(self._tree_bar_widgets) < widget_idx + 2:
-                f = tk.Frame(self.file_tree, height=BAR_HEIGHT, borderwidth=0,
-                             highlightthickness=0)
-                self._tree_bar_widgets.append(f)
-
-            # Track (grey background)
-            track = self._tree_bar_widgets[widget_idx]
-            track.configure(background=bg_color)
-            track.place(x=track_x, y=bar_y, width=track_w, height=BAR_HEIGHT)
-            widget_idx += 1
-
-            # Fill (colored portion)
-            fill = self._tree_bar_widgets[widget_idx]
-            if fill_w > 0:
-                fill_color = color_map.get(status, self.CLR_RUNNING_ACCENT)
-                fill.configure(background=fill_color)
-                fill.place(x=track_x, y=bar_y, width=fill_w, height=BAR_HEIGHT)
-            else:
-                fill.place_forget()
-            widget_idx += 1
+    def _show_transcripts(self, path_str: str) -> None:
+        """Show one file's transcripts in the folder they were written to."""
+        written = self.file_outputs.get(path_str)
+        if not written:
+            return
+        target = Path(written[0])
+        try:
+            reveal_path(target)
+        except Exception:
+            logger.debug("Could not show %s", target, exc_info=True)
+            messagebox.showerror(
+                "Could not show the transcripts",
+                "HebrewScribe could not hand this folder to the file "
+                "manager. The transcripts are here:\n\n"
+                f"{target.parent}",
+                parent=self)
 
     def remove_selected_files(self) -> None:
         selected = self.file_tree.selection()
@@ -4999,6 +4948,7 @@ class TranscriberApp(tk.Tk):
         # on screen after a later run in which nothing failed.
         for path_str in selected_paths:
             self.file_errors.pop(path_str, None)
+            self.file_outputs.pop(path_str, None)
         # The bar is driven by file_errors, which may have just emptied.
         if not self._run_active():
             self._show_done_controls(bool(self.file_errors))
@@ -5030,8 +4980,8 @@ class TranscriberApp(tk.Tk):
                 return
         self._queue.clear()
         self.file_errors.clear()
+        self.file_outputs.clear()
         self.file_durations.clear()
-        self._tree_progress.clear()
         # The "Retry failed" bar is driven by file_errors, which we just
         # emptied; leaving it up gave an enabled button whose only reply was
         # "No failed or cancelled files in the queue."
@@ -5301,7 +5251,7 @@ class TranscriberApp(tk.Tk):
         changed = False
         for path_str in list(self.file_paths):
             if statuses.get(path_str, QUEUED) in wanted:
-                self.set_tree_row(path_str, status=QUEUED, progress_text="")
+                self.set_tree_row(path_str, status=QUEUED)
                 self.file_errors.pop(path_str, None)
                 changed = True
         if changed:
@@ -5378,8 +5328,6 @@ class TranscriberApp(tk.Tk):
             self._reset_preview()
             # Auto-switch to preview tab when transcription starts
             self._detail_notebook.select(0)
-            self._tree_progress.clear()
-            self._redraw_tree_progress()
             # Structured log: new run
             self._log_run_id += 1
             self._log_current_phase = "setup"
@@ -6109,7 +6057,6 @@ class TranscriberApp(tk.Tk):
         if wall_elapsed < 10.0 or audio_done < 3.0:
             self._last_batch_speed = None
             self._last_batch_eta_s = None
-            self._clear_queued_estimates()
             return
         batch_speed = audio_done / wall_elapsed  # audio-sec per wall-sec
         self._last_batch_speed = batch_speed
@@ -6118,39 +6065,6 @@ class TranscriberApp(tk.Tk):
             self._last_batch_eta_s = remaining_audio / batch_speed
         else:
             self._last_batch_eta_s = None
-        # Update per-file estimates for queued files
-        self._update_queued_estimates(batch_speed)
-
-    def _row_estimate(self, path_str: str) -> str:
-        """The estimate text a queued row currently shows, if any."""
-        item_id = self.file_items.get(path_str)
-        if not item_id or not self.file_tree.exists(item_id):
-            return ""
-        values = self.file_tree.item(item_id, "values")
-        return values[2] if len(values) > 2 else ""
-
-    def _clear_queued_estimates(self) -> None:
-        """Blank any stale estimate text on still-queued rows."""
-        for path_str in self.file_paths:
-            if self._is_queued(path_str) and self._row_estimate(path_str):
-                self.set_tree_row(path_str, progress_text="")
-
-    def _update_queued_estimates(self, batch_speed: float) -> None:
-        """Show estimated processing time on queued rows based on current batch speed."""
-        if batch_speed <= 0:
-            return
-        for path_str in self.file_paths:
-            if not self._is_queued(path_str):
-                continue
-            dur = self.file_durations.get(path_str)
-            if dur and dur > 0:
-                est_wall = dur / batch_speed
-                # Sanity cap: a wrong number destroys trust — blank is better.
-                if est_wall > 8 * 3600:
-                    if self._row_estimate(path_str):
-                        self.set_tree_row(path_str, progress_text="")
-                    continue
-                self.set_tree_row(path_str, progress_text=f"~{format_hms(est_wall)}")
 
     def _build_completion_stats(self, wall_seconds: float, done: int, failed: int) -> str:
         """Build a one-line stats summary after batch completion.
@@ -6217,7 +6131,7 @@ class TranscriberApp(tk.Tk):
             path_str = payload["path"]
             dur = payload["duration"]
             self.file_durations[path_str] = dur
-            self.set_tree_row(path_str, duration_text=format_hms(dur))
+            self.set_tree_row(path_str)
             self._update_batch_duration_summary()
         elif kind == "device_probe_ready":
             self._detect_device_info()
@@ -6312,13 +6226,6 @@ class TranscriberApp(tk.Tk):
                 self._last_file_elapsed_s = float(elapsed_val)
             processed = payload.get("processed_seconds")
             total_sec = payload.get("total_seconds")
-            path_str = payload.get("path")
-            if path_str:
-                bar = f"{percent:.0f}%"
-                if processed is not None and total_sec is not None and total_sec > 0:
-                    bar = f"{percent:.0f}%  {format_hms(processed)}/{format_hms(total_sec)}"
-                self.set_tree_row(path_str, status=RUNNING,
-                                  progress_text=bar, progress_pct=percent)
             # Update title with per-file percent
             self._apply_app_state("running",
                                   idx=self._current_file_idx,
@@ -6346,7 +6253,7 @@ class TranscriberApp(tk.Tk):
             self._file_wall_starts[path_str] = time.time()
             self._file_paused_starts[path_str] = self._paused_now()
             self._queue.mark_started(path_str)
-            self.set_tree_row(path_str, status=RUNNING, progress_text="0%", progress_pct=0.0)
+            self.set_tree_row(path_str, status=RUNNING)
             # The row now says Running, so file_status alone keeps this file
             # from being handed out again and the claim has done its job.
             self._release_claim(path_str)
@@ -6404,10 +6311,9 @@ class TranscriberApp(tk.Tk):
             self._last_finished_file_path = path_str
             self._activity_on_file_finished(path_str)
             self._log_current_file = None
-            # Show wall-clock elapsed time instead of bare "100%"
-            file_wall = self._file_elapsed(path_str)
-            elapsed_str = format_hms(file_wall) if file_wall > 0 else "Done"
-            self.set_tree_row(path_str, status=DONE, progress_text=elapsed_str, progress_pct=100.0)
+            # The transcripts this file produced, so its row can show them.
+            self.file_outputs[path_str] = list(payload.get("outputs") or [])
+            self.set_tree_row(path_str, status=DONE)
             self._cancel_progress_anim(self.current_progress)
             self.current_progress["value"] = 100
             self._current_file_pct = 100.0
@@ -6428,13 +6334,7 @@ class TranscriberApp(tk.Tk):
             error_msg = payload.get("error_message", "")
             if error_msg:
                 self.file_errors[path_str] = error_msg
-            # Show truncated error inline in the progress column
-            inline_err = ""
-            if error_msg:
-                first_line = shorten(error_msg.split("\n")[0], 60)
-                inline_err = f"\u26a0 {first_line}"
-            self.set_tree_row(path_str, status=payload.get("status", FAILED),
-                              progress_text=inline_err or "--")
+            self.set_tree_row(path_str, status=payload.get("status", FAILED))
         elif kind == "paused":
             # The session's clock already recorded the pause on its way here;
             # this branch owns only the display.

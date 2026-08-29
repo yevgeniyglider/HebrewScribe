@@ -171,9 +171,8 @@ class IncrementalHarness:
             status = self.file_status.get(path, "queued")
             ordinal = idx + 1
             item_id = self.file_tree.insert(
-                "", "end",
-                values=(ordinal, status, "", "", path.split("/")[-1], path),
-                tags=(status,)
+                "", "end", text=path.split("/")[-1],
+                values=("", status, ""), tags=(status,)
             )
             self.file_items[path] = item_id
 
@@ -802,12 +801,12 @@ class _FileStartedHost:
         self.file_tree = MockTreeview()
         for idx, path in enumerate(paths):
             item_id = self.file_tree.insert(
-                "", "end",
-                values=(idx + 1, "queued", "", "", Path(path).name, path),
-                tags=("queued",))
+                "", "end", text=Path(path).name,
+                values=("", "Queued", ""), tags=("queued",))
             self.file_items[path] = item_id
             self.file_status[path] = "queued"
-        self._tree_progress = {}
+        self.file_durations = {}
+        self.file_outputs = {}
         self._file_wall_starts = {}
         self._file_paused_starts = {}
         self._run_started_paths = set()
@@ -854,6 +853,8 @@ class _FileStartedHost:
 
 _FileStartedHost._handle_event = TranscriberApp._handle_event
 _FileStartedHost.set_tree_row = TranscriberApp.set_tree_row
+_FileStartedHost._row_cells = TranscriberApp._row_cells
+_FileStartedHost._transcript_cell = TranscriberApp._transcript_cell
 _FileStartedHost._status_tag = staticmethod(TranscriberApp._status_tag)
 _FileStartedHost._paused_now = TranscriberApp._paused_now
 

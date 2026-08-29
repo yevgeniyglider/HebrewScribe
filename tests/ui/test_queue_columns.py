@@ -1,0 +1,192 @@
+"""The queue's columns: File, Length, Status, Transcript.
+
+File is the tree column (``#0``), which is what lets a row carry a file-type
+icon beside its name. The other three are value cells, and each is derived
+from the state that owns it — the probed duration, the queue's status code,
+and what the file's transcripts offer — so a rebuild and an in-place update
+always agree.
+"""
+
+import unittest
+from dataclasses import dataclass
+from pathlib import Path
+from unittest.mock import patch
+
+from hebrewscribe.core.session import DONE, FAILED, QUEUED, RUNNING
+from hebrewscribe.ui import presenter
+from hebrewscribe.ui.app import (
+    QUEUE_COLUMNS, QUEUE_COLUMN_BUDGET_PX, TRANSCRIPT_COLUMN, TranscriberApp,
+)
+from tests.helpers import install_file_queue
+from tests.ui.test_app_reorder import MockTreeview
+
+
+@dataclass
+class _Click:
+    """The two fields a Treeview click handler reads off an event."""
+    x: int
+    y: int
+
+
+class ColumnHarness:
+    """The parts of TranscriberApp that draw a queue row."""
+
+    _status_tag = staticmethod(TranscriberApp._status_tag)
+    _row_cells = TranscriberApp._row_cells
+    _transcript_cell = TranscriberApp._transcript_cell
+    _on_tree_click = TranscriberApp._on_tree_click
+    _show_transcripts = TranscriberApp._show_transcripts
+    set_tree_row = TranscriberApp.set_tree_row
+    refresh_file_tree = TranscriberApp.refresh_file_tree
+
+    def __init__(self, paths, statuses=None, durations=None, outputs=None):
+        install_file_queue(self, paths, statuses or {})
+        self.file_items = {}
+        self.file_tree = MockTreeview()
+        self.file_durations = dict(durations or {})
+        self.file_outputs = dict(outputs or {})
+        self.file_errors = {}
+        self.refresh_file_tree()
+
+    def click(self, path, column):
+        """Click *path*'s row in *column* ("#0", "#1", …)."""
+        row = list(self.file_paths).index(path)
+        self._on_tree_click(_Click(
+            x=int(column[1:]) * MockTreeview.COLUMN_WIDTH,
+            y=row * MockTreeview.ROW_HEIGHT))
+
+    def cells(self, path):
+        return self.file_tree.item(self.file_items[path], "values")
+
+    def name_cell(self, path):
+        return self.file_tree.item(self.file_items[path], "text")
+
+    # -- collaborators the borrowed methods call --------------------------
+
+    def _tree_file_display(self, name):
+        return name
+
+    def _update_empty_state(self):
+        pass
+
+    def sync_queue_bars(self):
+        pass
+
+
+class TestTheColumnSet(unittest.TestCase):
+    def test_the_four_columns(self):
+        self.assertEqual(list(QUEUE_COLUMNS), ["#0", "length", "status",
+                                               "transcript"])
+
+    def test_the_fixed_columns_leave_the_file_column_its_minimum(self):
+        fixed = sum(width for key, (width, _min) in QUEUE_COLUMNS.items()
+                    if key != "#0")
+        floor = QUEUE_COLUMNS["#0"][1]
+        self.assertLessEqual(
+            fixed + floor, QUEUE_COLUMN_BUDGET_PX,
+            "the queue row must fit the panel at the default window size")
+
+    def test_the_settled_widths(self):
+        self.assertEqual(QUEUE_COLUMNS["length"][0], 80)
+        self.assertEqual(QUEUE_COLUMNS["status"][0], 120)
+        self.assertEqual(QUEUE_COLUMNS["transcript"][0], 80)
+
+
+class TestARowIsDrawnFromItsOwnState(unittest.TestCase):
+    def test_the_name_goes_in_the_tree_column(self):
+        h = ColumnHarness(["/audio/talk.mp3"])
+        self.assertEqual(h.name_cell("/audio/talk.mp3"), "talk.mp3")
+
+    def test_the_three_value_cells(self):
+        h = ColumnHarness(["a.wav"], statuses={"a.wav": QUEUED},
+                          durations={"a.wav": 90.0})
+        self.assertEqual(h.cells("a.wav"),
+                         ("01:30", presenter.status_text(QUEUED), ""))
+
+    def test_a_length_arrives_without_touching_the_other_cells(self):
+        h = ColumnHarness(["a.wav"], statuses={"a.wav": RUNNING})
+        # A file whose duration has not been probed yet shows the placeholder.
+        self.assertEqual(h.cells("a.wav")[0], "--:--")
+        h.file_durations["a.wav"] = 125.0
+        h.set_tree_row("a.wav")
+        self.assertEqual(h.cells("a.wav"),
+                         ("02:05", presenter.status_text(RUNNING), ""))
+
+    def test_an_update_and_a_rebuild_agree(self):
+        h = ColumnHarness(["a.wav", "b.wav"], durations={"a.wav": 60.0})
+        h.set_tree_row("a.wav", status=DONE)
+        updated = h.cells("a.wav")
+        h.refresh_file_tree()
+        self.assertEqual(h.cells("a.wav"), updated)
+
+    def test_a_failed_row_is_tagged_for_its_colour(self):
+        h = ColumnHarness(["a.wav"])
+        h.set_tree_row("a.wav", status=FAILED)
+        self.assertIn("failed",
+                      h.file_tree.item(h.file_items["a.wav"], "tags"))
+
+    def test_every_second_row_is_striped(self):
+        h = ColumnHarness(["a.wav", "b.wav", "c.wav"])
+        tags = [h.file_tree.item(h.file_items[p], "tags")
+                for p in ("a.wav", "b.wav", "c.wav")]
+        self.assertNotIn("stripe", tags[0])
+        self.assertIn("stripe", tags[1])
+        self.assertNotIn("stripe", tags[2])
+
+
+class TestTheTranscriptColumn(unittest.TestCase):
+    """A finished file offers the way to its transcripts on disk."""
+
+    def _done(self, outputs=("/out/a.txt", "/out/a.srt")):
+        return ColumnHarness(["a.wav"], statuses={"a.wav": DONE},
+                             outputs={"a.wav": list(outputs)})
+
+    def test_a_finished_row_offers_show(self):
+        self.assertEqual(self._done().cells("a.wav")[2],
+                         presenter.transcript_action(DONE, has_outputs=True))
+
+    def test_a_waiting_row_offers_nothing(self):
+        h = ColumnHarness(["a.wav"], statuses={"a.wav": QUEUED})
+        self.assertEqual(h.cells("a.wav")[2], "")
+
+    def test_a_finished_row_with_nothing_written_offers_nothing(self):
+        h = ColumnHarness(["a.wav"], statuses={"a.wav": DONE})
+        self.assertEqual(h.cells("a.wav")[2], "")
+
+    def test_clicking_it_reveals_the_first_transcript(self):
+        h = self._done()
+        with patch("hebrewscribe.ui.app.reveal_path") as reveal:
+            h.click("a.wav", TRANSCRIPT_COLUMN)
+        reveal.assert_called_once_with(Path("/out/a.txt"))
+
+    def test_clicking_another_column_reveals_nothing(self):
+        h = self._done()
+        with patch("hebrewscribe.ui.app.reveal_path") as reveal:
+            h.click("a.wav", "#0")
+            h.click("a.wav", "#2")
+        reveal.assert_not_called()
+
+    def test_clicking_a_row_with_nothing_to_show_reveals_nothing(self):
+        h = ColumnHarness(["a.wav"], statuses={"a.wav": QUEUED})
+        with patch("hebrewscribe.ui.app.reveal_path") as reveal:
+            h.click("a.wav", TRANSCRIPT_COLUMN)
+        reveal.assert_not_called()
+
+
+class TestTheQueueCarriesNoProgress(unittest.TestCase):
+    """Progress is stated in one place, the run card — never on a row."""
+
+    def test_no_row_shows_a_percentage(self):
+        h = ColumnHarness(["a.wav"], statuses={"a.wav": RUNNING},
+                          durations={"a.wav": 3600.0})
+        self.assertNotIn("%", "".join(h.cells("a.wav")))
+
+    def test_the_app_keeps_no_per_row_progress_state(self):
+        for gone in ("_redraw_tree_progress", "_update_queued_estimates",
+                     "_clear_queued_estimates"):
+            self.assertFalse(hasattr(TranscriberApp, gone),
+                             f"{gone} outlived the Progress column")
+
+
+if __name__ == "__main__":
+    unittest.main()

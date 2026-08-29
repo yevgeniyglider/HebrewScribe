@@ -22,12 +22,27 @@ class MockTreeview:
         self._selection = []  # currently selected item_ids
         self._counter = 0
 
-    def insert(self, parent, position, values=(), tags=()):
+    ROW_HEIGHT = 20   # px per row, for identify_row
+    COLUMN_WIDTH = 100  # px per column, for identify_column
+
+    def insert(self, parent, position, values=(), tags=(), text="",
+               image=None):
         self._counter += 1
         item_id = f"I{self._counter:03d}"
-        self._items[item_id] = {"values": tuple(values), "tags": tuple(tags)}
+        self._items[item_id] = {"values": tuple(values), "tags": tuple(tags),
+                                "text": text, "image": image}
         self._children.append(item_id)
         return item_id
+
+    def identify_row(self, y):
+        """The row at *y*, on a grid of ROW_HEIGHT-tall rows."""
+        idx = int(y) // self.ROW_HEIGHT
+        return self._children[idx] if 0 <= idx < len(self._children) else ""
+
+    def identify_column(self, x):
+        """The column at *x*, on a grid of COLUMN_WIDTH-wide columns —
+        "#0" is the tree column, "#1" onwards the value columns."""
+        return f"#{int(x) // self.COLUMN_WIDTH}"
 
     def item(self, item_id, key=None, **kwargs):
         if key is not None:
@@ -126,9 +141,8 @@ class ReorderHarness:
             status = self.file_status.get(path, "queued")
             ordinal = idx + 1
             item_id = self.file_tree.insert(
-                "", "end",
-                values=(ordinal, status, "", "", path.split("/")[-1], path),
-                tags=(status,)
+                "", "end", text=path.split("/")[-1],
+                values=("", status, ""), tags=(status,)
             )
             self.file_items[path] = item_id
 
@@ -193,16 +207,6 @@ class _FakeBtn:
 def paths_order(harness):
     """Return the current file_paths (just filenames for readability)."""
     return list(harness.file_paths)
-
-
-def ordinals(harness):
-    """Return the ordinal values from the treeview for each row."""
-    result = []
-    for path in harness.file_paths:
-        item_id = harness.file_items.get(path)
-        if item_id:
-            result.append(int(harness.file_tree.item(item_id, "values")[0]))
-    return result
 
 
 # ---------------------------------------------------------------------------
@@ -317,13 +321,6 @@ class TestEdgeCases:
         h._move_selected("up")
         # b moves to index 0, d moves to index 2
         assert paths_order(h) == ["b", "a", "d", "c", "e"]
-
-    def test_ordinal_values_after_move(self):
-        h = ReorderHarness(["a", "b", "c"])
-        h.select(["c"])
-        h._move_selected("top")
-        assert paths_order(h) == ["c", "a", "b"]
-        assert ordinals(h) == [1, 2, 3]
 
     def test_single_file_queue(self):
         """Moving the only file in the queue is a no-op for all directions."""

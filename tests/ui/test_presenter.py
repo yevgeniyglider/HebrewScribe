@@ -84,6 +84,21 @@ class TestQueueStatus:
         assert presenter.status_text("someday_status") == "someday_status"
 
 
+class TestTranscriptAction:
+    """What a row's Transcript column offers."""
+
+    def test_a_finished_file_offers_show(self):
+        assert presenter.transcript_action("done", has_outputs=True) == "Show"
+
+    def test_a_finished_file_with_nothing_written_offers_nothing(self):
+        assert presenter.transcript_action("done", has_outputs=False) == ""
+
+    def test_every_other_status_offers_nothing(self):
+        for code in ("queued", "running", "failed", "cancelled"):
+            assert presenter.transcript_action(code, has_outputs=True) == "", \
+                f"{code!r} offered something"
+
+
 class TestRunSummary:
     def test_finished(self):
         assert presenter.run_summary(3, 1) == \

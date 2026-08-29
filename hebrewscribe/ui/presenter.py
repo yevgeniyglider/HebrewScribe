@@ -78,6 +78,17 @@ def status_text(code: str) -> str:
     return _QUEUE_STATUS.get(code, code)
 
 
+def transcript_action(code: str, has_outputs: bool = False) -> str:
+    """What a row's Transcript column offers at status *code*.
+
+    A finished file offers the way to the transcripts it produced; a row
+    with nothing written has nothing to offer.
+    """
+    if code == "done" and has_outputs:
+        return "Show"
+    return ""
+
+
 def run_summary(done: int, failed: int, cancelled: bool = False,
                 stopped: bool = False) -> str:
     if cancelled:
