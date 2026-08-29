@@ -4458,10 +4458,18 @@ class TranscriberApp(tk.Tk):
         self.vad_var.trace_add("write", lambda *_: self._sync_preset_from_values())
         self.condition_on_previous_text_var.trace_add("write", lambda *_: self._sync_preset_from_values())
 
-    def _check_readiness(self) -> None:
-        """Evaluate whether the app is ready to start, update label and button state."""
-        if self._run_active() or self._recording_active():
-            return  # don't overwrite the controls a live mode is holding
+    def _check_readiness(self, worker_finished: bool = False) -> None:
+        """Evaluate whether the app is ready to start, update label and button state.
+
+        worker_finished=True bypasses the run-active guard: during the
+        done/failed/fatal_error drain the worker thread may still be tearing
+        down, yet the run is logically over and the Start button must be
+        released now — nothing re-fires this check afterwards.
+        """
+        if self._recording_active():
+            return  # don't overwrite the controls dictation is holding
+        if not worker_finished and self._run_active():
+            return  # don't overwrite the controls a live run is holding
 
         issues: List[str] = []
 
@@ -5269,7 +5277,10 @@ class TranscriberApp(tk.Tk):
             has_failures = bool(self.file_errors)
             self._show_done_controls(has_failures)
             self._set_run_locked(False)
-            self._check_readiness()  # re-evaluate and set start button state
+            # worker_finished: like the banner call below, this branch runs
+            # from the terminal-event handlers, where the thread may still be
+            # tearing down; the release answers to the flag just cleared.
+            self._check_readiness(worker_finished=True)
             if self.record_button:
                 self._set_button_enabled(self.record_button, True)
             # Let contextual banner set button text based on queue state.
