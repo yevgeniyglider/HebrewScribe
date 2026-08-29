@@ -706,7 +706,7 @@ class _RefreshHost:
         self.config_data = {}
 
 
-for _name in ("refresh_models",):
+for _name in ("refresh_models", "_on_language_changed"):
     setattr(_RefreshHost, _name, getattr(TranscriberApp, _name))
 
 
@@ -767,6 +767,55 @@ class TestRefreshModelsReselection:
         host = _RefreshHost(language="fr", selected="gone")
         picked = self._refresh(host, [_OLD_LOCAL, _TURBO_LOCAL])
         assert picked == host.model_combo["values"][0]
+
+
+# A cached copy of a curated multilingual model, as detection reports it.
+_WL3_LOCAL = ("faster-whisper-large-v3", "/c/wl3")
+_WL3_SPEC = "Systran/faster-whisper-large-v3"
+
+
+class TestSavedSpecSelection:
+    """The saved pick is a model spec; the ladder must find it whether the
+    list offers that model as a hub id or as a cached copy's path."""
+
+    def _pick(self, host, local):
+        with patch("hebrewscribe.ui.app.detect_faster_whisper_local_models",
+                   return_value=list(local)):
+            host._on_language_changed()
+        return host.model_var.get()
+
+    def test_a_saved_repository_id_matches_the_hub_entry(self):
+        host = _RefreshHost()
+        host.config_data["last_model_he"] = _WL3_SPEC
+        picked = self._pick(host, [])
+        assert host.model_map[picked] == _WL3_SPEC
+
+    def test_a_saved_repository_id_matches_its_cached_copy(self):
+        """Once the model is cached, the list offers it under its path and
+        drops the hub entry — the saved id must still select it rather
+        than fall through to the recommendation."""
+        host = _RefreshHost()
+        host.config_data["last_model_he"] = _WL3_SPEC
+        picked = self._pick(host, [_WL3_LOCAL])
+        assert host.model_map[picked] == _WL3_LOCAL[1]
+
+    def test_a_migrated_pick_survives_the_upgrade(self):
+        """End to end from a stored pre-2.4 label: the migration turns it
+        into a spec, and the ladder resolves that spec to the cached copy
+        the label named."""
+        from hebrewscribe.core.settings import migrate_model_policy
+        config = {"model_policy_version": 1,
+                  "last_model_he":
+                      "★ whisper large-v3 [local] — Multilingual · 3.1 GB"}
+        with patch(
+                "hebrewscribe.core.models.detect_faster_whisper_local_models",
+                return_value=[]):
+            assert migrate_model_policy(config) is True
+        assert config["last_model_he"] == _WL3_SPEC
+        host = _RefreshHost()
+        host.config_data.update(config)
+        picked = self._pick(host, [_WL3_LOCAL])
+        assert host.model_map[picked] == _WL3_LOCAL[1]
 
 
 # ---------------------------------------------------------------------------

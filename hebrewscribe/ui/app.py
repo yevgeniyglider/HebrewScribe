@@ -3449,6 +3449,16 @@ class TranscriberApp(tk.Tk):
                 if spec_norm == saved_norm:
                     self.model_var.set(label)
                     return
+            # A saved repository id whose model is cached is offered under
+            # its local path, so no spec compares equal; the display name
+            # the id resolves to identifies the same entry in the list.
+            saved_name = KNOWN_MODELS.get(saved, {}).get("friendly", "")
+            if saved_name:
+                for label in labels:
+                    friendly, _, _ = parse_model_label(label)
+                    if friendly == saved_name:
+                        self.model_var.set(label)
+                        return
 
         # 2. Recommended model for this language, matched by the display
         # name its spec carries — the same name whether the model is

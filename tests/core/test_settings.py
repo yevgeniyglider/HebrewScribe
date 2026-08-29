@@ -250,6 +250,51 @@ class TestLabelToSpecMigration:
         assert config["last_model_he"] ==             "some model from a version yet to come"
         assert config["model_policy_version"] == 2
 
+    def test_a_label_detection_cannot_see_holds_the_version_back(self,
+                                                                 tmp_path):
+        """A stored label naming a model that is not there this launch —
+        say one on a drive that is not connected — stays a label, and the
+        version stays behind it so the conversion is tried again."""
+        root = tmp_path / "drive"
+        config = {"model_policy_version": 1,
+                  "extra_model_roots": [str(root)],
+                  "last_model_he": "my-custom-model [local] — Multilingual"}
+        assert self._migrate(config) is False
+        assert config["last_model_he"] == \
+            "my-custom-model [local] — Multilingual"
+        assert config["model_policy_version"] == 1
+
+    def test_a_later_launch_that_sees_the_model_finishes_the_job(self,
+                                                                 tmp_path):
+        root = tmp_path / "drive"
+        config = {"model_policy_version": 1,
+                  "extra_model_roots": [str(root)],
+                  "last_model_he": "my-custom-model [local] — Multilingual"}
+        assert self._migrate(config) is False
+        model_dir = root / "my-custom-model"
+        model_dir.mkdir(parents=True)
+        (model_dir / "model.bin").write_bytes(b"x" * 1024)
+        (model_dir / "config.json").write_text("{}", encoding="utf-8")
+        assert self._migrate(config) is True
+        from hebrewscribe.core.models import detect_faster_whisper_local_models
+        detected = dict(detect_faster_whisper_local_models([str(root)]))
+        assert config["last_model_he"] == detected["my-custom-model"]
+        assert config["model_policy_version"] == 2
+
+    def test_a_config_with_no_stored_labels_never_walks_the_disk(
+            self, monkeypatch):
+        from hebrewscribe.core import models
+
+        def _fail(*args, **kwargs):
+            raise AssertionError("local-model detection ran")
+
+        monkeypatch.setattr(models, "detect_faster_whisper_local_models",
+                            _fail)
+        config = {"model_policy_version": 1,
+                  "last_model_he": "ivrit-ai/whisper-large-v3-turbo-ct2"}
+        assert self._migrate(config) is True
+        assert config["model_policy_version"] == 2
+
     def test_a_spec_value_is_already_final(self):
         config = {"model_policy_version": 1,
                   "last_model_he": "ivrit-ai/whisper-large-v3-turbo-ct2"}

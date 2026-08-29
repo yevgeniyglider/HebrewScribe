@@ -79,14 +79,17 @@ def migrate_model_policy(config_data: dict) -> bool:
 
     Version 2 converts the remaining display labels to model specs —
     repository ids and paths, the identifiers the engine actually loads —
-    by reverse lookup over the known and locally detected models. A label
-    nothing resolves is left in place: the selection ladder falls through
-    to the recommendation, which is the safe answer for a pick that cannot
-    be interpreted.
+    by reverse lookup over the known and locally detected models. A value
+    that still reads as a stored label after conversion — a model detection
+    could not see this launch, say one on a drive that is not connected —
+    holds the version back so the conversion is tried again next launch;
+    any other unconverted value is final, and the selection ladder falls
+    through to the recommendation for one it cannot interpret.
     """
     version = config_data.get("model_policy_version", 0)
     if version >= MODEL_POLICY_VERSION:
         return False
+    before = dict(config_data)
     if version < 1:
         governed = {info["friendly"] for info in KNOWN_MODELS.values()}
         stale = [key for key, label in config_data.items()
@@ -97,10 +100,10 @@ def migrate_model_policy(config_data: dict) -> bool:
         if stale:
             logger.info("Model policy: re-resolving models for: %s",
                         ", ".join(k[len("last_model_"):] for k in stale))
-    if version < 2:
-        _labels_to_specs(config_data)
-    config_data["model_policy_version"] = MODEL_POLICY_VERSION
-    return True
+    remaining = _labels_to_specs(config_data) if version < 2 else 0
+    config_data["model_policy_version"] = \
+        1 if remaining else MODEL_POLICY_VERSION
+    return config_data != before
 
 
 # The label grammar of versions before 2.4.0, frozen. The version-2
@@ -147,8 +150,26 @@ def _legacy_label(raw_name: str, source_tag: str,
     return label
 
 
-def _labels_to_specs(config_data: dict) -> None:
-    """Convert cached display labels to the specs they were composed from."""
+def _stored_label_keys(config_data: dict) -> list:
+    """The pick keys whose values still read as stored display labels.
+
+    Every label the old grammar composed carries a source tag and the
+    em-dash separator; a spec — a repository id, a path, an openai model
+    name — carries neither.
+    """
+    return [key for key, value in config_data.items()
+            if key.startswith("last_model_") and isinstance(value, str)
+            and " [" in value and "] — " in value]
+
+
+def _labels_to_specs(config_data: dict) -> int:
+    """Convert cached display labels to the specs they were composed from.
+
+    Returns how many stored labels remain unconverted — labels naming
+    models detection could not see this launch.
+    """
+    if not _stored_label_keys(config_data):
+        return 0
     # Imported here: local-model detection walks the filesystem, which
     # belongs at migration time, never at module import.
     from hebrewscribe.core.models import (
@@ -184,6 +205,7 @@ def _labels_to_specs(config_data: dict) -> None:
     if converted:
         logger.info("Model policy: cached picks now stored as specs for: %s",
                     ", ".join(k[len("last_model_"):] for k in converted))
+    return len(_stored_label_keys(config_data))
 
 
 def load_config() -> dict:
