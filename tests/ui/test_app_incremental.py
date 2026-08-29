@@ -127,7 +127,7 @@ class IncrementalHarness:
 
     def __init__(self, paths, statuses=None):
         if statuses is None:
-            statuses = {p: "Queued" for p in paths}
+            statuses = {p: "queued" for p in paths}
         # The queue holds the statuses, because that is where the app reads
         # them; the rows below are drawn from it.
         install_file_queue(self, paths, statuses)
@@ -168,12 +168,12 @@ class IncrementalHarness:
         self.file_tree._counter = 0
         self.file_items.clear()
         for idx, path in enumerate(self.file_paths):
-            status = self.file_status.get(path, "Queued")
+            status = self.file_status.get(path, "queued")
             ordinal = idx + 1
             item_id = self.file_tree.insert(
                 "", "end",
                 values=(ordinal, status, "", "", path.split("/")[-1], path),
-                tags=(status.lower(),)
+                tags=(status,)
             )
             self.file_items[path] = item_id
 
@@ -223,44 +223,44 @@ class TestCountByStatus:
     def test_all_queued(self):
         h = IncrementalHarness(["a.wav", "b.wav", "c.wav"])
         counts = _count_by_status(h)
-        assert counts == {"Queued": 3, "Done": 0, "Failed": 0, "Running": 0, "Cancelled": 0}
+        assert counts == {"queued": 3, "done": 0, "failed": 0, "running": 0, "cancelled": 0}
 
     def test_mixed_statuses(self):
         h = IncrementalHarness(
             ["a.wav", "b.wav", "c.wav", "d.wav"],
-            {"a.wav": "Done", "b.wav": "Done", "c.wav": "Failed", "d.wav": "Queued"}
+            {"a.wav": "done", "b.wav": "done", "c.wav": "failed", "d.wav": "queued"}
         )
         counts = _count_by_status(h)
-        assert counts == {"Queued": 1, "Done": 2, "Failed": 1, "Running": 0, "Cancelled": 0}
+        assert counts == {"queued": 1, "done": 2, "failed": 1, "running": 0, "cancelled": 0}
 
     def test_all_done(self):
         h = IncrementalHarness(
             ["a.wav", "b.wav"],
-            {"a.wav": "Done", "b.wav": "Done"}
+            {"a.wav": "done", "b.wav": "done"}
         )
         counts = _count_by_status(h)
-        assert counts == {"Queued": 0, "Done": 2, "Failed": 0, "Running": 0, "Cancelled": 0}
+        assert counts == {"queued": 0, "done": 2, "failed": 0, "running": 0, "cancelled": 0}
 
     def test_empty_queue(self):
         h = IncrementalHarness([])
         counts = _count_by_status(h)
-        assert counts == {"Queued": 0, "Done": 0, "Failed": 0, "Running": 0, "Cancelled": 0}
+        assert counts == {"queued": 0, "done": 0, "failed": 0, "running": 0, "cancelled": 0}
 
     def test_with_running(self):
         h = IncrementalHarness(
             ["a.wav", "b.wav"],
-            {"a.wav": "Running", "b.wav": "Queued"}
+            {"a.wav": "running", "b.wav": "queued"}
         )
         counts = _count_by_status(h)
-        assert counts == {"Queued": 1, "Done": 0, "Failed": 0, "Running": 1, "Cancelled": 0}
+        assert counts == {"queued": 1, "done": 0, "failed": 0, "running": 1, "cancelled": 0}
 
     def test_with_cancelled(self):
         h = IncrementalHarness(
             ["a.wav", "b.wav", "c.wav"],
-            {"a.wav": "Done", "b.wav": "Cancelled", "c.wav": "Queued"}
+            {"a.wav": "done", "b.wav": "cancelled", "c.wav": "queued"}
         )
         counts = _count_by_status(h)
-        assert counts == {"Queued": 1, "Done": 1, "Failed": 0, "Running": 0, "Cancelled": 1}
+        assert counts == {"queued": 1, "done": 1, "failed": 0, "running": 0, "cancelled": 1}
 
 
 # ---------------------------------------------------------------------------
@@ -278,7 +278,7 @@ class TestUpdateContextualBanner:
     def test_done_plus_queued_shows_continue(self):
         h = IncrementalHarness(
             ["a.wav", "b.wav", "c.wav"],
-            {"a.wav": "Done", "b.wav": "Queued", "c.wav": "Queued"}
+            {"a.wav": "done", "b.wav": "queued", "c.wav": "queued"}
         )
         _update_contextual_banner(h)
         assert h._last_banner_state == "ready"
@@ -291,7 +291,7 @@ class TestUpdateContextualBanner:
     def test_cancelled_counts_toward_continue(self):
         h = IncrementalHarness(
             ["a.wav", "b.wav", "c.wav"],
-            {"a.wav": "Done", "b.wav": "Cancelled", "c.wav": "Queued"}
+            {"a.wav": "done", "b.wav": "cancelled", "c.wav": "queued"}
         )
         _update_contextual_banner(h)
         assert h._last_banner_state == "ready"
@@ -302,7 +302,7 @@ class TestUpdateContextualBanner:
     def test_all_done_no_change(self):
         h = IncrementalHarness(
             ["a.wav", "b.wav"],
-            {"a.wav": "Done", "b.wav": "Done"}
+            {"a.wav": "done", "b.wav": "done"}
         )
         # Set a known state first
         h._last_banner_state = "complete"
@@ -314,7 +314,7 @@ class TestUpdateContextualBanner:
     def test_failed_plus_queued_shows_continue(self):
         h = IncrementalHarness(
             ["a.wav", "b.wav", "c.wav"],
-            {"a.wav": "Failed", "b.wav": "Queued", "c.wav": "Queued"}
+            {"a.wav": "failed", "b.wav": "queued", "c.wav": "queued"}
         )
         _update_contextual_banner(h)
         assert h._last_banner_state == "ready"
@@ -396,30 +396,30 @@ class TestStartQueuesOnly:
         """Verify _count_by_status returns correct count when Done files present."""
         h = IncrementalHarness(
             ["a.wav", "b.wav", "c.wav", "d.wav", "e.wav"],
-            {"a.wav": "Done", "b.wav": "Done", "c.wav": "Done",
-             "d.wav": "Queued", "e.wav": "Queued"}
+            {"a.wav": "done", "b.wav": "done", "c.wav": "done",
+             "d.wav": "queued", "e.wav": "queued"}
         )
         counts = _count_by_status(h)
-        assert counts["Queued"] == 2
-        assert counts["Done"] == 3
+        assert counts["queued"] == 2
+        assert counts["done"] == 3
 
     def test_no_queued_files_detected(self):
         """When all files are Done, queued count should be 0."""
         h = IncrementalHarness(
             ["a.wav", "b.wav"],
-            {"a.wav": "Done", "b.wav": "Done"}
+            {"a.wav": "done", "b.wav": "done"}
         )
         counts = _count_by_status(h)
-        assert counts["Queued"] == 0
+        assert counts["queued"] == 0
 
     def test_failed_not_counted_as_queued(self):
         h = IncrementalHarness(
             ["a.wav", "b.wav"],
-            {"a.wav": "Failed", "b.wav": "Done"}
+            {"a.wav": "failed", "b.wav": "done"}
         )
         counts = _count_by_status(h)
-        assert counts["Queued"] == 0
-        assert counts["Failed"] == 1
+        assert counts["queued"] == 0
+        assert counts["failed"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -803,10 +803,10 @@ class _FileStartedHost:
         for idx, path in enumerate(paths):
             item_id = self.file_tree.insert(
                 "", "end",
-                values=(idx + 1, "Queued", "", "", Path(path).name, path),
+                values=(idx + 1, "queued", "", "", Path(path).name, path),
                 tags=("queued",))
             self.file_items[path] = item_id
-            self.file_status[path] = "Queued"
+            self.file_status[path] = "queued"
         self._tree_progress = {}
         self._file_wall_starts = {}
         self._file_paused_starts = {}
@@ -880,6 +880,6 @@ class TestFileStartedHandsTheClaimBack:
         host = _FileStartedHost()
         host._queue.next_file()
         _drain_file_started(host)
-        assert host.status_when_released == ["Running"], (
+        assert host.status_when_released == ["running"], (
             "the claim was let go while the row still read Queued, leaving "
             "the file free to be handed out twice")

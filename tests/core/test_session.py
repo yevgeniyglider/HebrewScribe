@@ -6,7 +6,9 @@ import time
 
 from unittest.mock import patch
 
-from hebrewscribe.core.session import FileQueue, TranscriptionSession
+from hebrewscribe.core.session import (
+    FAILED, QUEUED, RUNNING, FileQueue, TranscriptionSession,
+)
 
 
 class TestMembership:
@@ -15,7 +17,7 @@ class TestMembership:
         q.add("a")
         q.add("b")
         assert q.paths == ["a", "b"]
-        assert q.status == {"a": "Queued", "b": "Queued"}
+        assert q.status == {"a": QUEUED, "b": QUEUED}
 
     def test_remove_forgets_status_and_claim(self):
         q = FileQueue()
@@ -53,12 +55,24 @@ class TestMembership:
 
 
 class TestStatuses:
+    def test_the_codes_are_engine_tokens_not_words(self):
+        """The engine schedules on these; the words a user reads are
+        composed in the ui layer from them."""
+        from hebrewscribe.core.session import STATUS_CODES
+        assert STATUS_CODES == ("queued", "running", "done", "failed",
+                                "cancelled")
+
+    def test_a_new_file_is_queued(self):
+        q = FileQueue()
+        q.add("a")
+        assert q.status == {"a": "queued"}
+
     def test_set_status_records_one_file_s_own(self):
         q = FileQueue()
         q.add("a")
         q.add("b")
-        q.set_status("a", "Running")
-        assert q.status == {"a": "Running", "b": "Queued"}
+        q.set_status("a", "running")
+        assert q.status == {"a": "running", "b": "queued"}
 
     def test_claimed_snapshot_is_a_copy(self):
         q = FileQueue()
@@ -81,14 +95,14 @@ class TestStatuses:
 class TestTheClaimRace:
     def test_a_claimed_file_is_not_handed_out_twice(self):
         """The race the claim exists for: a file that fails in well under one
-        display poll is asked for again while its status still reads Queued —
+        display poll is asked for again while its status still reads queued —
         the claim, recorded at hand-out, is what refuses the second request."""
         q = FileQueue()
         q.add("a")
         q.add("b")
         assert q.next_file() == "a"
-        # a's status is still "Queued": no display has caught up.
-        assert q.status["a"] == "Queued"
+        # a's status is still queued: no display has caught up.
+        assert q.status["a"] == QUEUED
         assert q.next_file() == "b"
         assert q.next_file() is None
 
@@ -96,10 +110,10 @@ class TestTheClaimRace:
         q = FileQueue()
         q.add("a")
         assert q.next_file() == "a"
-        q.set_status("a", "Failed")
+        q.set_status("a", FAILED)
         q.release_claim("a")
-        assert q.next_file() is None  # Failed, not Queued
-        q.set_status("a", "Queued")
+        assert q.next_file() is None  # failed, not queued
+        q.set_status("a", QUEUED)
         assert q.next_file() == "a"
 
     def test_hammered_from_many_threads_each_path_is_handed_out_once(self):
@@ -139,7 +153,7 @@ class TestRunCounters:
             q.add(p)
         p = q.next_file()
         q.mark_started(p)
-        q.set_status(p, "Running")
+        q.set_status(p, RUNNING)
         assert q.run_total() == 3
 
     def test_a_retry_counts_once(self):
@@ -147,11 +161,11 @@ class TestRunCounters:
         q.add("a")
         q.mark_started("a")
         q.mark_started("a")
-        q.set_status("a", "Running")
+        q.set_status("a", RUNNING)
         assert q.run_total() == 1
 
     def test_a_status_less_path_counts_as_queued(self):
-        """The queue-wide rule — no entry means Queued — holds for the run
+        """The queue-wide rule — no entry means queued — holds for the run
         denominator too, not only for next_file."""
         q = FileQueue()
         with q.lock:

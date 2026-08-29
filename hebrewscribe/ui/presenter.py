@@ -62,6 +62,22 @@ def job_status_line(code: str, idx: Optional[int] = None,
     return _JOB_STATUS_LINES.get(code, code)
 
 
+# -- the queue's statuses --------------------------------------------------
+
+_QUEUE_STATUS = {
+    "queued": "Queued",
+    "running": "Running",
+    "done": "Done",
+    "failed": "Failed",
+    "cancelled": "Cancelled",
+}
+
+
+def status_text(code: str) -> str:
+    """The word a queue row shows for one of the engine's status codes."""
+    return _QUEUE_STATUS.get(code, code)
+
+
 def run_summary(done: int, failed: int, cancelled: bool = False,
                 stopped: bool = False) -> str:
     if cancelled:

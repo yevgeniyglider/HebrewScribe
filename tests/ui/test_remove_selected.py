@@ -106,7 +106,7 @@ class RemoveHarness:
         self.event_queue = queue.Queue()
 
         if statuses is None:
-            statuses = {p: "Queued" for p in paths}
+            statuses = {p: "queued" for p in paths}
         # The queue holds the statuses: the worker thread reads them there
         # rather than touching Tk, and so does every decision the app makes.
         self.file_status.update(statuses)
@@ -121,12 +121,12 @@ class RemoveHarness:
         self.file_tree._counter = 0
         self.file_items.clear()
         for idx, path in enumerate(self.file_paths):
-            status = self.file_status.get(path, "Queued")
+            status = self.file_status.get(path, "queued")
             ordinal = idx + 1
             item_id = self.file_tree.insert(
                 "", "end",
                 values=(ordinal, status, "", "", Path(path).name, str(Path(path))),
-                tags=(status.lower(),)
+                tags=(status,)
             )
             self.file_items[path] = item_id
 
@@ -235,7 +235,7 @@ class TestRemoveSelectedFiles:
 
     def test_remove_with_mixed_statuses(self):
         """Removing works regardless of file status."""
-        statuses = {"a.wav": "Done", "b.wav": "Failed", "c.wav": "Queued"}
+        statuses = {"a.wav": "done", "b.wav": "failed", "c.wav": "queued"}
         h = RemoveHarness(["a.wav", "b.wav", "c.wav"], statuses)
         h.select(["a.wav", "b.wav"])
         h.remove_selected_files()
@@ -313,7 +313,7 @@ class TestErrorLookup:
     """Verify that error-related lookups use file_items, not values[5]."""
 
     def test_show_error_finds_error_via_file_items(self):
-        statuses = {"a.wav": "Failed", "b.wav": "Queued"}
+        statuses = {"a.wav": "failed", "b.wav": "queued"}
         h = RemoveHarness(["a.wav", "b.wav"], statuses)
         h.file_errors["a.wav"] = "Something went wrong"
 
@@ -375,7 +375,7 @@ class TestRemoveEdgeCases:
 
     def test_remove_running_file(self):
         """Removing a file with Running status should still work."""
-        statuses = {"a.wav": "Running", "b.wav": "Queued"}
+        statuses = {"a.wav": "running", "b.wav": "queued"}
         h = RemoveHarness(["a.wav", "b.wav"], statuses)
         h.select(["a.wav"])
         h.remove_selected_files()
@@ -383,7 +383,7 @@ class TestRemoveEdgeCases:
 
     def test_remove_done_file(self):
         """Removing a completed file from the list."""
-        statuses = {"a.wav": "Done", "b.wav": "Done", "c.wav": "Queued"}
+        statuses = {"a.wav": "done", "b.wav": "done", "c.wav": "queued"}
         h = RemoveHarness(["a.wav", "b.wav", "c.wav"], statuses)
         h.select(["a.wav"])
         h.remove_selected_files()
@@ -542,7 +542,7 @@ def test_retry_failed_midrun_keeps_the_error_text():
     """
     from hebrewscribe.ui.app import TranscriberApp
 
-    h = RemoveHarness(["a.wav"], statuses={"a.wav": "Failed"})
+    h = RemoveHarness(["a.wav"], statuses={"a.wav": "failed"})
     h.file_errors["a.wav"] = "no audio stream"
     h.worker_thread = type("T", (), {"is_alive": lambda self: True})()
     h.set_tree_row = lambda *a, **kw: (_ for _ in ()).throw(
@@ -562,7 +562,7 @@ def test_retry_failed_midrun_keeps_the_error_text():
 def test_retry_failed_when_idle_still_works():
     from hebrewscribe.ui.app import TranscriberApp
 
-    h = RemoveHarness(["a.wav"], statuses={"a.wav": "Failed"})
+    h = RemoveHarness(["a.wav"], statuses={"a.wav": "failed"})
     h.file_errors["a.wav"] = "boom"
     started = []
     h.start_transcription = lambda **kw: started.append(kw)
@@ -580,7 +580,7 @@ def test_retry_leaves_the_reason_readable_until_the_run_starts():
     thrown away the status and the message saying what went wrong."""
     from hebrewscribe.ui.app import TranscriberApp
 
-    h = RemoveHarness(["a.wav"], statuses={"a.wav": "Failed"})
+    h = RemoveHarness(["a.wav"], statuses={"a.wav": "failed"})
     h.file_errors["a.wav"] = "no audio stream"
     rows = []
     h.start_transcription = lambda **kw: None      # validation refused the run
@@ -651,8 +651,8 @@ def test_removing_a_failed_row_takes_its_error_with_it():
     failed."""
     from hebrewscribe.ui.app import TranscriberApp
 
-    h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "Failed",
-                                                    "b.wav": "Done"})
+    h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "failed",
+                                                    "b.wav": "done"})
     h.file_errors["a.wav"] = "no audio stream"
     h.file_tree.selection_set(h.file_items["a.wav"])
 
@@ -665,8 +665,8 @@ def test_removing_a_failed_row_takes_its_error_with_it():
 def test_removing_a_clean_row_leaves_other_errors_alone():
     from hebrewscribe.ui.app import TranscriberApp
 
-    h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "Failed",
-                                                    "b.wav": "Done"})
+    h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "failed",
+                                                    "b.wav": "done"})
     h.file_errors["a.wav"] = "no audio stream"
     h.file_tree.selection_set(h.file_items["b.wav"])
 
@@ -680,7 +680,7 @@ def test_removing_the_last_failed_row_takes_the_retry_bar_with_it():
     bar again left "Retry failed" on screen with nothing to retry."""
     from hebrewscribe.ui.app import TranscriberApp
 
-    h = RemoveHarness(["a.wav"], statuses={"a.wav": "Failed"})
+    h = RemoveHarness(["a.wav"], statuses={"a.wav": "failed"})
     h.file_errors["a.wav"] = "no audio stream"
     h.file_tree.selection_set(h.file_items["a.wav"])
 
@@ -692,8 +692,8 @@ def test_removing_the_last_failed_row_takes_the_retry_bar_with_it():
 def test_removing_one_of_two_failures_keeps_the_bar():
     from hebrewscribe.ui.app import TranscriberApp
 
-    h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "Failed",
-                                                    "b.wav": "Failed"})
+    h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "failed",
+                                                    "b.wav": "failed"})
     h.file_errors.update({"a.wav": "x", "b.wav": "y"})
     h.file_tree.selection_set(h.file_items["a.wav"])
 
@@ -709,13 +709,13 @@ def _handed_to_the_worker(harness, path):
     harness._current_file_path = None  # a run that has begun no file yet
     claimed = harness._queue.next_file()
     assert claimed == path
-    assert harness.file_status[path] == "Queued"
+    assert harness.file_status[path] == "queued"
     return claimed
 
 
 def test_a_file_the_worker_has_taken_is_refused_before_its_row_catches_up():
     """The worker reads a file's length between claiming it and its row
-    reading "Running" — not instant on a long recording or a network share.
+    reading running — not instant on a long recording or a network share.
     The claim is what Remove has to answer from for that whole span, and on
     the run's first file there is nothing else to answer from at all."""
     h = RemoveHarness(["a.wav", "b.wav"])
@@ -732,8 +732,8 @@ def test_a_file_the_worker_has_taken_is_refused_before_its_row_catches_up():
 
 def test_the_next_file_is_refused_while_the_run_is_still_on_the_previous_one():
     h = RemoveHarness(["a.wav", "b.wav", "c.wav"],
-                      statuses={"a.wav": "Done", "b.wav": "Queued",
-                                "c.wav": "Queued"})
+                      statuses={"a.wav": "done", "b.wav": "queued",
+                                "c.wav": "queued"})
     h.worker_thread = type("T", (), {"is_alive": lambda self: True})()
     h._current_file_path = "a.wav"
     assert h._queue.next_file() == "b.wav"
@@ -775,8 +775,8 @@ def test_removing_a_failed_row_takes_its_error_with_it():
     failed."""
     from hebrewscribe.ui.app import TranscriberApp
 
-    h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "Failed",
-                                                    "b.wav": "Done"})
+    h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "failed",
+                                                    "b.wav": "done"})
     h.file_errors["a.wav"] = "no audio stream"
     h.file_tree.selection_set(h.file_items["a.wav"])
 
@@ -789,8 +789,8 @@ def test_removing_a_failed_row_takes_its_error_with_it():
 def test_removing_a_clean_row_leaves_other_errors_alone():
     from hebrewscribe.ui.app import TranscriberApp
 
-    h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "Failed",
-                                                    "b.wav": "Done"})
+    h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "failed",
+                                                    "b.wav": "done"})
     h.file_errors["a.wav"] = "no audio stream"
     h.file_tree.selection_set(h.file_items["b.wav"])
 
@@ -804,7 +804,7 @@ def test_removing_the_last_failed_row_takes_the_retry_bar_with_it():
     bar again left "Retry failed" on screen with nothing to retry."""
     from hebrewscribe.ui.app import TranscriberApp
 
-    h = RemoveHarness(["a.wav"], statuses={"a.wav": "Failed"})
+    h = RemoveHarness(["a.wav"], statuses={"a.wav": "failed"})
     h.file_errors["a.wav"] = "no audio stream"
     h.file_tree.selection_set(h.file_items["a.wav"])
 
@@ -816,8 +816,8 @@ def test_removing_the_last_failed_row_takes_the_retry_bar_with_it():
 def test_removing_one_of_two_failures_keeps_the_bar():
     from hebrewscribe.ui.app import TranscriberApp
 
-    h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "Failed",
-                                                    "b.wav": "Failed"})
+    h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "failed",
+                                                    "b.wav": "failed"})
     h.file_errors.update({"a.wav": "x", "b.wav": "y"})
     h.file_tree.selection_set(h.file_items["a.wav"])
 

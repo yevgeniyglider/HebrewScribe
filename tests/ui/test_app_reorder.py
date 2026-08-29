@@ -88,17 +88,17 @@ class ReorderHarness:
     Attributes:
         file_paths: The queue order.
         file_items: Maps path -> item_id.
-        statuses: Maps path -> status string (e.g. "Queued", "Running").
+        statuses: Maps path -> status code (e.g. "queued", "running").
     """
 
     def __init__(self, paths, statuses=None):
         """
         paths: list of path strings
-        statuses: dict path -> status (default all "Queued")
+        statuses: dict path -> status code (default all "queued")
         """
         from tests.helpers import install_file_queue
         if statuses is None:
-            statuses = {p: "Queued" for p in paths}
+            statuses = {p: "queued" for p in paths}
         # The queue holds the statuses, because that is where _move_selected
         # reads them; the rows below are drawn from it.
         install_file_queue(self, paths, statuses)
@@ -123,12 +123,12 @@ class ReorderHarness:
         self.file_tree._counter = 0
         self.file_items.clear()
         for idx, path in enumerate(self.file_paths):
-            status = self.file_status.get(path, "Queued")
+            status = self.file_status.get(path, "queued")
             ordinal = idx + 1
             item_id = self.file_tree.insert(
                 "", "end",
                 values=(ordinal, status, "", "", path.split("/")[-1], path),
-                tags=(status.lower(),)
+                tags=(status,)
             )
             self.file_items[path] = item_id
 
@@ -229,10 +229,10 @@ class TestMoveUp:
         assert paths_order(h) == ["a", "c", "d", "b"]
 
     def test_blocked_by_immovable(self):
-        h = ReorderHarness(["a", "b", "c"], statuses={"a": "Running", "b": "Queued", "c": "Queued"})
+        h = ReorderHarness(["a", "b", "c"], statuses={"a": "running", "b": "queued", "c": "queued"})
         h.select(["b"])
         h._move_selected("up")
-        # b can't move past Running row a
+        # b can't move past the running row a
         assert paths_order(h) == ["a", "b", "c"]
 
 
@@ -265,7 +265,7 @@ class TestMoveToTop:
 
     def test_move_to_top_with_immovable_above(self):
         h = ReorderHarness(["a", "b", "c", "d"],
-                           statuses={"a": "Done", "b": "Queued", "c": "Queued", "d": "Queued"})
+                           statuses={"a": "done", "b": "queued", "c": "queued", "d": "queued"})
         h.select(["d"])
         h._move_selected("top")
         # d should land just after the immovable Done row
@@ -281,7 +281,7 @@ class TestMoveToBottom:
 
     def test_move_to_bottom_with_immovable_below(self):
         h = ReorderHarness(["a", "b", "c", "d"],
-                           statuses={"a": "Queued", "b": "Queued", "c": "Queued", "d": "Failed"})
+                           statuses={"a": "queued", "b": "queued", "c": "queued", "d": "failed"})
         h.select(["a"])
         h._move_selected("bottom")
         # a should land just before the immovable Failed row
@@ -292,7 +292,7 @@ class TestEdgeCases:
     def test_mixed_selection(self):
         """Only Queued rows move; Done rows in the selection are ignored."""
         h = ReorderHarness(["a", "b", "c"],
-                           statuses={"a": "Done", "b": "Queued", "c": "Queued"})
+                           statuses={"a": "done", "b": "queued", "c": "queued"})
         h.select(["a", "c"])
         h._move_selected("up")
         # a is Done (ignored), c moves up past b
@@ -300,7 +300,7 @@ class TestEdgeCases:
 
     def test_all_immovable(self):
         h = ReorderHarness(["a", "b", "c"],
-                           statuses={"a": "Running", "b": "Done", "c": "Failed"})
+                           statuses={"a": "running", "b": "done", "c": "failed"})
         h.select(["a", "b", "c"])
         h._move_selected("up")
         assert paths_order(h) == ["a", "b", "c"]
@@ -358,8 +358,8 @@ class TestEdgeCases:
     def test_immovable_wall_between_selected(self):
         """Immovable row between two selected Queued rows partitions movement."""
         h = ReorderHarness(["a", "b", "c", "d", "e"],
-                           statuses={"a": "Queued", "b": "Queued", "c": "Running",
-                                     "d": "Queued", "e": "Queued"})
+                           statuses={"a": "queued", "b": "queued", "c": "running",
+                                     "d": "queued", "e": "queued"})
         h.select(["b", "d"])
         h._move_selected("up")
         # b moves up past a; d can't move past Running c
@@ -368,7 +368,7 @@ class TestEdgeCases:
     def test_blocked_by_immovable_down(self):
         """Queued row can't move down past an immovable row."""
         h = ReorderHarness(["a", "b", "c"],
-                           statuses={"a": "Queued", "b": "Done", "c": "Queued"})
+                           statuses={"a": "queued", "b": "done", "c": "queued"})
         h.select(["a"])
         h._move_selected("down")
         # a can't move past Done row b
@@ -416,8 +416,8 @@ class TestEdgeCases:
     def test_multiple_immovable_walls_at_top(self):
         """Move to top with multiple immovable rows at the start."""
         h = ReorderHarness(["a", "b", "c", "d", "e"],
-                           statuses={"a": "Running", "b": "Done", "c": "Queued",
-                                     "d": "Queued", "e": "Queued"})
+                           statuses={"a": "running", "b": "done", "c": "queued",
+                                     "d": "queued", "e": "queued"})
         h.select(["e"])
         h._move_selected("top")
         # e lands right after the two immovable rows
@@ -426,8 +426,8 @@ class TestEdgeCases:
     def test_move_to_bottom_with_multiple_immovable_at_end(self):
         """Move to bottom with multiple immovable rows at the end."""
         h = ReorderHarness(["a", "b", "c", "d", "e"],
-                           statuses={"a": "Queued", "b": "Queued", "c": "Queued",
-                                     "d": "Done", "e": "Failed"})
+                           statuses={"a": "queued", "b": "queued", "c": "queued",
+                                     "d": "done", "e": "failed"})
         h.select(["a"])
         h._move_selected("bottom")
         # a lands just before the immovable tail

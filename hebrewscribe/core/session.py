@@ -3,10 +3,10 @@
 The queue is plain Python guarded by one lock, shared between the thread that
 owns the display and the worker thread that pulls files — which is why every
 compound operation here takes the lock once rather than leaving the caller to
-compose reads. Status values are the display's own strings ("Queued",
-"Running", "Done", "Failed", "Cancelled"); the queue stores them verbatim and
-treats a path with no entry as "Queued", because a path is runnable from the
-moment it is added, before any display has recorded a status for it.
+compose reads. A status is one of the codes below — the engine's own tokens,
+never text for a reader; the words a user sees are composed in the ui layer.
+A path with no entry counts as queued, because a path is runnable from the
+moment it is added, before anything has recorded a status for it.
 """
 
 import logging
@@ -16,7 +16,15 @@ from typing import Callable, Dict, List, Optional
 
 logger = logging.getLogger("HebrewScribe")
 
-QUEUED = "Queued"
+# The status a file can hold in the queue. Scheduling turns on QUEUED, and
+# the ui layer maps each of these to the word it shows.
+QUEUED = "queued"
+RUNNING = "running"
+DONE = "done"
+FAILED = "failed"
+CANCELLED = "cancelled"
+
+STATUS_CODES = (QUEUED, RUNNING, DONE, FAILED, CANCELLED)
 
 
 class FileQueue:
@@ -31,14 +39,14 @@ class FileQueue:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.paths: List[str] = []
-        # path -> display status. Maintained by whoever renders the queue;
+        # path -> status code. Maintained by whoever renders the queue;
         # read by the worker under the lock instead of any widget, so a
         # worker-thread read can neither hit a mid-rebuild display nor
         # deadlock against a display thread waiting on the same lock.
         self.status: Dict[str, str] = {}
         # Paths handed to the worker but whose status does not say so yet.
         # The worker adds and drops entries; the claim is what stops one
-        # file being handed out twice while its status still reads Queued.
+        # file being handed out twice while its status still reads QUEUED.
         self.claimed: set = set()
         # Paths this run has begun. The run's denominator is these plus what
         # is still queued — a set, because a file retried after model
@@ -48,7 +56,7 @@ class FileQueue:
     # -- queue membership ---------------------------------------------------
 
     def add(self, path: str) -> None:
-        """Append *path* as Queued. The caller de-duplicates and normalises;
+        """Append *path* as queued. The caller de-duplicates and normalises;
         this method records."""
         with self.lock:
             self.paths.append(path)
@@ -90,10 +98,10 @@ class FileQueue:
     # -- the worker's pull surface ------------------------------------------
 
     def next_file(self) -> Optional[str]:
-        """Claim the next Queued file and return it, or None if none remain.
+        """Claim the next queued file and return it, or None if none remain.
 
         Called on the worker thread. The claim is what stops one file being
-        handed out twice: a status does not read "Running" until the display
+        handed out twice: a status does not read RUNNING until the display
         has caught up, and a file that fails in well under one display poll
         is asked for again before that happens — so the answer is recorded
         here, at the moment the file is given out.
@@ -127,7 +135,7 @@ class FileQueue:
 
         Read on the worker thread. Files can be removed while a run is going,
         so the figure is computed on demand rather than held from the start.
-        Counted per run: Done and Failed rows from earlier runs stay listed
+        Counted per run: finished and failed rows from earlier runs stay listed
         and are not part of this one. Never less than 1 — every caller
         divides by it or renders "n of N".
         """

@@ -24,7 +24,7 @@ from hebrewscribe.core.events import (
 from hebrewscribe.core.models import (
     FASTER_WHISPER_MODELS, OPENAI_DEFAULT_MODEL, RECOMMENDED_MODEL,
 )
-from hebrewscribe.core.session import FileQueue, TranscriptionSession
+from hebrewscribe.core.session import FAILED, FileQueue, TranscriptionSession
 from hebrewscribe.core.settings import DEFAULT_PRESET, SPEED_PRESETS
 from hebrewscribe.core.utils import (
     AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, OUTPUT_FORMATS, download_percent,
@@ -122,7 +122,7 @@ def _render(kind: str, payload: dict, state: dict) -> None:
     elif kind == FILE_FINISHED:
         print(f"    done: {Path(payload['path']).name}")
     elif kind == FILE_FAILED:
-        print(f"    {payload.get('status', 'failed').lower()}: "
+        print(f"    {payload.get('status', FAILED)}: "
               f"{Path(payload['path']).name}", file=sys.stderr)
         detail = payload.get("error_message")
         if detail:

@@ -6,6 +6,9 @@ worker cannot act on. These tests pin the direction of travel: every decision
 reads ``file_status``, the rows are drawn from it, and nothing reads a status
 back out of a cell.
 
+The queue holds codes. The word beside a file is composed in the presenter, so
+these tests read the cells through it rather than repeating the wording.
+
 Each harness below is built with the queue and the cells deliberately
 disagreeing. That is not a state the app can reach; it is what tells a test
 reading the queue apart from one reading the row.
@@ -14,7 +17,8 @@ reading the queue apart from one reading the row.
 import unittest
 from pathlib import Path
 
-from hebrewscribe.core.session import QUEUED
+from hebrewscribe.core.session import CANCELLED, DONE, FAILED, QUEUED, RUNNING
+from hebrewscribe.ui import presenter
 from hebrewscribe.ui.app import TranscriberApp
 from tests.helpers import install_file_queue
 from tests.ui.test_app_reorder import MockTreeview
@@ -26,6 +30,7 @@ class StatusHarness:
     _count_by_status = TranscriberApp._count_by_status
     _is_queued = TranscriberApp._is_queued
     _is_movable_index = TranscriberApp._is_movable_index
+    _retryable_paths = TranscriberApp._retryable_paths
     _status_tag = staticmethod(TranscriberApp._status_tag)
     set_tree_row = TranscriberApp.set_tree_row
     refresh_file_tree = TranscriberApp.refresh_file_tree
@@ -41,7 +46,7 @@ class StatusHarness:
 
     def _build_tree(self, cell_statuses):
         for idx, path in enumerate(self.file_paths):
-            shown = cell_statuses.get(path, QUEUED)
+            shown = presenter.status_text(cell_statuses.get(path, QUEUED))
             item_id = self.file_tree.insert(
                 "", "end",
                 values=(idx + 1, shown, "", "", Path(path).name, path))
@@ -71,24 +76,32 @@ class TestDecisionsReadTheQueue(unittest.TestCase):
     def test_the_counts_come_from_the_queue(self):
         h = StatusHarness(
             ["a.wav", "b.wav", "c.wav"],
-            statuses={"a.wav": "Done", "b.wav": "Failed", "c.wav": QUEUED})
+            statuses={"a.wav": DONE, "b.wav": FAILED, "c.wav": QUEUED})
         self.assertEqual(
             h._count_by_status(),
-            {"Queued": 1, "Done": 1, "Failed": 1, "Running": 0,
-             "Cancelled": 0})
+            {QUEUED: 1, DONE: 1, FAILED: 1, RUNNING: 0, CANCELLED: 0})
 
     def test_a_file_with_no_recorded_status_counts_as_queued(self):
         # The queue treats an unrecorded path as runnable, because a file is
         # runnable from the moment it is added.
         h = StatusHarness(["a.wav"], statuses={})
-        self.assertEqual(h._count_by_status()["Queued"], 1)
+        self.assertEqual(h._count_by_status()[QUEUED], 1)
 
     def test_a_row_is_movable_by_the_queue_not_by_its_cell(self):
         h = StatusHarness(["a.wav", "b.wav"],
-                          statuses={"a.wav": "Running", "b.wav": QUEUED},
+                          statuses={"a.wav": RUNNING, "b.wav": QUEUED},
                           cell_statuses={"a.wav": QUEUED, "b.wav": QUEUED})
         self.assertFalse(h._is_movable_index(0))
         self.assertTrue(h._is_movable_index(1))
+
+    def test_a_retry_takes_the_failed_and_cancelled_files(self):
+        h = StatusHarness(
+            ["a.wav", "b.wav", "c.wav", "d.wav"],
+            statuses={"a.wav": FAILED, "b.wav": DONE, "c.wav": CANCELLED,
+                      "d.wav": QUEUED},
+            cell_statuses={p: QUEUED for p in
+                           ("a.wav", "b.wav", "c.wav", "d.wav")})
+        self.assertEqual(h._retryable_paths(), ["a.wav", "c.wav"])
 
 
 class TestTheRowsAreDrawnFromTheQueue(unittest.TestCase):
@@ -96,20 +109,19 @@ class TestTheRowsAreDrawnFromTheQueue(unittest.TestCase):
 
     def test_a_rebuild_leaves_the_queue_untouched(self):
         h = StatusHarness(["a.wav", "b.wav"],
-                          statuses={"a.wav": "Done", "b.wav": "Failed"},
+                          statuses={"a.wav": DONE, "b.wav": FAILED},
                           cell_statuses={"a.wav": QUEUED, "b.wav": QUEUED})
         h.refresh_file_tree()
-        self.assertEqual(h.file_status,
-                         {"a.wav": "Done", "b.wav": "Failed"})
+        self.assertEqual(h.file_status, {"a.wav": DONE, "b.wav": FAILED})
 
     def test_a_rebuild_writes_the_queue_into_the_cells(self):
-        h = StatusHarness(["a.wav"], statuses={"a.wav": "Done"},
+        h = StatusHarness(["a.wav"], statuses={"a.wav": DONE},
                           cell_statuses={"a.wav": QUEUED})
         h.refresh_file_tree()
-        self.assertEqual(h.cell_status("a.wav"), "Done")
+        self.assertEqual(h.cell_status("a.wav"), presenter.status_text(DONE))
 
     def test_a_rebuild_tags_the_row_by_the_queue_status(self):
-        h = StatusHarness(["a.wav"], statuses={"a.wav": "Failed"},
+        h = StatusHarness(["a.wav"], statuses={"a.wav": FAILED},
                           cell_statuses={"a.wav": QUEUED})
         h.refresh_file_tree()
         item_id = h.file_items["a.wav"]
@@ -121,26 +133,28 @@ class TestSetTreeRowRecordsTheStatus(unittest.TestCase):
 
     def test_the_new_status_reaches_the_queue(self):
         h = StatusHarness(["a.wav"])
-        h.set_tree_row("a.wav", status="Running")
-        self.assertEqual(h.file_status["a.wav"], "Running")
+        h.set_tree_row("a.wav", status=RUNNING)
+        self.assertEqual(h.file_status["a.wav"], RUNNING)
 
-    def test_the_new_status_reaches_the_cell(self):
+    def test_the_cell_carries_the_word_for_the_code(self):
         h = StatusHarness(["a.wav"])
-        h.set_tree_row("a.wav", status="Running")
-        self.assertEqual(h.cell_status("a.wav"), "Running")
+        h.set_tree_row("a.wav", status=RUNNING)
+        self.assertEqual(h.cell_status("a.wav"),
+                         presenter.status_text(RUNNING))
 
     def test_a_row_written_without_a_status_keeps_the_queue_s_own(self):
-        h = StatusHarness(["a.wav"], statuses={"a.wav": "Running"},
+        h = StatusHarness(["a.wav"], statuses={"a.wav": RUNNING},
                           cell_statuses={"a.wav": QUEUED})
         h.set_tree_row("a.wav", progress_text="12%")
-        self.assertEqual(h.file_status["a.wav"], "Running")
-        self.assertEqual(h.cell_status("a.wav"), "Running")
+        self.assertEqual(h.file_status["a.wav"], RUNNING)
+        self.assertEqual(h.cell_status("a.wav"),
+                         presenter.status_text(RUNNING))
 
     def test_a_status_for_a_file_with_no_row_is_not_recorded(self):
         # A row removed mid-run still draws events; they must not put its
         # status back into a queue the file has left.
         h = StatusHarness(["a.wav"])
-        h.set_tree_row("gone.wav", status="Done")
+        h.set_tree_row("gone.wav", status=DONE)
         self.assertNotIn("gone.wav", h.file_status)
 
 

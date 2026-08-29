@@ -93,7 +93,7 @@ class TestExitCodes:
 
     def test_a_failed_file_exits_one(self, wav, monkeypatch):
         assert self._run(wav, monkeypatch, [
-            ("file_failed", {"path": str(wav), "status": "Failed",
+            ("file_failed", {"path": str(wav), "status": "failed",
                              "error_message": "boom"}),
             DONE_FAILED,
         ]) == cli.EXIT_FAILED

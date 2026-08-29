@@ -26,7 +26,10 @@ from hebrewscribe.ui.format import (
 )
 from hebrewscribe.core.events import EVENT_KINDS
 from hebrewscribe.core.outputs import clear_temp_file, write_atomic
-from hebrewscribe.core.session import QUEUED, FileQueue, TranscriptionSession
+from hebrewscribe.core.session import (
+    CANCELLED, DONE, FAILED, QUEUED, RUNNING, STATUS_CODES,
+    FileQueue, TranscriptionSession,
+)
 from hebrewscribe.ui import presenter
 from hebrewscribe.core.settings import (
     CONFIG_DEFAULTS, SPEED_PRESETS as ENGINE_SPEED_PRESETS, load_config,
@@ -3544,7 +3547,7 @@ class TranscriberApp(tk.Tk):
         it. A path the queue holds no status for counts as Queued, the same
         answer the queue itself gives when it looks for the next file.
         """
-        counts = {"Queued": 0, "Done": 0, "Failed": 0, "Running": 0, "Cancelled": 0}
+        counts = {QUEUED: 0, RUNNING: 0, DONE: 0, FAILED: 0, CANCELLED: 0}
         statuses = self.file_status
         for path_str in self.file_paths:
             status = statuses.get(path_str, QUEUED)
@@ -3570,9 +3573,9 @@ class TranscriberApp(tk.Tk):
         counts = self._count_by_status()
         # Start requeues Cancelled rows (see _requeue_cancelled), so they count
         # toward what a Start/Continue press would actually run.
-        queued = counts["Queued"] + counts["Cancelled"]
-        done = counts["Done"]
-        failed = counts["Failed"]
+        queued = counts[QUEUED] + counts[CANCELLED]
+        done = counts[DONE]
+        failed = counts[FAILED]
         has_history = done > 0 or failed > 0
 
         if queued > 0 and has_history:
@@ -3581,10 +3584,10 @@ class TranscriberApp(tk.Tk):
                 parts.append(f"{done} done")
             if failed > 0:
                 parts.append(f"{failed} failed")
-            if counts["Cancelled"] > 0:
-                parts.append(f"{counts['Cancelled']} cancelled")
-            if counts["Queued"] > 0:
-                parts.append(f"{counts['Queued']} queued")
+            if counts[CANCELLED] > 0:
+                parts.append(f"{counts[CANCELLED]} cancelled")
+            if counts[QUEUED] > 0:
+                parts.append(f"{counts[QUEUED]} queued")
             self._update_banner("ready", " \u00b7 ".join(parts) + " \u2014 ready to continue")
             self.title(APP_TITLE)
             self._taskbar.clear()
@@ -3980,7 +3983,7 @@ class TranscriberApp(tk.Tk):
         """The queued files a retry would run again — failed and cancelled."""
         statuses = self.file_status
         return [p for p in self.file_paths
-                if statuses.get(p, QUEUED) in ("Failed", "Cancelled")]
+                if statuses.get(p, QUEUED) in (FAILED, CANCELLED)]
 
     def _retry_failed(self) -> None:
         """Re-queue all 'Failed' or 'Cancelled' files and re-run transcription."""
@@ -4775,17 +4778,12 @@ class TranscriberApp(tk.Tk):
 
     @staticmethod
     def _status_tag(status: str) -> str:
-        """Map a display status string to a Treeview tag for color coding."""
-        s = status.lower()
-        if s == "done":
-            return "done"
-        elif s == "failed":
-            return "failed"
-        elif s in ("running", "transcribing"):
-            return "running"
-        elif s == "cancelled":
-            return "cancelled"
-        return "queued"
+        """The Treeview tag that colours a row at status code *status*.
+
+        One tag per code, and a code with no tag of its own falls back to the
+        queued colour rather than leaving the row untagged.
+        """
+        return status if status in STATUS_CODES else QUEUED
 
     def _tree_file_display(self, name: str) -> str:
         """Elide a filename to the File column and give RTL names a proper
@@ -4863,7 +4861,11 @@ class TranscriberApp(tk.Tk):
             # alternating row stripe
             tags = (tag, "stripe") if idx % 2 == 1 else (tag,)
             ordinal = idx + 1
-            item_id = self.file_tree.insert("", "end", values=(ordinal, status, progress, duration_str, self._tree_file_display(p.name), str(p)), tags=tags)
+            item_id = self.file_tree.insert(
+                "", "end",
+                values=(ordinal, presenter.status_text(status), progress,
+                        duration_str, self._tree_file_display(p.name), str(p)),
+                tags=tags)
             self.file_items[path_str] = item_id
             # Restore progress data
             if path_str in old_progress:
@@ -4890,7 +4892,7 @@ class TranscriberApp(tk.Tk):
             self._queue.set_status(path_str, status)
         current = self.file_status.get(path_str, QUEUED)
         values = list(self.file_tree.item(item_id, "values"))
-        values[1] = current
+        values[1] = presenter.status_text(current)
         if progress_text is not None:
             values[2] = progress_text
         if duration_text is not None:
@@ -4900,9 +4902,9 @@ class TranscriberApp(tk.Tk):
         # Track progress percent for canvas bar overlay
         if progress_pct is not None:
             self._tree_progress[item_id] = (progress_pct, current)
-        elif status and status.lower() == "done":
-            self._tree_progress[item_id] = (100.0, "Done")
-        elif status and status.lower() in ("failed", "cancelled"):
+        elif status == DONE:
+            self._tree_progress[item_id] = (100.0, DONE)
+        elif status in (FAILED, CANCELLED):
             self._tree_progress.pop(item_id, None)
         self._redraw_tree_progress()
 
@@ -4924,9 +4926,8 @@ class TranscriberApp(tk.Tk):
         BAR_YPAD = self._s(2)
 
         color_map = {
-            "running":     self.CLR_RUNNING_ACCENT,
-            "transcribing": self.CLR_RUNNING_ACCENT,
-            "done":        self.CLR_SUCCESS_FG,
+            RUNNING: self.CLR_RUNNING_ACCENT,
+            DONE: self.CLR_SUCCESS_FG,
         }
         bg_color = C.BORDER_LIGHT
 
@@ -4964,7 +4965,7 @@ class TranscriberApp(tk.Tk):
             # Fill (colored portion)
             fill = self._tree_bar_widgets[widget_idx]
             if fill_w > 0:
-                fill_color = color_map.get(status.lower(), self.CLR_RUNNING_ACCENT)
+                fill_color = color_map.get(status, self.CLR_RUNNING_ACCENT)
                 fill.configure(background=fill_color)
                 fill.place(x=track_x, y=bar_y, width=fill_w, height=BAR_HEIGHT)
             else:
@@ -5020,8 +5021,8 @@ class TranscriberApp(tk.Tk):
         # would be lost. Not gated on _log_entries: adding files already logs,
         # so that would make the confirm fire on every click.
         counts = self._count_by_status()
-        if (self._session_run_count > 0 or counts["Done"] > 0
-                or counts["Failed"] > 0 or counts["Cancelled"] > 0):
+        if (self._session_run_count > 0 or counts[DONE] > 0
+                or counts[FAILED] > 0 or counts[CANCELLED] > 0):
             if not messagebox.askyesno(
                     "Clear session",
                     "Clear the file list and this session's activity log and statistics?",
@@ -5070,10 +5071,10 @@ class TranscriberApp(tk.Tk):
         cancelled = 0
         if done < 0 or failed < 0 or running < 0:
             counts = self._count_by_status()
-            done = counts["Done"]
-            failed = counts["Failed"]
-            running = counts["Running"]
-            cancelled = counts["Cancelled"]
+            done = counts[DONE]
+            failed = counts[FAILED]
+            running = counts[RUNNING]
+            cancelled = counts[CANCELLED]
         queued = max(0, total - done - failed - running - cancelled)
         dur_str = self._batch_duration_str()
         size_str = self._estimate_output_size_str()
@@ -5295,7 +5296,7 @@ class TranscriberApp(tk.Tk):
         Start that then goes nowhere has lost the reason it failed, which is
         the one thing the user needed to read.
         """
-        wanted = {"Cancelled", "Failed"} if include_failed else {"Cancelled"}
+        wanted = {CANCELLED, FAILED} if include_failed else {CANCELLED}
         statuses = self.file_status
         changed = False
         for path_str in list(self.file_paths):
@@ -5322,7 +5323,7 @@ class TranscriberApp(tk.Tk):
 
         # Count only Queued files — don't re-process Done/Failed
         counts = self._count_by_status()
-        queued_count = counts["Queued"]
+        queued_count = counts[QUEUED]
         if queued_count == 0:
             messagebox.showinfo("Nothing to transcribe",
                                 "No queued files. Add files or retry failed ones.",
@@ -6316,7 +6317,7 @@ class TranscriberApp(tk.Tk):
                 bar = f"{percent:.0f}%"
                 if processed is not None and total_sec is not None and total_sec > 0:
                     bar = f"{percent:.0f}%  {format_hms(processed)}/{format_hms(total_sec)}"
-                self.set_tree_row(path_str, status="Running",
+                self.set_tree_row(path_str, status=RUNNING,
                                   progress_text=bar, progress_pct=percent)
             # Update title with per-file percent
             self._apply_app_state("running",
@@ -6345,7 +6346,7 @@ class TranscriberApp(tk.Tk):
             self._file_wall_starts[path_str] = time.time()
             self._file_paused_starts[path_str] = self._paused_now()
             self._queue.mark_started(path_str)
-            self.set_tree_row(path_str, status="Running", progress_text="0%", progress_pct=0.0)
+            self.set_tree_row(path_str, status=RUNNING, progress_text="0%", progress_pct=0.0)
             # The row now says Running, so file_status alone keeps this file
             # from being handed out again and the claim has done its job.
             self._release_claim(path_str)
@@ -6406,7 +6407,7 @@ class TranscriberApp(tk.Tk):
             # Show wall-clock elapsed time instead of bare "100%"
             file_wall = self._file_elapsed(path_str)
             elapsed_str = format_hms(file_wall) if file_wall > 0 else "Done"
-            self.set_tree_row(path_str, status="Done", progress_text=elapsed_str, progress_pct=100.0)
+            self.set_tree_row(path_str, status=DONE, progress_text=elapsed_str, progress_pct=100.0)
             self._cancel_progress_anim(self.current_progress)
             self.current_progress["value"] = 100
             self._current_file_pct = 100.0
@@ -6422,7 +6423,7 @@ class TranscriberApp(tk.Tk):
         elif kind == "file_failed":
             path_str = payload["path"]
             self._activity_on_file_failed(path_str, payload.get("error_message", ""),
-                                          status=payload.get("status", "Failed"))
+                                          status=payload.get("status", FAILED))
             self._log_current_file = None
             error_msg = payload.get("error_message", "")
             if error_msg:
@@ -6432,7 +6433,7 @@ class TranscriberApp(tk.Tk):
             if error_msg:
                 first_line = shorten(error_msg.split("\n")[0], 60)
                 inline_err = f"\u26a0 {first_line}"
-            self.set_tree_row(path_str, status=payload.get("status", "Failed"),
+            self.set_tree_row(path_str, status=payload.get("status", FAILED),
                               progress_text=inline_err or "--")
         elif kind == "paused":
             # The session's clock already recorded the pause on its way here;
@@ -6866,7 +6867,7 @@ class TranscriberApp(tk.Tk):
         self._activity_update_files_summary()
 
     def _activity_on_file_failed(self, path_str: str, error_msg: str,
-                                status: str = "Failed") -> None:
+                                status: str = FAILED) -> None:
         """Update a file node to show failure/cancellation and expand on error."""
         if path_str not in self._activity_file_nodes:
             return
@@ -6874,7 +6875,7 @@ class TranscriberApp(tk.Tk):
         node_id = self._activity_file_nodes[path_str]
         name = Path(path_str).name
 
-        if status == "Cancelled":
+        if status == CANCELLED:
             # Cancelled files get a neutral dash, not a failure X
             tree.item(node_id, text=self._activity_file_label("\u2014", name),
                       values=("\u2014", ""),

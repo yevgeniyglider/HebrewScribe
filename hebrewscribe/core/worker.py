@@ -27,6 +27,7 @@ from hebrewscribe.core.utils import (
     probe_duration_seconds, safe_stem, unique_stem,
 )
 from hebrewscribe.core.outputs import write_txt, write_srt, write_json
+from hebrewscribe.core.session import CANCELLED, FAILED
 
 logger = logging.getLogger("HebrewScribe")
 
@@ -1527,7 +1528,7 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
                 host.post_event("log", message=f"Done: {p.name}")
             except CancelledByUser:
                 running_count = 0
-                host.post_event("file_failed", path=file_path, status="Cancelled")
+                host.post_event("file_failed", path=file_path, status=CANCELLED)
                 raise
             except Exception as file_exc:
                 # --- Auto-recovery for corrupt CTranslate2 models ---
@@ -1572,7 +1573,7 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
                     except CancelledByUser:
                         running_count = 0
                         host.post_event("file_failed", path=file_path,
-                                        status="Cancelled")
+                                        status=CANCELLED)
                         raise
                     except Exception as retry_exc:
                         # Recovery or retry failed — fall through to normal
@@ -1585,7 +1586,7 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
                 failed_count += 1
                 running_count = 0
                 error_detail = f"{file_exc}\n\n{traceback.format_exc()}"
-                host.post_event("file_failed", path=file_path, status="Failed", error_message=error_detail)
+                host.post_event("file_failed", path=file_path, status=FAILED, error_message=error_detail)
                 host.post_event("overall_progress", value=done_count, done=done_count, failed=failed_count, running=running_count)
                 host.post_event("log", message=f"ERROR in {p.name}: {file_exc}")
                 host.post_event("log", message=traceback.format_exc())

@@ -64,6 +64,26 @@ class TestJobStatus:
         assert presenter.job_status_line("file") == "file"
 
 
+class TestQueueStatus:
+    """The words a queue row shows, one per engine status code."""
+
+    def test_each_code(self):
+        assert presenter.status_text("queued") == "Queued"
+        assert presenter.status_text("running") == "Running"
+        assert presenter.status_text("done") == "Done"
+        assert presenter.status_text("failed") == "Failed"
+        assert presenter.status_text("cancelled") == "Cancelled"
+
+    def test_every_code_the_engine_uses_has_a_word(self):
+        from hebrewscribe.core.session import STATUS_CODES
+        for code in STATUS_CODES:
+            assert presenter.status_text(code) != code, \
+                f"{code!r} has no word in the presenter"
+
+    def test_an_unknown_code_shows_itself(self):
+        assert presenter.status_text("someday_status") == "someday_status"
+
+
 class TestRunSummary:
     def test_finished(self):
         assert presenter.run_summary(3, 1) == \

@@ -352,28 +352,28 @@ class TestRunTotalFollowsTheQueue(unittest.TestCase):
         return TranscriberApp.run_total(harness)
 
     def test_at_the_start_it_is_the_queued_count(self):
-        h = _RunTotalHarness(["a", "b", "c"], {p: "Queued" for p in "abc"})
+        h = _RunTotalHarness(["a", "b", "c"], {p: "queued" for p in "abc"})
         self.assertEqual(self._total(h), 3)
 
     def test_started_files_still_count_after_they_finish(self):
         h = _RunTotalHarness(["a", "b", "c"],
-                             {"a": "Done", "b": "Running", "c": "Queued"})
+                             {"a": "done", "b": "running", "c": "queued"})
         h._run_started_paths.update({"a", "b"})
         self.assertEqual(self._total(h), 3)
 
     def test_removing_a_queued_file_shrinks_the_total(self):
         h = _RunTotalHarness(["a", "b", "c"],
-                             {"a": "Done", "b": "Running", "c": "Queued"})
+                             {"a": "done", "b": "running", "c": "queued"})
         h._run_started_paths.update({"a", "b"})
         h.file_paths.remove("c")
         self.assertEqual(self._total(h), 2)
 
     def test_rows_from_an_earlier_run_are_not_counted(self):
-        h = _RunTotalHarness(["old", "a"], {"old": "Done", "a": "Queued"})
+        h = _RunTotalHarness(["old", "a"], {"old": "done", "a": "queued"})
         self.assertEqual(self._total(h), 1)
 
     def test_a_file_restarted_after_recovery_counts_once(self):
-        h = _RunTotalHarness(["a"], {"a": "Running"})
+        h = _RunTotalHarness(["a"], {"a": "running"})
         h._run_started_paths.add("a")
         h._run_started_paths.add("a")
         self.assertEqual(self._total(h), 1)
@@ -1220,23 +1220,23 @@ class TestRetryRefreshesTheCountsItChanged(unittest.TestCase):
         app.file_tree = _RequeueTree(
             {app.file_items[p]: s for p, s in statuses.items()})
         app.file_errors = {p: "boom" for p, s in statuses.items()
-                           if s == "Failed"}
+                           if s == "failed"}
         return app
 
     def test_a_retry_refreshes_the_summary(self):
-        app = self._app({"a.mp3": "Failed", "b.mp3": "Done"})
+        app = self._app({"a.mp3": "failed", "b.mp3": "done"})
         app._requeue_cancelled(include_failed=True)
         self.assertIn("update_overall_summary", app.calls)
         self.assertEqual(app.file_errors, {})
 
     def test_a_plain_start_refreshes_it_too(self):
-        app = self._app({"a.mp3": "Cancelled"})
+        app = self._app({"a.mp3": "cancelled"})
         app._requeue_cancelled()
         self.assertIn("update_overall_summary", app.calls)
 
     def test_a_failed_row_survives_a_plain_start(self):
         # Only a retry folds failures back in; Start leaves the reason to read.
-        app = self._app({"a.mp3": "Failed"})
+        app = self._app({"a.mp3": "failed"})
         app._requeue_cancelled()
         self.assertEqual(app.calls, [])
         self.assertEqual(app.file_errors, {"a.mp3": "boom"})

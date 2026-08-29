@@ -1765,7 +1765,7 @@ class TestWorkerDiarization(unittest.TestCase):
             done = [p for k, p in app.events if k == "done"][0]
             self.assertTrue(done["cancelled"])
             failed = [p for k, p in app.events if k == "file_failed"]
-            self.assertEqual(failed[0]["status"], "Cancelled")
+            self.assertEqual(failed[0]["status"], "cancelled")
             # Speaker identification leads, so a cancel there stops the file
             # before any transcription work or output happens.
             self.assertFalse(list(Path(tmpdir).glob("*.txt")))
