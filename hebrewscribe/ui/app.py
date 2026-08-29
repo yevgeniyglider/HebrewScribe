@@ -3929,13 +3929,18 @@ class TranscriberApp(tk.Tk):
                 state="normal" if (retryable and not is_running) else "disabled")
             self._tree_menu.tk_popup(event.x_root, event.y_root)
 
-    def _show_file_error(self) -> None:
-        """Display the stored error message for the selected file."""
-        selected = self.file_tree.selection()
-        if not selected:
-            return
-        item_to_path = {v: k for k, v in self.file_items.items()}
-        path_str = item_to_path.get(selected[0], "")
+    def _show_file_error(self, path_str: Optional[str] = None) -> None:
+        """Display the stored error message for a file.
+
+        Named or not: the context menu acts on the selection, a click in the
+        Transcript column names the row it landed on.
+        """
+        if path_str is None:
+            selected = self.file_tree.selection()
+            if not selected:
+                return
+            item_to_path = {v: k for k, v in self.file_items.items()}
+            path_str = item_to_path.get(selected[0], "")
         error = self.file_errors.get(path_str)
         if error:
             messagebox.showerror(f"Error: {bidi_name(Path(path_str).name)}",
@@ -4893,7 +4898,12 @@ class TranscriberApp(tk.Tk):
                             tags=(self._status_tag(current),))
 
     def _on_tree_click(self, event) -> None:
-        """A click in the Transcript column acts on the row it landed on."""
+        """A click in the Transcript column acts on the row it landed on.
+
+        The column offers one thing per status, so the click does what that
+        row's cell says: show a finished file's transcripts, or the reason
+        one did not work.
+        """
         if self.file_tree.identify_column(event.x) != TRANSCRIPT_COLUMN:
             return
         row_id = self.file_tree.identify_row(event.y)
@@ -4901,7 +4911,12 @@ class TranscriberApp(tk.Tk):
             return
         item_to_path = {v: k for k, v in self.file_items.items()}
         path_str = item_to_path.get(row_id)
-        if path_str:
+        if not path_str:
+            return
+        status = self.file_status.get(path_str, QUEUED)
+        if status == FAILED:
+            self._show_file_error(path_str)
+        elif status == DONE:
             self._show_transcripts(path_str)
 
     def _show_transcripts(self, path_str: str) -> None:

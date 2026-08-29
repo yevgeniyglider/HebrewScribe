@@ -68,10 +68,10 @@ class TestQueueStatus:
     """The words a queue row shows, one per engine status code."""
 
     def test_each_code(self):
-        assert presenter.status_text("queued") == "Queued"
-        assert presenter.status_text("running") == "Running"
-        assert presenter.status_text("done") == "Done"
-        assert presenter.status_text("failed") == "Failed"
+        assert presenter.status_text("queued") == "Waiting"
+        assert presenter.status_text("running") == "Transcribing"
+        assert presenter.status_text("done") == "✓ Done"
+        assert presenter.status_text("failed") == "Didn’t work"
         assert presenter.status_text("cancelled") == "Cancelled"
 
     def test_every_code_the_engine_uses_has_a_word(self):
@@ -93,8 +93,11 @@ class TestTranscriptAction:
     def test_a_finished_file_with_nothing_written_offers_nothing(self):
         assert presenter.transcript_action("done", has_outputs=False) == ""
 
-    def test_every_other_status_offers_nothing(self):
-        for code in ("queued", "running", "failed", "cancelled"):
+    def test_a_failed_file_offers_the_reason(self):
+        assert presenter.transcript_action("failed") == "See why"
+
+    def test_the_rest_offer_nothing(self):
+        for code in ("queued", "running", "cancelled"):
             assert presenter.transcript_action(code, has_outputs=True) == "", \
                 f"{code!r} offered something"
 

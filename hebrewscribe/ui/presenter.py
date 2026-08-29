@@ -65,10 +65,10 @@ def job_status_line(code: str, idx: Optional[int] = None,
 # -- the queue's statuses --------------------------------------------------
 
 _QUEUE_STATUS = {
-    "queued": "Queued",
-    "running": "Running",
-    "done": "Done",
-    "failed": "Failed",
+    "queued": "Waiting",
+    "running": "Transcribing",
+    "done": "✓ Done",
+    "failed": "Didn’t work",
     "cancelled": "Cancelled",
 }
 
@@ -81,11 +81,14 @@ def status_text(code: str) -> str:
 def transcript_action(code: str, has_outputs: bool = False) -> str:
     """What a row's Transcript column offers at status *code*.
 
-    A finished file offers the way to the transcripts it produced; a row
-    with nothing written has nothing to offer.
+    A finished file offers the way to the transcripts it produced, and one
+    that did not work offers the reason. A row with nothing written has
+    nothing to offer.
     """
     if code == "done" and has_outputs:
         return "Show"
+    if code == "failed":
+        return "See why"
     return ""
 
 

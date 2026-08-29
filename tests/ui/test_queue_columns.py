@@ -46,7 +46,11 @@ class ColumnHarness:
         self.file_durations = dict(durations or {})
         self.file_outputs = dict(outputs or {})
         self.file_errors = {}
+        self.errors_shown = []
         self.refresh_file_tree()
+
+    def _show_file_error(self, path_str):
+        self.errors_shown.append(path_str)
 
     def click(self, path, column):
         """Click *path*'s row in *column* ("#0", "#1", …)."""
@@ -171,6 +175,27 @@ class TestTheTranscriptColumn(unittest.TestCase):
         with patch("hebrewscribe.ui.app.reveal_path") as reveal:
             h.click("a.wav", TRANSCRIPT_COLUMN)
         reveal.assert_not_called()
+
+
+class TestAFailedRowExplainsItself(unittest.TestCase):
+    """A file that did not work says so and offers the reason."""
+
+    def _failed(self):
+        h = ColumnHarness(["a.wav"], statuses={"a.wav": FAILED})
+        h.file_errors["a.wav"] = "the model would not load"
+        h.refresh_file_tree()
+        return h
+
+    def test_the_transcript_column_offers_the_reason(self):
+        self.assertEqual(self._failed().cells("a.wav")[2],
+                         presenter.transcript_action(FAILED))
+
+    def test_clicking_it_shows_the_error(self):
+        h = self._failed()
+        with patch("hebrewscribe.ui.app.reveal_path") as reveal:
+            h.click("a.wav", TRANSCRIPT_COLUMN)
+        reveal.assert_not_called()
+        self.assertEqual(h.errors_shown, ["a.wav"])
 
 
 class TestTheQueueCarriesNoProgress(unittest.TestCase):
