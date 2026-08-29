@@ -176,6 +176,15 @@ class TestTheTranscriptColumn(unittest.TestCase):
             h.click("a.wav", TRANSCRIPT_COLUMN)
         reveal.assert_not_called()
 
+    def test_clicking_the_column_heading_reveals_nothing(self):
+        # A click above the first row lands on no row at all.
+        h = self._done()
+        with patch("hebrewscribe.ui.app.reveal_path") as reveal:
+            h._on_tree_click(_Click(
+                x=int(TRANSCRIPT_COLUMN[1:]) * MockTreeview.COLUMN_WIDTH,
+                y=-1))
+        reveal.assert_not_called()
+
 
 class TestAFailedRowExplainsItself(unittest.TestCase):
     """A file that did not work says so and offers the reason."""
