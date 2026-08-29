@@ -14,13 +14,15 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 CORE_DIR = REPO_ROOT / "hebrewscribe" / "core"
-CORE_FILES = sorted(CORE_DIR.glob("*.py"))
+CORE_FILES = sorted(CORE_DIR.rglob("*.py"))
 
 
 def _module_name(path: Path) -> str:
-    if path.name == "__init__.py":
-        return "hebrewscribe.core"
-    return f"hebrewscribe.core.{path.stem}"
+    rel = path.relative_to(REPO_ROOT).with_suffix("")
+    parts = list(rel.parts)
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
 
 
 def _forbidden_imports(tree: ast.AST):
@@ -40,10 +42,19 @@ def _forbidden_imports(tree: ast.AST):
                 if root == "tkinter" or module == "hebrewscribe.ui" \
                         or module.startswith("hebrewscribe.ui."):
                     bad.append((node.lineno, module))
+                # The package can also arrive as a name: from hebrewscribe
+                # import ui.
+                if module == "hebrewscribe":
+                    bad.extend((node.lineno, f"{module}.{a.name}")
+                               for a in node.names if a.name == "ui")
             else:
-                # A relative import can only reach the ui package by naming it.
+                # A relative import reaches the ui package either by naming
+                # it in the module path or by importing it as a name.
                 if root == "ui":
                     bad.append((node.lineno, "." * node.level + module))
+                elif not module:
+                    bad.extend((node.lineno, "." * node.level + a.name)
+                               for a in node.names if a.name == "ui")
     return bad
 
 
