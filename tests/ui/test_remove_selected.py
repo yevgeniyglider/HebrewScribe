@@ -107,9 +107,8 @@ class RemoveHarness:
 
         if statuses is None:
             statuses = {p: "Queued" for p in paths}
-        self._statuses = statuses
-        # The app keeps this map beside the tree; run_total() reads it from
-        # the worker thread rather than touching Tk.
+        # The queue holds the statuses: the worker thread reads them there
+        # rather than touching Tk, and so does every decision the app makes.
         self.file_status.update(statuses)
         self._build_tree()
 
@@ -122,7 +121,7 @@ class RemoveHarness:
         self.file_tree._counter = 0
         self.file_items.clear()
         for idx, path in enumerate(self.file_paths):
-            status = self._statuses.get(path, "Queued")
+            status = self.file_status.get(path, "Queued")
             ordinal = idx + 1
             item_id = self.file_tree.insert(
                 "", "end",
@@ -194,6 +193,7 @@ RemoveHarness._RUN_BUSY_TITLE = TranscriberApp._RUN_BUSY_TITLE
 RemoveHarness._run_active = TranscriberApp._run_active
 RemoveHarness._active_file_paths = TranscriberApp._active_file_paths
 RemoveHarness._removable_selection = TranscriberApp._removable_selection
+RemoveHarness._retryable_paths = TranscriberApp._retryable_paths
 RemoveHarness._on_dnd_drop = TranscriberApp._on_dnd_drop
 
 

@@ -1192,6 +1192,7 @@ class TestRetryRefreshesTheCountsItChanged(unittest.TestCase):
 
     def _app(self, statuses):
         from hebrewscribe.ui.app import TranscriberApp
+        from tests.helpers import install_file_queue
 
         class _App:
             _requeue_cancelled = TranscriberApp._requeue_cancelled
@@ -1203,6 +1204,7 @@ class TestRetryRefreshesTheCountsItChanged(unittest.TestCase):
                 self.file_tree = None
 
             def set_tree_row(self, path_str, **kwargs):
+                self.file_status[path_str] = kwargs["status"]
                 self.file_tree.set_status(self.file_items[path_str],
                                           kwargs["status"])
 
@@ -1213,6 +1215,7 @@ class TestRetryRefreshesTheCountsItChanged(unittest.TestCase):
                 self.calls.append("update_overall_summary")
 
         app = _App()
+        install_file_queue(app, list(statuses), dict(statuses))
         app.file_items = {p: f"I{i}" for i, p in enumerate(statuses)}
         app.file_tree = _RequeueTree(
             {app.file_items[p]: s for p, s in statuses.items()})

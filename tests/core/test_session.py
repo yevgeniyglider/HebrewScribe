@@ -53,13 +53,12 @@ class TestMembership:
 
 
 class TestStatuses:
-    def test_replace_statuses_adopts_the_mapping_wholesale(self):
+    def test_set_status_records_one_file_s_own(self):
         q = FileQueue()
         q.add("a")
         q.add("b")
         q.set_status("a", "Running")
-        q.replace_statuses({"a": "Done", "b": "Failed"})
-        assert q.status == {"a": "Done", "b": "Failed"}
+        assert q.status == {"a": "Running", "b": "Queued"}
 
     def test_claimed_snapshot_is_a_copy(self):
         q = FileQueue()

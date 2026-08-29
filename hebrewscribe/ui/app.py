@@ -26,7 +26,7 @@ from hebrewscribe.ui.format import (
 )
 from hebrewscribe.core.events import EVENT_KINDS
 from hebrewscribe.core.outputs import clear_temp_file, write_atomic
-from hebrewscribe.core.session import FileQueue, TranscriptionSession
+from hebrewscribe.core.session import QUEUED, FileQueue, TranscriptionSession
 from hebrewscribe.ui import presenter
 from hebrewscribe.core.settings import (
     CONFIG_DEFAULTS, SPEED_PRESETS as ENGINE_SPEED_PRESETS, load_config,
@@ -3538,12 +3538,16 @@ class TranscriberApp(tk.Tk):
         return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
 
     def _count_by_status(self) -> dict:
-        """Scan the tree and return counts by status: Queued, Done, Failed, Running, Cancelled."""
+        """How many queued files sit at each status.
+
+        Read from the queue, which is where a status lives — the rows render
+        it. A path the queue holds no status for counts as Queued, the same
+        answer the queue itself gives when it looks for the next file.
+        """
         counts = {"Queued": 0, "Done": 0, "Failed": 0, "Running": 0, "Cancelled": 0}
-        for item_id in self.file_items.values():
-            if not self.file_tree.exists(item_id):
-                continue
-            status = self.file_tree.item(item_id, "values")[1]
+        statuses = self.file_status
+        for path_str in self.file_paths:
+            status = statuses.get(path_str, QUEUED)
             if status in counts:
                 counts[status] += 1
         return counts
@@ -3916,11 +3920,7 @@ class TranscriberApp(tk.Tk):
                     label,
                     state="normal" if self._move_capability[key] else "disabled")
             # Enable "Retry failed" only when failed/cancelled rows exist anywhere
-            retryable = any(
-                self.file_tree.exists(iid)
-                and self.file_tree.item(iid, "values")[1] in ("Failed", "Cancelled")
-                for iid in self.file_items.values()
-            )
+            retryable = bool(self._retryable_paths())
             self._tree_menu.entryconfig(
                 "Retry failed",
                 state="normal" if (retryable and not is_running) else "disabled")
@@ -3976,15 +3976,15 @@ class TranscriberApp(tk.Tk):
             self.file_tree.item(self._hover_row_id, tags=new_tags)
         self._hover_row_id = None
 
+    def _retryable_paths(self) -> List[str]:
+        """The queued files a retry would run again — failed and cancelled."""
+        statuses = self.file_status
+        return [p for p in self.file_paths
+                if statuses.get(p, QUEUED) in ("Failed", "Cancelled")]
+
     def _retry_failed(self) -> None:
         """Re-queue all 'Failed' or 'Cancelled' files and re-run transcription."""
-        failed_paths = []
-        for path_str, item_id in self.file_items.items():
-            if not self.file_tree.exists(item_id):
-                continue
-            status = self.file_tree.item(item_id, "values")[1]
-            if status in ("Failed", "Cancelled"):
-                failed_paths.append(path_str)
+        failed_paths = self._retryable_paths()
         if not failed_paths:
             messagebox.showinfo("Nothing to retry", "No failed or cancelled files in the queue.", parent=self)
             return
@@ -4028,13 +4028,17 @@ class TranscriberApp(tk.Tk):
     def _move_selection_bottom(self) -> None:
         self._move_selected("bottom")
 
+    def _is_queued(self, path_str: str) -> bool:
+        """Whether *path_str* may still change places in the queue.
+
+        A file is movable while it is queued; once the run has taken it, its
+        place is settled. The queue answers, not the row that shows it.
+        """
+        return self.file_status.get(path_str, QUEUED) == QUEUED
+
     def _is_movable_index(self, idx: int) -> bool:
-        """Return True if the file at index idx has 'Queued' status."""
-        path_str = self.file_paths[idx]
-        item_id = self.file_items.get(path_str)
-        if not item_id or not self.file_tree.exists(item_id):
-            return False
-        return self.file_tree.item(item_id, "values")[1] == "Queued"
+        """Whether the file at index *idx* may still change places."""
+        return self._is_queued(self.file_paths[idx])
 
     def _move_selected(self, direction: str) -> None:
         """Move selected Queued rows in the given direction.
@@ -4090,11 +4094,8 @@ class TranscriberApp(tk.Tk):
                 if target in set(positions[:pi]):
                     continue  # blocked by sibling that couldn't move
                 # Check if target is immovable
-                target_path = order[target]
-                target_item = self.file_items.get(target_path)
-                if target_item and self.file_tree.exists(target_item):
-                    if self.file_tree.item(target_item, "values")[1] != "Queued":
-                        continue  # immovable wall
+                if not self._is_queued(order[target]):
+                    continue  # immovable wall
                 order[pos], order[target] = order[target], order[pos]
                 positions[pi] = target
 
@@ -4108,11 +4109,8 @@ class TranscriberApp(tk.Tk):
                     continue
                 if target in set(positions[pi + 1:]):
                     continue  # blocked by sibling that couldn't move
-                target_path = order[target]
-                target_item = self.file_items.get(target_path)
-                if target_item and self.file_tree.exists(target_item):
-                    if self.file_tree.item(target_item, "values")[1] != "Queued":
-                        continue  # immovable wall
+                if not self._is_queued(order[target]):
+                    continue  # immovable wall
                 order[pos], order[target] = order[target], order[pos]
                 positions[pi] = target
 
@@ -4121,13 +4119,10 @@ class TranscriberApp(tk.Tk):
             # Insert after any leading immovable rows
             insert_at = 0
             for i, p in enumerate(remaining):
-                item_id = self.file_items.get(p)
-                if item_id and self.file_tree.exists(item_id):
-                    if self.file_tree.item(item_id, "values")[1] == "Queued":
-                        insert_at = i
-                        break
-                    else:
-                        insert_at = i + 1
+                if self._is_queued(p):
+                    insert_at = i
+                    break
+                insert_at = i + 1
             order[:] = remaining[:insert_at] + moving_paths + remaining[insert_at:]
 
         elif direction == "bottom":
@@ -4135,13 +4130,10 @@ class TranscriberApp(tk.Tk):
             # Insert before any trailing immovable rows
             insert_at = len(remaining)
             for i in range(len(remaining) - 1, -1, -1):
-                item_id = self.file_items.get(remaining[i])
-                if item_id and self.file_tree.exists(item_id):
-                    if self.file_tree.item(item_id, "values")[1] == "Queued":
-                        insert_at = i + 1
-                        break
-                    else:
-                        insert_at = i
+                if self._is_queued(remaining[i]):
+                    insert_at = i + 1
+                    break
+                insert_at = i
             order[:] = remaining[:insert_at] + moving_paths + remaining[insert_at:]
         else:
             return
@@ -4842,39 +4834,40 @@ class TranscriberApp(tk.Tk):
             logger.debug("Tree name re-elision failed", exc_info=True)
 
     def refresh_file_tree(self) -> None:
-        current_rows = {path: self.file_tree.item(item_id, "values") for path, item_id in self.file_items.items() if self.file_tree.exists(item_id)}
-        # Preserve progress data across refresh (keyed by path)
+        """Rebuild every row from the state that owns it.
+
+        The status comes from the queue and the length from the probed
+        durations; only the estimate text is the row's own, so it is the one
+        thing carried across from the cells.
+        """
+        old_estimate = {}
         old_progress = {}
         for path_str, item_id in self.file_items.items():
             if item_id in self._tree_progress:
                 old_progress[path_str] = self._tree_progress[item_id]
+            if self.file_tree.exists(item_id):
+                values = self.file_tree.item(item_id, "values")
+                if len(values) > 2:
+                    old_estimate[path_str] = values[2]
         self._tree_progress.clear()
         for item in self.file_tree.get_children():
             self.file_tree.delete(item)
         self.file_items = {}
-        new_status: Dict[str, str] = {}
+        statuses = self.file_status
         for idx, path_str in enumerate(self.file_paths):
             p = Path(path_str)
-            previous = current_rows.get(path_str)
-            if previous and len(previous) >= 6:
-                _ord, status, progress, duration_str, _, _ = previous
-            elif previous and len(previous) >= 5:
-                status, progress, _, _ = previous[1:5]
-                duration_str = format_hms(self.file_durations.get(path_str))
-            else:
-                status, progress = "Queued", ""
-                duration_str = format_hms(self.file_durations.get(path_str))
+            status = statuses.get(path_str, QUEUED)
+            progress = old_estimate.get(path_str, "")
+            duration_str = format_hms(self.file_durations.get(path_str))
             tag = self._status_tag(status)
             # alternating row stripe
             tags = (tag, "stripe") if idx % 2 == 1 else (tag,)
             ordinal = idx + 1
             item_id = self.file_tree.insert("", "end", values=(ordinal, status, progress, duration_str, self._tree_file_display(p.name), str(p)), tags=tags)
             self.file_items[path_str] = item_id
-            new_status[path_str] = status
             # Restore progress data
             if path_str in old_progress:
                 self._tree_progress[item_id] = old_progress[path_str]
-        self._queue.replace_statuses(new_status)
         self._update_empty_state()
         self._redraw_tree_progress()
         # Rows changed: emptying the queue moves no view fraction, so the
@@ -4884,22 +4877,29 @@ class TranscriberApp(tk.Tk):
     def set_tree_row(self, path_str: str, status: Optional[str] = None,
                      progress_text: Optional[str] = None, duration_text: Optional[str] = None,
                      progress_pct: Optional[float] = None) -> None:
+        """Record a row's new state and redraw it.
+
+        A status goes to the queue, which is what the run reads, and the cell
+        is written from there — so the row can never carry a status the
+        scheduler has not been told about.
+        """
         item_id = self.file_items.get(path_str)
         if not item_id or not self.file_tree.exists(item_id):
             return
-        values = list(self.file_tree.item(item_id, "values"))
         if status is not None:
-            values[1] = status
+            self._queue.set_status(path_str, status)
+        current = self.file_status.get(path_str, QUEUED)
+        values = list(self.file_tree.item(item_id, "values"))
+        values[1] = current
         if progress_text is not None:
             values[2] = progress_text
         if duration_text is not None:
             values[3] = duration_text
-        tag = self._status_tag(values[1])
-        self.file_tree.item(item_id, values=tuple(values), tags=(tag,))
-        self._queue.set_status(path_str, values[1])
+        self.file_tree.item(item_id, values=tuple(values),
+                            tags=(self._status_tag(current),))
         # Track progress percent for canvas bar overlay
         if progress_pct is not None:
-            self._tree_progress[item_id] = (progress_pct, values[1])
+            self._tree_progress[item_id] = (progress_pct, current)
         elif status and status.lower() == "done":
             self._tree_progress[item_id] = (100.0, "Done")
         elif status and status.lower() in ("failed", "cancelled"):
@@ -5296,12 +5296,11 @@ class TranscriberApp(tk.Tk):
         the one thing the user needed to read.
         """
         wanted = {"Cancelled", "Failed"} if include_failed else {"Cancelled"}
+        statuses = self.file_status
         changed = False
-        for path_str, item_id in list(self.file_items.items()):
-            if not self.file_tree.exists(item_id):
-                continue
-            if self.file_tree.item(item_id, "values")[1] in wanted:
-                self.set_tree_row(path_str, status="Queued", progress_text="")
+        for path_str in list(self.file_paths):
+            if statuses.get(path_str, QUEUED) in wanted:
+                self.set_tree_row(path_str, status=QUEUED, progress_text="")
                 self.file_errors.pop(path_str, None)
                 changed = True
         if changed:
@@ -5332,12 +5331,10 @@ class TranscriberApp(tk.Tk):
 
         self._show_stats()  # reveal stats panel on first run
         # Only clear errors for files that are Queued (being re-run)
+        statuses = self.file_status
         for path_str in list(self.file_errors.keys()):
-            item_id = self.file_items.get(path_str)
-            if item_id and self.file_tree.exists(item_id):
-                status = self.file_tree.item(item_id, "values")[1]
-                if status == "Queued":
-                    self.file_errors.pop(path_str, None)
+            if statuses.get(path_str, QUEUED) == QUEUED:
+                self.file_errors.pop(path_str, None)
         self._job_wall_start = time.time()
         self._batch_audio_done = 0.0
         self._batch_audio_total = 0.0
@@ -6123,31 +6120,33 @@ class TranscriberApp(tk.Tk):
         # Update per-file estimates for queued files
         self._update_queued_estimates(batch_speed)
 
+    def _row_estimate(self, path_str: str) -> str:
+        """The estimate text a queued row currently shows, if any."""
+        item_id = self.file_items.get(path_str)
+        if not item_id or not self.file_tree.exists(item_id):
+            return ""
+        values = self.file_tree.item(item_id, "values")
+        return values[2] if len(values) > 2 else ""
+
     def _clear_queued_estimates(self) -> None:
         """Blank any stale estimate text on still-queued rows."""
-        for path_str, item_id in self.file_items.items():
-            if not self.file_tree.exists(item_id):
-                continue
-            values = self.file_tree.item(item_id, "values")
-            if values[1] == "Queued" and values[2]:
+        for path_str in self.file_paths:
+            if self._is_queued(path_str) and self._row_estimate(path_str):
                 self.set_tree_row(path_str, progress_text="")
 
     def _update_queued_estimates(self, batch_speed: float) -> None:
         """Show estimated processing time on queued rows based on current batch speed."""
         if batch_speed <= 0:
             return
-        for path_str, item_id in self.file_items.items():
-            if not self.file_tree.exists(item_id):
-                continue
-            values = self.file_tree.item(item_id, "values")
-            if values[1] != "Queued":
+        for path_str in self.file_paths:
+            if not self._is_queued(path_str):
                 continue
             dur = self.file_durations.get(path_str)
             if dur and dur > 0:
                 est_wall = dur / batch_speed
                 # Sanity cap: a wrong number destroys trust — blank is better.
                 if est_wall > 8 * 3600:
-                    if values[2]:
+                    if self._row_estimate(path_str):
                         self.set_tree_row(path_str, progress_text="")
                     continue
                 self.set_tree_row(path_str, progress_text=f"~{format_hms(est_wall)}")

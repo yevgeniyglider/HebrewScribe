@@ -97,7 +97,11 @@ class ReorderHarness:
         statuses: dict path -> status (default all "Queued")
         """
         from tests.helpers import install_file_queue
-        install_file_queue(self, paths)
+        if statuses is None:
+            statuses = {p: "Queued" for p in paths}
+        # The queue holds the statuses, because that is where _move_selected
+        # reads them; the rows below are drawn from it.
+        install_file_queue(self, paths, statuses)
         self.file_items = {}
         self.file_tree = MockTreeview()
         self.worker_thread = None  # no batch running
@@ -110,10 +114,6 @@ class ReorderHarness:
         self._btn_move_down = _FakeBtn()
         self._btn_move_bottom = _FakeBtn()
 
-        if statuses is None:
-            statuses = {p: "Queued" for p in paths}
-        self._statuses = statuses
-
         self._build_tree()
 
     def _build_tree(self):
@@ -123,7 +123,7 @@ class ReorderHarness:
         self.file_tree._counter = 0
         self.file_items.clear()
         for idx, path in enumerate(self.file_paths):
-            status = self._statuses.get(path, "Queued")
+            status = self.file_status.get(path, "Queued")
             ordinal = idx + 1
             item_id = self.file_tree.insert(
                 "", "end",
@@ -163,12 +163,13 @@ class ReorderHarness:
 
     # --- Imported from TranscriberApp ---
 
+    def _is_queued(self, path_str):
+        from hebrewscribe.ui.app import TranscriberApp
+        return TranscriberApp._is_queued(self, path_str)
+
     def _is_movable_index(self, idx):
-        path_str = self.file_paths[idx]
-        item_id = self.file_items.get(path_str)
-        if not item_id or not self.file_tree.exists(item_id):
-            return False
-        return self.file_tree.item(item_id, "values")[1] == "Queued"
+        from hebrewscribe.ui.app import TranscriberApp
+        return TranscriberApp._is_movable_index(self, idx)
 
     def _run_active(self):
         from hebrewscribe.ui.app import TranscriberApp

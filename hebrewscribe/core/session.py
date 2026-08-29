@@ -87,13 +87,6 @@ class FileQueue:
         with self.lock:
             self.status[path] = status
 
-    def replace_statuses(self, statuses: Dict[str, str]) -> None:
-        """Adopt *statuses* wholesale — for a display that has just rebuilt
-        itself and re-derived every row's status."""
-        with self.lock:
-            self.status.clear()
-            self.status.update(statuses)
-
     # -- the worker's pull surface ------------------------------------------
 
     def next_file(self) -> Optional[str]:

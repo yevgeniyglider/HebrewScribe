@@ -126,7 +126,11 @@ class IncrementalHarness:
     APP_TITLE = "HebrewScribe"
 
     def __init__(self, paths, statuses=None):
-        install_file_queue(self, paths)
+        if statuses is None:
+            statuses = {p: "Queued" for p in paths}
+        # The queue holds the statuses, because that is where the app reads
+        # them; the rows below are drawn from it.
+        install_file_queue(self, paths, statuses)
         self.file_items = {}
         self.file_tree = MockTreeview()
         self.worker_thread = None
@@ -156,9 +160,6 @@ class IncrementalHarness:
         self._batch_audio_done = 0.0
         self._batch_audio_total = 0.0
 
-        if statuses is None:
-            statuses = {p: "Queued" for p in paths}
-        self._statuses = statuses
         self._build_tree()
 
     def _build_tree(self):
@@ -167,7 +168,7 @@ class IncrementalHarness:
         self.file_tree._counter = 0
         self.file_items.clear()
         for idx, path in enumerate(self.file_paths):
-            status = self._statuses.get(path, "Queued")
+            status = self.file_status.get(path, "Queued")
             ordinal = idx + 1
             item_id = self.file_tree.insert(
                 "", "end",
