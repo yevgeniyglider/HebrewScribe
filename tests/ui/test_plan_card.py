@@ -1,0 +1,142 @@
+"""The plan card: what a Start would do, stated before it is pressed.
+
+Every row reads the same tk var the Settings dialog drives, so the card and
+the dialog can only agree; the wording itself lives in the presenter.
+"""
+
+import unittest
+from pathlib import Path
+
+from hebrewscribe.ui import presenter
+from hebrewscribe.ui.app import TranscriberApp
+from tests.helpers import install_file_queue
+
+
+class _Var:
+    def __init__(self, value=""):
+        self._value = value
+
+    def get(self):
+        return self._value
+
+    def set(self, value):
+        self._value = value
+
+
+class PlanHarness:
+    """The parts of TranscriberApp the plan card reads."""
+
+    _plan_row_values = TranscriberApp._plan_row_values
+    _plan_readiness_line = TranscriberApp._plan_readiness_line
+    _plan_subtitle = TranscriberApp._plan_subtitle
+    _output_is_beside_audio = TranscriberApp._output_is_beside_audio
+
+    def __init__(self, paths=(), durations=None, language="he",
+                 preset="quality", diarize=False, formats=("txt", "srt"),
+                 output_dir="", model="★ ivrit-ai turbo v3 [local] — Hebrew · 1.6 GB"):
+        install_file_queue(self, paths, {p: "queued" for p in paths})
+        self.file_durations = dict(durations or {})
+        self.language_var = _Var(language)
+        self.speed_preset_var = _Var(preset)
+        self.diarize_var = _Var(diarize)
+        self.format_vars = {f: _Var(f in formats)
+                            for f in ("txt", "srt", "json")}
+        self.output_dir_var = _Var(output_dir)
+        self.model_var = _Var(model)
+
+    def values(self):
+        return dict(self._plan_row_values())
+
+
+class TestTheRowsReadTheLiveSettings(unittest.TestCase):
+    def test_the_row_order_is_the_design_s(self):
+        h = PlanHarness()
+        self.assertEqual([label for label, _ in h._plan_row_values()],
+                         ["Language", "Accuracy", "Speakers", "Save as",
+                          "Save to"])
+
+    def test_the_language_row_shows_the_display_name(self):
+        self.assertEqual(PlanHarness(language="he").values()["Language"],
+                         "Hebrew")
+        self.assertEqual(PlanHarness(language="en").values()["Language"],
+                         "English")
+
+    def test_the_accuracy_row_follows_the_preset(self):
+        self.assertEqual(PlanHarness(preset="fast").values()["Accuracy"],
+                         presenter.accuracy_row("fast"))
+
+    def test_the_speakers_row_follows_the_toggle(self):
+        self.assertEqual(PlanHarness(diarize=True).values()["Speakers"],
+                         presenter.speakers_row(True))
+        self.assertEqual(PlanHarness(diarize=False).values()["Speakers"],
+                         presenter.speakers_row(False))
+
+    def test_the_save_as_row_follows_the_formats(self):
+        self.assertEqual(PlanHarness(formats=("txt",)).values()["Save as"],
+                         "Text")
+        self.assertEqual(
+            PlanHarness(formats=("txt", "srt", "json")).values()["Save as"],
+            "Text, Subtitles and Data")
+
+
+class TestWhereTheTranscriptsGo(unittest.TestCase):
+    """The output folder reads as "next to the audio" only when it is."""
+
+    def test_the_default_folder_is_where_the_audio_is(self):
+        h = PlanHarness(paths=[str(Path("/audio/a.wav")),
+                               str(Path("/audio/b.wav"))],
+                        output_dir=str(Path("/audio")))
+        self.assertEqual(h.values()["Save to"], "Next to the audio")
+
+    def test_a_chosen_folder_is_named(self):
+        h = PlanHarness(paths=[str(Path("/audio/a.wav"))],
+                        output_dir=str(Path("/work/Transcripts")))
+        self.assertEqual(h.values()["Save to"], "Transcripts")
+
+    def test_one_file_from_elsewhere_names_the_folder(self):
+        h = PlanHarness(paths=[str(Path("/audio/a.wav")),
+                               str(Path("/other/b.wav"))],
+                        output_dir=str(Path("/audio")))
+        self.assertEqual(h.values()["Save to"], "audio")
+
+    def test_no_folder_asks_for_one(self):
+        self.assertEqual(PlanHarness().values()["Save to"], "Choose a folder")
+
+
+class TestTheReadinessLine(unittest.TestCase):
+    def test_a_model_already_here(self):
+        h = PlanHarness(model="★ ivrit-ai turbo v3 [local] — Hebrew · 1.6 GB")
+        self.assertEqual(h._plan_readiness_line(),
+                         "The Hebrew model is ready on this computer.")
+
+    def test_a_model_that_has_to_be_fetched(self):
+        h = PlanHarness(model="★ ivrit-ai turbo v3 [hub] — Hebrew · 1.6 GB")
+        self.assertEqual(h._plan_readiness_line(),
+                         "The Hebrew model downloads 1.6 GB on first use.")
+
+    def test_no_model_for_the_language(self):
+        h = PlanHarness(model="")
+        self.assertIn("Hebrew", h._plan_readiness_line())
+
+
+class TestTheSubtitle(unittest.TestCase):
+    def test_an_empty_queue_says_what_start_would_do(self):
+        self.assertEqual(PlanHarness()._plan_subtitle(),
+                         presenter.plan_subtitle(0))
+
+    def test_a_full_queue_counts_its_audio(self):
+        h = PlanHarness(paths=["a.wav", "b.wav"],
+                        durations={"a.wav": 60.0, "b.wav": 90.0})
+        self.assertEqual(h._plan_subtitle(), "2 files · 02:30 of audio")
+
+    def test_a_part_measured_queue_marks_the_total(self):
+        h = PlanHarness(paths=["a.wav", "b.wav"], durations={"a.wav": 60.0})
+        self.assertEqual(h._plan_subtitle(), "2 files · 01:00+ of audio")
+
+    def test_a_queue_with_no_lengths_yet_just_counts(self):
+        h = PlanHarness(paths=["a.wav"])
+        self.assertEqual(h._plan_subtitle(), "1 file")
+
+
+if __name__ == "__main__":
+    unittest.main()

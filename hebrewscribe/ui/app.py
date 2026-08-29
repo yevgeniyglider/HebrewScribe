@@ -729,13 +729,6 @@ class TranscriberApp(tk.Tk):
         action_bar = ttk.Frame(self, padding=(16, 10))
         action_bar.pack(side="bottom", fill="x")
 
-        self.start_button = self._make_button(
-            action_bar, text="  Start transcription  ",
-            command=self.start_transcription, variant="primary",
-            font=self.FONT_START, pady=10, padx=20,
-        )
-        self.start_button.pack(side="left", padx=(0, 8))
-
         # Record button — live mic transcription (experimental, opt-in via Settings)
         if _HAS_SOUNDDEVICE:
             self.record_button = self._make_button(
@@ -1121,29 +1114,58 @@ class TranscriberApp(tk.Tk):
         self.file_tree.bind("<Motion>", self._on_tree_hover)
         self.file_tree.bind("<Leave>", self._on_tree_leave)
 
-        # === RIGHT: Current run ===
-        ttk.Label(right, text="Current run", font=self.FONT_SECTION).pack(anchor="w")
+        # === RIGHT: This run ===
+        ttk.Label(right, text="This run", font=self.FONT_SECTION).pack(anchor="w")
         self._run_subtitle = ttk.Label(right, text="",
                   font=self.FONT_SMALL, foreground=C.TEXT_TERTIARY)
         self._run_subtitle.pack(anchor="w", pady=(0, 8))
         details_frame = ttk.Frame(right, padding=(10, 0))
         details_frame.pack(fill="both", expand=True)
 
-        # --- Idle panel: onboarding prompt shown when no job has run ---
-        self._idle_panel = tk.Frame(details_frame, background=C.BG_PRIMARY)
-        self._idle_panel.pack(fill="both", expand=True)
-        # Center vertically
-        self._idle_panel.grid_rowconfigure(0, weight=1)
-        self._idle_panel.grid_rowconfigure(2, weight=1)
-        self._idle_panel.grid_columnconfigure(0, weight=1)
-        idle_inner = tk.Frame(self._idle_panel, background=C.BG_PRIMARY)
-        idle_inner.grid(row=1, column=0)
-
-        # Idle-state message
-        tk.Label(
-            idle_inner, text="No active transcription",
-            font=(SYSTEM_FONT, _fs(12)), foreground=C.TEXT_SECONDARY, background=C.BG_PRIMARY,
-        ).pack(anchor="w")
+        # --- Plan card: what a Start would do, stated before it is pressed ---
+        self._plan_card = tk.Frame(details_frame, background=C.BG_PRIMARY)
+        self._plan_card.pack(fill="x")
+        plan_box = tk.Frame(self._plan_card, background=C.BG_CARD,
+                            highlightbackground=C.BORDER_CARD,
+                            highlightthickness=1)
+        plan_box.pack(fill="x")
+        plan_inner = tk.Frame(plan_box, background=C.BG_CARD,
+                              padx=_s(14), pady=_s(12))
+        plan_inner.pack(fill="x")
+        plan_inner.grid_columnconfigure(1, weight=1)
+        # One label per setting, kept so _refresh_plan_card can rewrite the
+        # values without rebuilding the card.
+        self._plan_value_labels: Dict[str, tk.Label] = {}
+        rows = self._plan_row_values()
+        for idx, (key, value) in enumerate(rows):
+            tk.Label(plan_inner, text=key, font=self.FONT_SMALL,
+                     background=C.BG_CARD, foreground=C.TEXT_TERTIARY,
+                     anchor="w", borderwidth=0, padx=0,
+                     ).grid(row=idx, column=0, sticky="w", pady=_s(3))
+            value_label = tk.Label(
+                plan_inner, text=value, font=self.FONT_LABEL,
+                background=C.BG_CARD, foreground=C.TEXT_PRIMARY,
+                anchor="w", borderwidth=0, padx=0)
+            value_label.grid(row=idx, column=1, sticky="w",
+                             padx=(_s(16), 0), pady=_s(3))
+            self._plan_value_labels[key] = value_label
+        tk.Frame(plan_inner, height=1, background=C.BORDER_CARD).grid(
+            row=len(rows), column=0, columnspan=2, sticky="ew",
+            pady=(_s(11), _s(9)))
+        self._plan_readiness_label = tk.Label(
+            plan_inner, text="", font=self.FONT_SMALL, background=C.BG_CARD,
+            foreground=self.CLR_SUCCESS_FG, anchor="w", justify="left",
+            borderwidth=0, padx=0)
+        self._plan_readiness_label.grid(row=len(rows) + 1, column=0,
+                                        columnspan=2, sticky="w")
+        # Start sits in the footer of the plan it starts, full width.
+        self.start_button = self._make_button(
+            plan_inner, text="  Start transcription  ",
+            command=self.start_transcription, variant="primary",
+            font=self.FONT_START, pady=10, padx=20,
+        )
+        self.start_button.grid(row=len(rows) + 2, column=0, columnspan=2,
+                               sticky="ew", pady=(_s(13), 0))
 
         # --- Recording panel (hidden initially, shown when recording) ---
         self._recording_panel = tk.Frame(details_frame, background=C.BG_PRIMARY)
@@ -1505,6 +1527,60 @@ class TranscriberApp(tk.Tk):
         except tk.TclError:
             return False
         return bool(current) and current != getattr(self, "_rec_saved_text", "")
+
+    # --- The plan card: what a Start would do -----------------------------
+
+    def _output_is_beside_audio(self) -> bool:
+        """Whether every queued file already lives in the output folder."""
+        out_dir = self.output_dir_var.get().strip()
+        if not out_dir or not self.file_paths:
+            return False
+        out = Path(out_dir)
+        return all(Path(p).parent == out for p in self.file_paths)
+
+    def _plan_row_values(self) -> List[tuple]:
+        """The five settings the plan card states, as (label, value).
+
+        Each reads the tk var the Settings dialog drives, so the card and the
+        dialog can only agree; the words themselves come from the presenter.
+        """
+        formats = [f for f, var in self.format_vars.items() if var.get()]
+        out_dir = self.output_dir_var.get().strip()
+        language = self.language_var.get()
+        return [
+            ("Language", LANGUAGE_DISPLAY.get(language, language)),
+            ("Accuracy", presenter.accuracy_row(self.speed_preset_var.get())),
+            ("Speakers", presenter.speakers_row(bool(self.diarize_var.get()))),
+            ("Save as", presenter.formats_row(formats)),
+            ("Save to", presenter.save_to_row(
+                Path(out_dir).name if out_dir else "",
+                self._output_is_beside_audio())),
+        ]
+
+    def _plan_readiness_line(self) -> str:
+        """Whether the model this language needs is already on the computer."""
+        language = self.language_var.get()
+        language = LANGUAGE_DISPLAY.get(language, language)
+        label = self.model_var.get()
+        if not label:
+            return f"No model is available for {language} yet."
+        _friendly, _lang_tag, size = parse_model_label(label)
+        return presenter.readiness_line(language, "[hub]" not in label, size)
+
+    def _plan_subtitle(self) -> str:
+        """The line above the plan card: what a Start would take on.
+
+        The total is marked "+" while any file's length is still being
+        probed, the same way the queue summary marks it.
+        """
+        known = [self.file_durations[p] for p in self.file_paths
+                 if self.file_durations.get(p)]
+        audio = None
+        if known:
+            audio = format_hms(sum(known))
+            if len(known) != len(self.file_paths):
+                audio += "+"
+        return presenter.plan_subtitle(len(self.file_paths), audio)
 
     def _update_model_info_line(self) -> None:
         """Keep the main-window model line in step with the resolved model."""
@@ -2960,7 +3036,7 @@ class TranscriberApp(tk.Tk):
 
     def _show_stats(self) -> None:
         """Reveal the run details panel (hidden until first run). Hides idle/recording panels."""
-        self._hide_idle_panel()
+        self._hide_plan_card()
         if self._recording_panel.winfo_manager():
             self._recording_panel.pack_forget()
             self._restore_pre_recording_sash()
@@ -3012,17 +3088,41 @@ class TranscriberApp(tk.Tk):
         except Exception:
             pass
 
-    def _hide_idle_panel(self) -> None:
-        """Hide the idle onboarding panel."""
-        if self._idle_panel.winfo_manager():
-            self._idle_panel.pack_forget()
-        self._run_subtitle.configure(text="Live progress and preview will appear here")
+    def _hide_plan_card(self) -> None:
+        """Take the plan card down — the run itself is what the pane shows.
 
-    def _show_idle_panel(self) -> None:
-        """Show the idle onboarding panel, hide run details."""
-        if not self._idle_panel.winfo_manager():
-            self._idle_panel.pack(fill="both", expand=True)
+        Its subtitle goes with it: the line above the pane describes what
+        the pane is showing, and that is no longer a plan.
+        """
+        if self._plan_card.winfo_manager():
+            self._plan_card.pack_forget()
         self._run_subtitle.configure(text="")
+
+    def _show_plan_card(self) -> None:
+        """Put the plan card back and state what a Start would take on.
+
+        The card is on screen whenever Start can be pressed, so a returning
+        user reads the plan beside the button.
+        """
+        if not self._plan_card.winfo_manager():
+            self._plan_card.pack(fill="x", before=self._run_details_frame
+                                 if self._run_details_frame.winfo_manager()
+                                 else None)
+        self._refresh_plan_card()
+
+    def _refresh_plan_card(self) -> None:
+        """Re-read every setting the plan card states."""
+        if not hasattr(self, "_plan_value_labels"):
+            return
+        for key, value in self._plan_row_values():
+            label = self._plan_value_labels.get(key)
+            if label is not None:
+                label.configure(text=value)
+        ready = "[hub]" not in self.model_var.get()
+        self._plan_readiness_label.configure(
+            text=self._plan_readiness_line(),
+            foreground=self.CLR_SUCCESS_FG if ready else C.TEXT_SECONDARY)
+        self._run_subtitle.configure(text=self._plan_subtitle())
 
     def _init_panel_ratio_once(self, _event=None) -> None:
         """One-shot: set the idle 60/40 split as soon as the paned window
@@ -3629,7 +3729,7 @@ class TranscriberApp(tk.Tk):
                 self.title(f"Loading model\u2026 \u2014 {APP_TITLE}")
                 self._taskbar.set_state(TaskbarProgress.TBPF_NORMAL)
                 self._update_banner("running", "Loading model\u2026")
-                self._hide_idle_panel()
+                self._hide_plan_card()
                 self._apply_panel_ratio(0.40)
                 return
             pct_str = f" \u00b7 {file_pct:.0f}%" if file_pct >= 0 else ""
@@ -3643,7 +3743,7 @@ class TranscriberApp(tk.Tk):
             banner_text = f"Transcribing {idx}/{total}: {filename}" + (f" ({file_pct:.0f}%)" if file_pct >= 0 else "")
             self._update_banner("running", banner_text)
             # Hide idle panel if visible; shift panels to favor run details
-            self._hide_idle_panel()
+            self._hide_plan_card()
             self._apply_panel_ratio(0.40)
         elif state == "complete":
             done = kwargs.get("done", 0)
@@ -4479,6 +4579,15 @@ class TranscriberApp(tk.Tk):
             var.trace_add("write", lambda *_: self._check_readiness())
         for fmt_var in self.format_vars.values():
             fmt_var.trace_add("write", lambda *_: self._check_readiness())
+        # The plan card states these same choices, so it follows them.
+        for var in (self.language_var, self.speed_preset_var,
+                    self.diarize_var, self.output_dir_var, self.model_var):
+            var.trace_add("write", lambda *_: self._refresh_plan_card())
+        for fmt_var in self.format_vars.values():
+            fmt_var.trace_add("write", lambda *_: self._refresh_plan_card())
+        # Vars restored from config are set before these traces exist, so
+        # seed the card from the values it already holds.
+        self._refresh_plan_card()
         # When advanced params change manually, detect if they still match a preset
         for var in (self.beam_size_var, self.batch_size_var):
             var.trace_add("write", lambda *_: self._sync_preset_from_values())
@@ -5033,7 +5142,7 @@ class TranscriberApp(tk.Tk):
         # panel alone if it is the one currently shown.
         if self._run_details_frame.winfo_manager():
             self._run_details_frame.pack_forget()
-            self._show_idle_panel()
+            self._show_plan_card()
         self.refresh_file_tree()
         self.update_overall_summary()
         self._update_contextual_banner()
@@ -5064,6 +5173,8 @@ class TranscriberApp(tk.Tk):
         if cancelled > 0:
             summary += f" | Cancelled: {cancelled}"
         self.overall_summary_var.set(summary + extra)
+        # The plan card counts the same files and their audio.
+        self._refresh_plan_card()
 
     def _batch_duration_str(self) -> str:
         """Return total audio duration of queued files as a formatted string, or '' if unknown."""
@@ -5583,17 +5694,16 @@ class TranscriberApp(tk.Tk):
         if enabled:
             # Show Record button (if deps available and not already packed)
             if self.record_button and not self.record_button.winfo_manager():
-                self.record_button.pack(side="left", padx=(0, 8), after=self.start_button)
+                self.record_button.pack(side="left", padx=(0, 8))
         else:
             # Stop any active recording
             if self._recording_active():
                 self._stop_recording()
-            # Hide recording panel if visible, restore idle panel
+            # Hide the dictation pane if visible, restore the plan card
             if self._recording_panel.winfo_manager():
                 self._recording_panel.pack_forget()
-                self._run_subtitle.configure(text="")
-                if not self._idle_panel.winfo_manager() and not self._run_details_frame.winfo_manager():
-                    self._idle_panel.pack(fill="both", expand=True)
+                if not self._run_details_frame.winfo_manager():
+                    self._show_plan_card()
             # Hide Record button
             if self.record_button and self.record_button.winfo_manager():
                 self.record_button.pack_forget()
@@ -5710,8 +5820,7 @@ class TranscriberApp(tk.Tk):
 
     def _show_recording_panel(self) -> None:
         """Bring the dictation pane to the front of the right-hand panel."""
-        if self._idle_panel.winfo_manager():
-            self._idle_panel.pack_forget()
+        self._hide_plan_card()
         if self._run_details_frame.winfo_manager():
             self._run_details_frame.pack_forget()
         if not self._recording_panel.winfo_manager():

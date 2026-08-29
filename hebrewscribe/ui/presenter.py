@@ -92,6 +92,62 @@ def transcript_action(code: str, has_outputs: bool = False) -> str:
     return ""
 
 
+# -- the plan card ---------------------------------------------------------
+
+_ACCURACY_ROW = {
+    "fast": "As fast as possible",
+    "balanced": "Balanced speed and accuracy",
+    "quality": "Most accurate",
+}
+
+_FORMAT_ROW = {"txt": "Text", "srt": "Subtitles", "json": "Data"}
+
+
+def accuracy_row(preset: str) -> str:
+    """The speed-vs-accuracy choice, as the plan card states it."""
+    return _ACCURACY_ROW.get(preset, "Custom settings")
+
+
+def speakers_row(identify: bool) -> str:
+    """Whether the run will label who is speaking."""
+    return ("Identify who is speaking" if identify
+            else "One transcript, no speaker labels")
+
+
+def formats_row(formats) -> str:
+    """The chosen output formats, as the plan card lists them."""
+    chosen = [_FORMAT_ROW[f] for f in ("txt", "srt", "json") if f in formats]
+    if not chosen:
+        return "Nothing — choose a format"
+    if len(chosen) == 1:
+        return chosen[0]
+    return f"{', '.join(chosen[:-1])} and {chosen[-1]}"
+
+
+def save_to_row(folder_name: str, beside_the_audio: bool) -> str:
+    """Where the transcripts will be written."""
+    if beside_the_audio:
+        return "Next to the audio"
+    return folder_name or "Choose a folder"
+
+
+def readiness_line(language: str, ready: bool, size: Optional[str] = None) -> str:
+    """Whether the model this language needs is already on the computer."""
+    if ready:
+        return f"The {language} model is ready on this computer."
+    if size:
+        return f"The {language} model downloads {size} on first use."
+    return f"The {language} model downloads on first use."
+
+
+def plan_subtitle(files: int, audio: Optional[str] = None) -> str:
+    """The line above the plan card: what a Start would take on."""
+    if files <= 0:
+        return "What will happen when you press Start transcription"
+    counted = f"{files} file" if files == 1 else f"{files} files"
+    return f"{counted} · {audio} of audio" if audio else counted
+
+
 def run_summary(done: int, failed: int, cancelled: bool = False,
                 stopped: bool = False) -> str:
     if cancelled:

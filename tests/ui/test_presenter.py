@@ -102,6 +102,55 @@ class TestTranscriptAction:
                 f"{code!r} offered something"
 
 
+class TestPlanCard:
+    """The plan card states what a Start would do, in the words the design
+    settled on."""
+
+    def test_the_accuracy_row(self):
+        assert presenter.accuracy_row("fast") == "As fast as possible"
+        assert presenter.accuracy_row("balanced") == \
+            "Balanced speed and accuracy"
+        assert presenter.accuracy_row("quality") == "Most accurate"
+        assert presenter.accuracy_row("custom") == "Custom settings"
+
+    def test_the_speakers_row(self):
+        assert presenter.speakers_row(True) == "Identify who is speaking"
+        assert presenter.speakers_row(False) == \
+            "One transcript, no speaker labels"
+
+    def test_the_formats_row(self):
+        assert presenter.formats_row(["txt"]) == "Text"
+        assert presenter.formats_row(["txt", "srt"]) == "Text and Subtitles"
+        assert presenter.formats_row(["txt", "srt", "json"]) == \
+            "Text, Subtitles and Data"
+        assert presenter.formats_row([]) == "Nothing — choose a format"
+
+    def test_the_formats_row_keeps_one_order(self):
+        # Whatever order they were ticked in, the row reads the same.
+        assert presenter.formats_row(["json", "txt"]) == "Text and Data"
+
+    def test_the_save_to_row(self):
+        assert presenter.save_to_row("Transcripts", True) == \
+            "Next to the audio"
+        assert presenter.save_to_row("Transcripts", False) == "Transcripts"
+        assert presenter.save_to_row("", False) == "Choose a folder"
+
+    def test_the_readiness_line(self):
+        assert presenter.readiness_line("Hebrew", True) == \
+            "The Hebrew model is ready on this computer."
+        assert presenter.readiness_line("Hebrew", False, "1.6 GB") == \
+            "The Hebrew model downloads 1.6 GB on first use."
+        assert presenter.readiness_line("English", False) == \
+            "The English model downloads on first use."
+
+    def test_the_subtitle(self):
+        assert presenter.plan_subtitle(0) == \
+            "What will happen when you press Start transcription"
+        assert presenter.plan_subtitle(1) == "1 file"
+        assert presenter.plan_subtitle(5, "2:37:42") == \
+            "5 files · 2:37:42 of audio"
+
+
 class TestRunSummary:
     def test_finished(self):
         assert presenter.run_summary(3, 1) == \

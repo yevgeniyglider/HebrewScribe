@@ -566,7 +566,26 @@ class TestAddFolderDoesNotBlock:
 # Dictation asks before a first download, exactly as a batch does
 # ---------------------------------------------------------------------------
 
-class _DictationStartHarness:
+class _PlanCardStub:
+    """Moving the plan card, for a harness that only needs it to move.
+
+    The card's contents are the plan-card tests' subject; here it is one of
+    the panels the dictation pane has to displace.
+    """
+
+    def _hide_plan_card(self):
+        if self._plan_card.winfo_manager():
+            self._plan_card.pack_forget()
+
+    def _show_plan_card(self):
+        if not self._plan_card.winfo_manager():
+            self._plan_card.pack(fill="x")
+
+    def _refresh_plan_card(self):
+        pass
+
+
+class _DictationStartHarness(_PlanCardStub):
     """Carries only what _start_recording reads before it builds a recorder."""
 
     _RUN_BUSY_TITLE = "HebrewScribe is busy"
@@ -587,7 +606,7 @@ class _DictationStartHarness:
         self.model_map = {"acme/model [hub]": "acme/model"}
         self.record_button = None
         self.diarize_check = None
-        self._idle_panel = _FakePanel(self, "idle")
+        self._plan_card = _FakePanel(self, "plan")
         self._run_details_frame = _FakePanel(self, "run_details")
         # Not on screen until dictation starts, as in the real window.
         self._recording_panel = _FakePanel(self, "recording", mapped=False)
@@ -783,12 +802,12 @@ class TestShowingTheDictationPane:
     """The helper the quit prompt leans on: it brings the pane to the front
     of the right-hand panel, over whichever panel is there."""
 
-    class _Harness:
+    class _Harness(_PlanCardStub):
         _show_recording_panel = TranscriberApp._show_recording_panel
 
         def __init__(self):
             self.shown = []
-            self._idle_panel = _FakePanel(self, "idle", mapped=False)
+            self._plan_card = _FakePanel(self, "plan", mapped=False)
             self._run_details_frame = _FakePanel(self, "run_details", mapped=True)
             self._recording_panel = _FakePanel(self, "recording", mapped=False)
             self.panels_touched = []
@@ -929,7 +948,7 @@ class _FakeText:
         self._text = ""
 
 
-class _DictationToggleHarness:
+class _DictationToggleHarness(_PlanCardStub):
     """Carries only what the experimental toggle reads."""
 
     _update_recording_visibility = TranscriberApp._update_recording_visibility
@@ -944,7 +963,7 @@ class _DictationToggleHarness:
         self.record_button = None
         self.panels_touched = []
         self._recording_panel = _FakePanel(self, "recording", mapped=True)
-        self._idle_panel = _FakePanel(self, "idle", mapped=False)
+        self._plan_card = _FakePanel(self, "plan", mapped=False)
         self._run_details_frame = _FakePanel(self, "run_details", mapped=False)
         self._run_subtitle = _FakeWidget(text="Live speech-to-text")
         self.saved_config = 0
@@ -1022,7 +1041,7 @@ class _ClosingRecorder:
         self.stopped.append(wait)
 
 
-class _QuitHarness:
+class _QuitHarness(_PlanCardStub):
     """Carries only what _on_close reads on its way out."""
 
     _on_close = TranscriberApp._on_close
@@ -1038,7 +1057,7 @@ class _QuitHarness:
         self.widened = 0
         self.destroyed = False
         self.saved_config = 0
-        self._idle_panel = _FakePanel(self, "idle", mapped=False)
+        self._plan_card = _FakePanel(self, "plan", mapped=False)
         self._run_details_frame = _FakePanel(self, "run_details", mapped=True)
         self._recording_panel = _FakePanel(self, "recording", mapped=False)
         self._sleep_inhibitor = _FakeInhibitor()
