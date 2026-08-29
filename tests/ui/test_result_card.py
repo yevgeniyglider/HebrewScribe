@@ -8,7 +8,7 @@ could not transcribe.
 import unittest
 from pathlib import Path
 
-from hebrewscribe.core.session import DONE, FAILED, QUEUED
+from hebrewscribe.core.session import CANCELLED, DONE, FAILED, QUEUED
 from hebrewscribe.ui import presenter
 from hebrewscribe.ui.app import TranscriberApp
 from tests.helpers import install_file_queue
@@ -92,6 +92,53 @@ class TestWhatTheCardSays(unittest.TestCase):
         h = ResultHarness({str(Path("/audio/a.wav")): DONE},
                           output_dir=str(Path("/audio")))
         self.assertEqual(h.lines(1, False)[2], "")
+
+    def test_a_cancelled_file_is_not_one_that_was_not_started(self):
+        """Board S7 counts three Waiting files as not started and leaves the
+        cancelled one out of that number."""
+        h = ResultHarness(
+            {str(Path("/audio/a.wav")): DONE,
+             str(Path("/audio/b.wav")): CANCELLED,
+             str(Path("/audio/c.wav")): QUEUED,
+             str(Path("/audio/d.wav")): QUEUED,
+             str(Path("/audio/e.wav")): QUEUED},
+            output_dir=str(Path("/audio")))
+        self.assertEqual(h.lines(1, True)[1],
+                         "3 files were not started. Start again to carry "
+                         "on with them.")
+
+
+class TestShowingWhatTheRunWrote(unittest.TestCase):
+    """"Show them in the folder" opens the first transcript the run
+    produced, in the order the queue lists its files."""
+
+    class _Harness:
+        _show_run_outputs = TranscriberApp._show_run_outputs
+
+        def __init__(self, outputs):
+            install_file_queue(self, list(outputs), {})
+            self.file_outputs = {k: v for k, v in outputs.items() if v}
+            self.shown = []
+            self.opened_folder = False
+
+        def _show_transcripts(self, path_str):
+            self.shown.append(path_str)
+
+        def open_output_folder(self):
+            self.opened_folder = True
+
+    def test_it_skips_the_files_that_wrote_nothing(self):
+        h = self._Harness({"a.wav": [], "b.wav": ["/out/b.txt"],
+                           "c.wav": ["/out/c.txt"]})
+        h._show_run_outputs()
+        self.assertEqual(h.shown, ["b.wav"])
+        self.assertFalse(h.opened_folder)
+
+    def test_a_run_that_wrote_nothing_opens_the_folder(self):
+        h = self._Harness({"a.wav": []})
+        h._show_run_outputs()
+        self.assertEqual(h.shown, [])
+        self.assertTrue(h.opened_folder)
 
 
 if __name__ == "__main__":

@@ -3280,7 +3280,8 @@ class TranscriberApp(tk.Tk):
         self._plan_readiness_label.configure(
             text=self._plan_readiness_line(),
             foreground=self.CLR_SUCCESS_FG if ready else C.TEXT_SECONDARY)
-        self._run_subtitle.configure(text=self._plan_subtitle())
+        if self._plan_card.winfo_manager():
+            self._run_subtitle.configure(text=self._plan_subtitle())
 
     def _init_panel_ratio_once(self, _event=None) -> None:
         """One-shot: set the idle 60/40 split as soon as the paned window
@@ -5364,6 +5365,7 @@ class TranscriberApp(tk.Tk):
         self._queue.clear()
         self.file_errors.clear()
         self.file_outputs.clear()
+        self._hide_result_card()
         self.file_durations.clear()
         # The "Retry failed" bar is driven by file_errors, which we just
         # emptied; leaving it up gave an enabled button whose only reply was
