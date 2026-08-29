@@ -88,7 +88,7 @@ class TestTheColumnSet(unittest.TestCase):
         floor = QUEUE_COLUMNS["#0"][1]
         self.assertLessEqual(
             fixed + floor, QUEUE_COLUMN_BUDGET_PX,
-            "the queue row must fit the panel at the default window size")
+            "the queue row must fit the narrowest panel the app allows")
 
     def test_the_settled_widths(self):
         self.assertEqual(QUEUE_COLUMNS["length"][0], 80)

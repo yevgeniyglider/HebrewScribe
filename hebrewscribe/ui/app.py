@@ -99,11 +99,14 @@ QUEUE_COLUMNS = {
 # widget, so the column's offer is text and the click is placed by column.
 TRANSCRIPT_COLUMN = "#3"
 
-# What the panel gives the queue at the default window size: 716 px at the
-# 60/40 sash and 100% DPI, of which 4 px goes to the treeview's own border.
-# The fixed columns plus the File column's minimum stay inside this, so a
-# horizontal scrollbar means a column is genuinely cut off.
-QUEUE_COLUMN_BUDGET_PX = 712
+# The narrowest the panel ever gives the queue: 483 px, measured at 100% DPI
+# with the run panel open at the app's minimum window width, less 4 px for the
+# treeview's own border. It is roomier everywhere else — 575 px with the run
+# panel open at the default window size, 712 px idle there — so budgeting for
+# the tightest state covers them all. The fixed columns plus the File column's
+# minimum stay inside this, so a horizontal scrollbar means a column is
+# genuinely cut off.
+QUEUE_COLUMN_BUDGET_PX = 479
 
 # The view may miss the widget by a few pixels — the treeview's border, and
 # rounding when the sizes are scaled — without any content falling outside.
