@@ -510,8 +510,9 @@ def test_drop_mixed_folder_and_file_mentions_the_folder(tmp_path):
     assert any("Add folder" in m for m in h._log_messages)
 
 
-def test_drop_during_run_does_not_claim_partial_success(tmp_path):
-    """While a job runs nothing is added, so no 'Skipped N' may be logged."""
+def test_a_drop_during_a_run_is_taken(tmp_path):
+    """A run reads its own count off the queue, so a file dropped in mid-batch
+    joins it — and the unsupported one beside it is still filtered out."""
     clip = tmp_path / "clip.mp3"
     clip.write_bytes(b"x")
     doc = tmp_path / "notes.docx"
@@ -521,8 +522,8 @@ def test_drop_during_run_does_not_claim_partial_success(tmp_path):
     h.worker_thread = type("T", (), {"is_alive": lambda self: True})()
     h._on_dnd_drop(_Drop(str(clip), str(doc)))
 
-    assert h.file_paths == []
-    assert not any("Skipped" in m for m in h._log_messages)
+    assert h.file_paths == [str(clip)]
+    assert any("Skipped" in m for m in h._log_messages)
 
 
 def test_repeated_bad_drops_queue_one_dialog(tmp_path):

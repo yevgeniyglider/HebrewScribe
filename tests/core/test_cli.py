@@ -18,9 +18,16 @@ def wav(tmp_path):
 
 
 def fake_worker(events):
-    """A worker that replays *events* through the host and returns."""
+    """A worker that replays *events* through the host and returns.
+
+    It takes each file from the queue before replaying, exactly as the real
+    worker does: taking a file is what marks it started, and "n of N" is read
+    off the queue rather than off the events.
+    """
     def run(host, opts):
         for kind, payload in events:
+            if kind == "file_started":
+                host.next_file()
             host.post_event(kind, **payload)
     return run
 
@@ -103,9 +110,8 @@ class TestExitCodes:
 
     def test_a_clean_run_exits_zero(self, wav, monkeypatch, capsys):
         assert self._run(wav, monkeypatch, [
-            ("file_started", {"path": str(wav), "name": wav.name, "idx": 1,
-                              "total": 1, "duration": 1.0,
-                              "phase": "preparing"}),
+            ("file_started", {"path": str(wav), "name": wav.name,
+                              "duration": 1.0, "phase": "preparing"}),
             ("file_finished", {"path": str(wav), "language": "he",
                                "audio_seconds": 1.0}),
             DONE_OK,
@@ -206,8 +212,9 @@ class TestConsoleEncoding:
             "def fake(host, opts):\n"
             "    path = sys.argv[1]\n"
             "    from pathlib import Path\n"
+            "    host.next_file()\n"
             "    host.post_event('file_started', path=path,\n"
-            "                    name=Path(path).name, idx=1, total=1,\n"
+            "                    name=Path(path).name,\n"
             "                    duration=1.0, phase='preparing')\n"
             "    host.post_event('done', done_count=1, failed_count=0,\n"
             "                    cancelled=False, stopped=False)\n"

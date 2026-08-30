@@ -135,6 +135,11 @@ class FileQueue:
                 if (self.status.get(path, QUEUED) == QUEUED
                         and path not in self.claimed):
                     self.claimed.add(path)
+                    # Handing a file out is what starting it means, so the
+                    # run's own numerator is recorded here rather than left
+                    # to whoever is displaying the run. Both hosts then read
+                    # the same count without either keeping it.
+                    self.run_started.add(path)
                     return path
             return None
 
@@ -169,17 +174,36 @@ class FileQueue:
     def run_total(self) -> int:
         """How many files this run will process, as things stand.
 
-        Read on the worker thread. Files can be removed while a run is going,
-        so the figure is computed on demand rather than held from the start.
-        Counted per run: finished and failed rows from earlier runs stay listed
-        and are not part of this one. Never less than 1 — every caller
-        divides by it or renders "n of N".
+        Files can be added or removed while a run is going, so the figure is
+        computed on demand rather than held from the start. Counted per run:
+        finished and failed rows from earlier runs stay listed and are not
+        part of this one. Never less than 1 — every caller divides by it or
+        renders "n of N".
+
+        A file this run has begun is counted once, by ``run_started``: it
+        still reads queued between being handed out and the display catching
+        up, and counting it on both sides made the total jump by one for as
+        long as that lasted.
         """
         with self.lock:
             queued = sum(1 for p in self.paths
-                         if self.status.get(p, QUEUED) == QUEUED)
+                         if p not in self.run_started
+                         and self.status.get(p, QUEUED) == QUEUED)
             started = len(self.run_started)
         return max(1, started + queued)
+
+    def run_index(self) -> int:
+        """Which file of the run is in hand, counting from 1.
+
+        The numerator to :meth:`run_total`'s denominator, and read the same
+        way: from the queue, on demand, so a file added while the run is
+        going cannot leave it quoting a number fixed at the start. Files are
+        taken one at a time, so how many have begun is which one that is. A
+        file retried after model recovery begins twice and counts once,
+        because ``run_started`` is a set.
+        """
+        with self.lock:
+            return len(self.run_started)
 
     def reset_run(self) -> None:
         """Forget the previous run's claims and starts, at run start."""
@@ -230,9 +254,6 @@ class TranscriptionSession:
 
     def next_file(self) -> Optional[str]:
         return self.queue.next_file()
-
-    def run_total(self) -> int:
-        return self.queue.run_total()
 
     # -- lifecycle --------------------------------------------------------
 

@@ -50,8 +50,10 @@ REQUIRED_KEYS: Dict[str, FrozenSet[str]] = {
     CURRENT_FILE: frozenset({"name", "phase", "path"}),
     CURRENT_PROGRESS: frozenset({"path", "phase", "percent",
                                  "elapsed", "speed", "eta"}),
-    FILE_STARTED: frozenset({"path", "name", "idx", "total", "duration",
-                             "phase"}),
+    # No "n of N": which file this is, and how many the run covers, are read
+    # off the queue by whoever renders them. The worker fixed both when the
+    # file began, which left them wrong the moment the queue changed.
+    FILE_STARTED: frozenset({"path", "name", "duration", "phase"}),
     FILE_FINISHED: frozenset({"path", "language", "audio_seconds"}),
     FILE_FAILED: frozenset({"path", "status"}),
     OVERALL_PROGRESS: frozenset({"value"}),
@@ -75,7 +77,7 @@ REQUIRED_KEYS: Dict[str, FrozenSet[str]] = {
 
 OPTIONAL_KEYS: Dict[str, FrozenSet[str]] = {
     LOG: frozenset({"level"}),
-    JOB_STATUS: frozenset({"idx", "total", "name", "retry"}),
+    JOB_STATUS: frozenset({"name", "retry"}),
     CURRENT_FILE: frozenset({"language"}),
     # processed/total seconds are OMITTED by the diarization pass so the
     # batch-ETA audio accounting is not double-counted.

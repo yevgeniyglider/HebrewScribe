@@ -438,7 +438,8 @@ class TestStartQueuesOnly:
 
 
 # ---------------------------------------------------------------------------
-# _append_files must refuse additions while a run is active
+# _append_files works while a run is active: the run reads its own count off
+# the queue, so a file arriving mid-batch joins the total
 # ---------------------------------------------------------------------------
 
 class _AliveThread:
@@ -448,13 +449,25 @@ class _AliveThread:
 
 
 class _AppendHost:
+    """The subset of TranscriberApp that _append_files touches."""
+
     def __init__(self):
+        from hebrewscribe.core.session import FileQueue
         self.worker_thread = _AliveThread()
-        self.file_paths = []
+        self._queue = FileQueue()
         self.logged = []
-        self._run_locked = False
+        self._run_locked = True
         self._no_files_notice_pending = False
         self.notices = []
+        self.file_durations = {}
+        self.output_dir_var = _FakeVar("")
+        self._current_file_total = 0
+        self.refreshed = 0
+        self._result_card_edge = _NotPacked()
+
+    @property
+    def file_paths(self):
+        return list(self._queue.paths)
 
     def log(self, msg):
         self.logged.append(msg)
@@ -465,24 +478,67 @@ class _AppendHost:
     def _notify_no_files(self, message, title="No files added"):
         self.notices.append((title, message))
 
-    _RUN_BUSY_TITLE = TranscriberApp._RUN_BUSY_TITLE
-    _run_busy_message = TranscriberApp._run_busy_message
-    _notify_run_busy = TranscriberApp._notify_run_busy
-    _run_active = None  # bound below
+    def refresh_file_tree(self):
+        self.refreshed += 1
+
+    def update_overall_summary(self):
+        pass
+
+    def _update_contextual_banner(self):
+        pass
+
+    def _update_queue_button_state(self):
+        pass
+
+    def _probe_durations_bg(self, paths):
+        pass
+
+    _run_active = None       # bound below
+    run_total = None
+    _refresh_run_total = None
 
 
-def test_append_files_blocked_mid_run():
+class _NotPacked:
+    @staticmethod
+    def winfo_manager():
+        return ""
+
+
+def _append_host():
     from hebrewscribe.ui.app import TranscriberApp
     _AppendHost._run_active = TranscriberApp._run_active
-    host = _AppendHost()
-    TranscriberApp._append_files(host, ["x.mp3"])
-    assert host.file_paths == []
-    assert any("running" in m.lower() for m in host.logged)
-    # The activity log is not the visible tab during a run, so the refusal
-    # must also surface as a notice the user can actually see.
-    assert host.notices and "running" in host.notices[0][1].lower()
-    # ...and it is titled as an app-state refusal, not a filter outcome.
-    assert host.notices[0][0] == "Transcription in progress"
+    _AppendHost.run_total = TranscriberApp.run_total
+    _AppendHost._refresh_run_total = TranscriberApp._refresh_run_total
+    return _AppendHost()
+
+
+def test_files_may_be_added_while_a_run_is_going(monkeypatch):
+    monkeypatch.setattr("threading.Thread", lambda **kw: _NoThread())
+    host = _append_host()
+    host._queue.add("already.mp3")
+    assert TranscriberApp._append_files(host, ["x.mp3"]) == 1
+    assert "x.mp3" in host.file_paths
+    # Nothing refuses it, so nothing announces a refusal.
+    assert host.notices == []
+    assert not any("running" in m.lower() for m in host.logged)
+
+
+def test_a_file_added_mid_run_joins_the_run_s_total(monkeypatch):
+    """The point of the change: the denominator recounts instead of quoting
+    the queue as it stood at Start."""
+    monkeypatch.setattr("threading.Thread", lambda **kw: _NoThread())
+    host = _append_host()
+    host._queue.add("a.mp3")
+    host._queue.next_file()          # the run takes it
+    host._refresh_run_total()
+    assert host._current_file_total == 1
+    TranscriberApp._append_files(host, ["b.mp3"])
+    assert host._current_file_total == 2
+
+
+class _NoThread:
+    def start(self):
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -868,12 +924,14 @@ _FileStartedHost._grip_blank = "spacer"
 _FileStartedHost._transcript_cell = TranscriberApp._transcript_cell
 _FileStartedHost._status_tag = staticmethod(TranscriberApp._status_tag)
 _FileStartedHost._paused_now = TranscriberApp._paused_now
+_FileStartedHost.run_total = TranscriberApp.run_total
 
 
 def _drain_file_started(host, path="a.mp3"):
     """What the GUI does with the event the worker posts for *path*."""
     host._handle_event("file_started", {"path": path, "name": path,
-                                        "idx": 1, "total": 2, "duration": 12.0})
+                                        "phase": "preparing",
+                                        "duration": 12.0})
 
 
 class TestFileStartedHandsTheClaimBack:

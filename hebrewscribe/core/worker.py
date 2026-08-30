@@ -1448,8 +1448,10 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
     """Run the transcription batch. Called from a background thread.
 
     The worker pulls files one at a time via host.next_file() instead of
-    iterating a frozen snapshot, so the GUI can reorder — and shorten — the
-    queue while the run is going; every "n of N" reads host.run_total().
+    iterating a frozen snapshot, so the GUI can reorder — and lengthen or
+    shorten — the queue while the run is going. It therefore never states
+    "n of N": both figures belong to the queue at the moment they are read,
+    and whoever renders them reads them there.
     """
 
     done_count = 0
@@ -1513,7 +1515,6 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
 
         model_recovered = False  # True after one successful purge+reload
 
-        idx = 0
         while True:
             check_for_cancel(host)
             wait_if_paused(host)
@@ -1524,16 +1525,12 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
             if file_path is None:
                 break
 
-            idx += 1
             p = Path(file_path)
             file_duration = probe_duration_seconds(p)
-            run_total = host.run_total()
             host.post_event("file_started", path=file_path, name=p.name,
-                            phase="preparing",
-                            idx=idx, total=run_total, duration=file_duration)
+                            phase="preparing", duration=file_duration)
             host.post_event("overall_progress", value=done_count)
-            host.post_event("job_status", code="file", idx=idx,
-                            total=run_total, name=p.name)
+            host.post_event("job_status", code="file", name=p.name)
             host.post_event("log", message=f"Transcribing: {p.name}")
 
             file_state: dict = {}  # survives a model-recovery retry of this file
@@ -1567,14 +1564,10 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
 
                         # Retry the same file with the fresh model.
                         host.post_event("log", message=f"Retrying: {p.name}")
-                        retry_total = host.run_total()
                         host.post_event("job_status", code="file",
-                                        idx=idx, total=retry_total,
                                         name=p.name, retry=True)
                         host.post_event("file_started", path=file_path,
-                                        name=p.name,
-                                        phase="retrying",
-                                        idx=idx, total=retry_total,
+                                        name=p.name, phase="retrying",
                                         duration=file_duration)
 
                         result = _process_one_file(

@@ -3,8 +3,9 @@
 Two tiers. :class:`ProgressHost` is the minimal surface — events, the
 cancel/stop flags and the pause gate — and is all that single-file work such
 as the self-test or a diarization pass requires. :class:`QueueHost` adds the
-batch queue: the worker pulls files one at a time and asks for the current
-total, so the queue can shrink under a running batch.
+batch queue: the worker pulls files one at a time, so the queue can change
+under a running batch. It asks for no count — how far the run has got, and
+how far it has to go, are the queue's to answer whenever they are read.
 
 The cancel and pause helpers live beside the protocols because their contract
 is part of the host contract: ``wait_if_paused`` posts the ``paused`` /
@@ -34,10 +35,6 @@ class QueueHost(ProgressHost, Protocol):
     """A host that also owns a file queue the worker pulls from."""
 
     def next_file(self) -> Optional[str]: ...
-    # The queue can shrink under a running batch, so every "n of N" the run
-    # displays asks for the current figure rather than holding the one from
-    # the start.
-    def run_total(self) -> int: ...
 
 
 def check_for_cancel(host: ProgressHost) -> None:

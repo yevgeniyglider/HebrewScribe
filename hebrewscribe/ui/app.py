@@ -4940,37 +4940,30 @@ class TranscriberApp(tk.Tk):
     def _update_add_button_state(self) -> None:
         """Own the Add folder button's label and enabled state.
 
-        Two conditions disable the button and they overlap: a run can start
-        during a scan and finish before it. Both callers ask here instead of
-        deciding for themselves, so neither can release the button while the
-        other still needs it held.
-
-        The run lock is read from its flag rather than through _run_active():
-        a finished run releases the controls from the event handler while the
-        worker thread is still tearing down, so the predicate would report a
-        run in progress and leave the button disabled with nothing left to
-        release it.
+        A scan is the one thing that holds it: the button names the scan
+        while one is going, and a second scan started on top of the first
+        would leave that label with no owner. A run does not hold it \u2014 files
+        may be added while one is going.
         """
         scanning = self._folder_scan_active()
         self._btn_add_folder.configure(
             text="\u231b Scanning\u2026" if scanning else "Add folder")
-        self._set_button_enabled(self._btn_add_folder,
-                                 not scanning and not self._run_locked)
+        self._set_button_enabled(self._btn_add_folder, not scanning)
 
     def _set_run_locked(self, locked: bool) -> None:
         """Freeze/unfreeze every control that must not be used mid-run.
 
-        One owner for the whole set. Add, Clear, Remove, the empty-state Add
-        button and the Settings dialog all answer to this method rather than
-        deciding for themselves, so they cannot disagree.
+        One owner for the whole set. Clear, Remove and the Settings dialog
+        all answer to this method rather than deciding for themselves, so
+        they cannot disagree.
+
+        Adding is not in the set: a run reads its own count off the queue, so
+        a file added mid-batch joins it. Only the destructive controls freeze.
         """
         self._run_locked = locked
         self._update_queue_button_state()
         self._update_move_button_state()
-        self._set_button_enabled(self._btn_add_files, not locked)
         self._update_add_button_state()
-        if getattr(self, "_empty_add_btn", None) is not None:
-            self._set_button_enabled(self._empty_add_btn, not locked)
         self._set_dialog_locked(locked)
 
     def _set_dialog_locked(self, locked: bool) -> None:
@@ -5314,18 +5307,12 @@ class TranscriberApp(tk.Tk):
         self.post_event("folder_scan_done", files=found, root=root)
 
     def _append_files(self, new_files: List[str]) -> Optional[int]:
-        """Add *new_files* to the queue. Returns how many were added, or None
-        if a run is in progress and nothing was considered at all."""
-        # Adding while a run is active corrupts the batch accounting: idx/
-        # total and the progress maxima are frozen at start ("Transcribing
-        # 4/3"). Guards every entry path, including drag-and-drop.
-        if self._run_active():
-            self.log("Cannot add files while transcription is running.")
-            self.bell()
-            # The log line goes to a file nobody is watching, so the
-            # refusal has to be said on screen, as the self-test says its own.
-            self._notify_run_busy("files can't be added.", defer=True)
-            return None
+        """Add *new_files* to the queue. Returns how many were added.
+
+        Works while a run is going. The run's "n of N" is read off the queue
+        each time it is drawn, so a file arriving mid-batch joins the total
+        instead of leaving the count quoting the queue as it was at Start.
+        """
         was_empty = len(self.file_paths) == 0
         existing = set(self.file_paths)
         added = 0
@@ -5354,6 +5341,10 @@ class TranscriberApp(tk.Tk):
             self._notify_no_files(dup_msg)
         self.refresh_file_tree()
         self.update_overall_summary()
+        # A run in progress now covers one more file, so what it says about
+        # itself has to be re-read before the next event repeats the old
+        # figure.
+        self._refresh_run_total()
         self._update_contextual_banner()
         self._update_queue_button_state()
         skipped = len(new_files) - added
@@ -6603,9 +6594,11 @@ class TranscriberApp(tk.Tk):
                     "No supported audio/video files were found in:\n"
                     f"{payload.get('root', '')}")
         elif kind == "job_status":
+            # The run's own count comes from the queue, the same place the
+            # run card reads it, so the two can never disagree.
             self.job_status_var.set(presenter.job_status_line(
-                payload["code"], idx=payload.get("idx"),
-                total=payload.get("total"), name=payload.get("name"),
+                payload["code"], idx=self._queue.run_index(),
+                total=self.run_total(), name=payload.get("name"),
                 retry=payload.get("retry", False)))
         elif kind == "download_start":
             repo = payload.get("repo_id", "")
@@ -6706,7 +6699,6 @@ class TranscriberApp(tk.Tk):
             self._current_file_path = path_str
             self._file_wall_starts[path_str] = time.time()
             self._file_paused_starts[path_str] = self._paused_now()
-            self._queue.mark_started(path_str)
             self.set_tree_row(path_str, status=RUNNING)
             # The row now says Running, so file_status alone keeps this file
             # from being handed out again and the claim has done its job.
@@ -6721,8 +6713,12 @@ class TranscriberApp(tk.Tk):
             self._cancel_progress_anim(self.current_progress)
             self.current_progress["value"] = 0
             self._current_file_pct = 0.0
-            self._current_file_idx = payload.get("idx", 0)
-            self._current_file_total = payload.get("total", 0)
+            # Which file this is, and how many the run covers, are the
+            # queue's answers rather than the event's: it can gain and lose
+            # files while the run is going, and a figure fixed when the file
+            # began would go on quoting the queue as it was.
+            self._current_file_idx = self._queue.run_index()
+            self._current_file_total = self.run_total()
             self._batch_audio_done_current = 0.0
             # Reset per-file state for breathing line
             self._last_file_speed = None
@@ -6733,8 +6729,8 @@ class TranscriberApp(tk.Tk):
             self._words_transcribed = 0
             self._reset_preview()
             self._apply_app_state("running",
-                                  idx=payload.get("idx", 0),
-                                  total=payload.get("total", 0),
+                                  idx=self._current_file_idx,
+                                  total=self._current_file_total,
                                   filename=payload.get("name", ""))
         elif kind == "preview":
             text = payload.get("text", "").strip()

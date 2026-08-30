@@ -120,10 +120,14 @@ def _validate(args) -> List[str]:
     return paths
 
 
-def _render(kind: str, payload: dict, state: dict) -> None:
-    """One terse line per meaningful event; progress stays on one line."""
+def _render(kind: str, payload: dict, state: dict, files) -> None:
+    """One terse line per meaningful event; progress stays on one line.
+
+    *files* is the run's queue, which is where "n of N" is read from: the
+    event says which file began, and the queue says where that sits.
+    """
     if kind == FILE_STARTED:
-        print(f"[{payload['idx']}/{payload['total']}] {payload['name']}")
+        print(f"[{files.run_index()}/{files.run_total()}] {payload['name']}")
     elif kind == FILE_FINISHED:
         print(f"    done: {Path(payload['path']).name}")
     elif kind == FILE_FAILED:
@@ -203,7 +207,7 @@ def _run_transcribe(args) -> int:
                 kind, payload = events.get(timeout=0.2)
             except queue.Empty:
                 continue
-            _render(kind, payload, state)
+            _render(kind, payload, state, files)
         except KeyboardInterrupt:
             interrupted += 1
             if interrupted > 1:

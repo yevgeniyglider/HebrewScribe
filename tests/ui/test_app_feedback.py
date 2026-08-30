@@ -534,13 +534,21 @@ class TestFolderScan:
         assert "/x" in app.notices[0]
         assert app.appended == []
 
-    def test_a_run_started_during_the_scan_keeps_the_button_locked(self):
-        """The run lock owns this button too, and finishing a scan cannot
-        release it."""
+    def test_a_run_started_during_the_scan_leaves_the_button_free(self):
+        """A run does not hold this button: the queue is read whenever the
+        run states its count, so a folder added mid-batch joins it."""
         app = _ScanHarness(run_locked=True)
         app._handle_event("folder_scan_done",
                           {"files": ["a.mp3"], "root": "/x"})
+        assert app.enabled[id(app._btn_add_folder)] is True
+
+    def test_a_scan_holds_the_button_even_while_a_run_is_going(self):
+        """The scan is what owns the label, and it owns it either way."""
+        app = _ScanHarness(run_locked=True)
+        app._folder_scan_thread = _LiveThread()
+        app._update_add_button_state()
         assert app.enabled[id(app._btn_add_folder)] is False
+        assert app._btn_add_folder.cget("text") == "⌛ Scanning…"
 
     def test_a_scan_in_progress_holds_the_button_and_says_so(self):
         app = _ScanHarness()

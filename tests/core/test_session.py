@@ -245,6 +245,64 @@ class TestRunCounters:
         assert q.claimed == set() and q.run_started == set()
         assert q.next_file() == "a"
 
+    def test_run_index_counts_the_files_begun(self):
+        q = FileQueue()
+        for p in ("a", "b", "c"):
+            q.add(p)
+        assert q.run_index() == 0
+        for expected in (1, 2, 3):
+            p = q.next_file()
+            q.set_status(p, RUNNING)
+            assert q.run_index() == expected
+
+    def test_taking_a_file_is_what_starts_it(self):
+        """No host has to record it. The terminal is not a queue display and
+        never marked anything started, so a numerator that waited for one
+        stayed at zero there."""
+        q = FileQueue()
+        q.add("a")
+        assert q.next_file() == "a"
+        assert q.run_started == {"a"}
+        assert q.run_index() == 1
+
+    def test_a_file_in_hand_is_counted_once(self):
+        """It reads queued until the display catches up. Counting it as both
+        started and queued made the total jump for as long as that lasted."""
+        q = FileQueue()
+        for p in ("a", "b"):
+            q.add(p)
+        q.next_file()
+        assert q.run_total() == 2
+
+    def test_run_index_counts_a_retry_once(self):
+        """A file retried after model recovery starts twice. The run is still
+        on its first file, and the numerator has to say so."""
+        q = FileQueue()
+        q.add("a")
+        q.mark_started("a")
+        q.mark_started("a")
+        assert q.run_index() == 1
+
+    def test_a_file_added_mid_run_grows_the_denominator_only(self):
+        """Adding while a run is going is what the counters exist for: the
+        file being worked on keeps its number and the total takes the new
+        file in."""
+        q = FileQueue()
+        for p in ("a", "b"):
+            q.add(p)
+        p = q.next_file()
+        q.set_status(p, RUNNING)
+        assert (q.run_index(), q.run_total()) == (1, 2)
+        q.add("c")
+        assert (q.run_index(), q.run_total()) == (1, 3)
+
+    def test_run_index_resets_with_the_run(self):
+        q = FileQueue()
+        q.add("a")
+        q.mark_started("a")
+        q.reset_run()
+        assert q.run_index() == 0
+
 
 def _session(events=None):
     q = FileQueue()
