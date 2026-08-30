@@ -51,7 +51,8 @@ class ResultHarness:
         return (
             presenter.result_headline(done, ended_early),
             presenter.result_detail(rows["Save to"], rows["Save as"],
-                                    not_started),
+                                    not_started,
+                                    self._output_is_beside_audio()),
             presenter.failure_strip(
                 [Path(p).name for p in self._failed_paths()]),
         )
@@ -93,6 +94,12 @@ class TestWhatTheCardSays(unittest.TestCase):
                           output_dir=str(Path("/audio")))
         self.assertEqual(h.lines(1, False)[2], "")
 
+    def test_a_chosen_folder_is_named_the_way_the_plan_names_it(self):
+        h = ResultHarness({str(Path("/audio/a.wav")): DONE},
+                          output_dir=str(Path("/elsewhere/Transcripts")))
+        self.assertEqual(h.lines(1, False)[1],
+                         "Saved to Transcripts as Text and Subtitles.")
+
     def test_a_cancelled_file_is_not_one_that_was_not_started(self):
         """Board S7 counts three Waiting files as not started and leaves the
         cancelled one out of that number."""
@@ -109,15 +116,21 @@ class TestWhatTheCardSays(unittest.TestCase):
 
 
 class TestShowingWhatTheRunWrote(unittest.TestCase):
-    """"Show them in the folder" opens the first transcript the run
-    produced, in the order the queue lists its files."""
+    """"Show them in the folder" opens what this run produced.
+
+    The queue outlives a run: rows from an earlier one keep the
+    transcripts they wrote, and "Save to" can have been changed between
+    the two — so the file this run finished last is what the card offers,
+    and it is in the folder the card names.
+    """
 
     class _Harness:
         _show_run_outputs = TranscriberApp._show_run_outputs
 
-        def __init__(self, outputs):
+        def __init__(self, outputs, last_finished=None):
             install_file_queue(self, list(outputs), {})
             self.file_outputs = {k: v for k, v in outputs.items() if v}
+            self._last_finished_file_path = last_finished
             self.shown = []
             self.opened_folder = False
 
@@ -127,15 +140,23 @@ class TestShowingWhatTheRunWrote(unittest.TestCase):
         def open_output_folder(self):
             self.opened_folder = True
 
-    def test_it_skips_the_files_that_wrote_nothing(self):
-        h = self._Harness({"a.wav": [], "b.wav": ["/out/b.txt"],
-                           "c.wav": ["/out/c.txt"]})
+    def test_it_opens_what_this_run_finished(self):
+        h = self._Harness({"a.wav": ["/first/a.txt"],
+                           "b.wav": ["/second/b.txt"]},
+                          last_finished="b.wav")
         h._show_run_outputs()
         self.assertEqual(h.shown, ["b.wav"])
         self.assertFalse(h.opened_folder)
 
+    def test_an_earlier_runs_transcripts_are_not_offered_as_this_ones(self):
+        h = self._Harness({"a.wav": ["/first/a.txt"], "b.wav": []},
+                          last_finished=None)
+        h._show_run_outputs()
+        self.assertEqual(h.shown, [])
+        self.assertTrue(h.opened_folder)
+
     def test_a_run_that_wrote_nothing_opens_the_folder(self):
-        h = self._Harness({"a.wav": []})
+        h = self._Harness({"a.wav": []}, last_finished="a.wav")
         h._show_run_outputs()
         self.assertEqual(h.shown, [])
         self.assertTrue(h.opened_folder)

@@ -324,6 +324,23 @@ class TestUpdateContextualBanner:
         _update_contextual_banner(h)
         assert h._last_banner_state == "idle"
 
+    def test_a_queue_with_nothing_left_to_run_says_start(self):
+        """The label names what a press would do. With every row finished
+        there is nothing to continue with, however the queue got there —
+        removing the last cancelled row is one way."""
+        h = IncrementalHarness(["a.wav", "b.wav"],
+                               {"a.wav": "done", "b.wav": "done"})
+        h.start_button.text = "  Continue (1 file)  "
+        _update_contextual_banner(h)
+        assert h.start_button.text.strip() == "Start transcription"
+
+    def test_a_queue_left_holding_failures_says_start_too(self):
+        h = IncrementalHarness(["a.wav", "b.wav"],
+                               {"a.wav": "done", "b.wav": "failed"})
+        h.start_button.text = "  Continue (2 files)  "
+        _update_contextual_banner(h)
+        assert h.start_button.text.strip() == "Start transcription"
+
     def test_skipped_during_active_run(self):
         """Banner should not change while worker is alive."""
         h = IncrementalHarness(["a.wav"])

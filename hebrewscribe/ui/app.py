@@ -1464,6 +1464,15 @@ class TranscriberApp(tk.Tk):
                 self._output_is_beside_audio())),
         ]
 
+    def _model_is_ready(self) -> bool:
+        """Whether this language's model is already on the computer.
+
+        A language with no model at all is not ready either — the line
+        that says so is not the one painted in the success colour.
+        """
+        label = self.model_var.get()
+        return bool(label) and "[hub]" not in label
+
     def _plan_readiness_line(self) -> str:
         """Whether the model this language needs is already on the computer."""
         language = self.language_var.get()
@@ -1472,7 +1481,7 @@ class TranscriberApp(tk.Tk):
         if not label:
             return f"No model is available for {language} yet."
         _friendly, _lang_tag, size = parse_model_label(label)
-        return presenter.readiness_line(language, "[hub]" not in label, size)
+        return presenter.readiness_line(language, self._model_is_ready(), size)
 
     def _plan_subtitle(self) -> str:
         """The line above the plan card: what a Start would take on.
@@ -3157,7 +3166,8 @@ class TranscriberApp(tk.Tk):
         self._result_headline_var.set(
             presenter.result_headline(done, ended_early))
         self._result_detail_var.set(presenter.result_detail(
-            rows.get("Save to", ""), rows.get("Save as", ""), not_started))
+            rows.get("Save to", ""), rows.get("Save as", ""), not_started,
+            self._output_is_beside_audio()))
         self._result_show_btn.config(
             text=f"  {presenter.result_show_button(done)}  ")
         self._set_button_enabled(self._result_show_btn, done > 0)
@@ -3234,12 +3244,17 @@ class TranscriberApp(tk.Tk):
         return {}
 
     def _show_run_outputs(self) -> None:
-        """Show the transcripts this run produced in the folder they went to."""
-        for path_str in self.file_paths:
-            written = self.file_outputs.get(path_str)
-            if written:
-                self._show_transcripts(path_str)
-                return
+        """Show the transcripts this run produced in the folder they went to.
+
+        Anchored on the file this run finished last, because the queue
+        outlives a run: rows from an earlier one keep the transcripts they
+        wrote, and "Save to" can have been changed between the two. The
+        card names one folder, and this is the run whose folder that is.
+        """
+        last = self._last_finished_file_path
+        if last and self.file_outputs.get(last):
+            self._show_transcripts(last)
+            return
         self.open_output_folder()
 
     def _hide_plan_card(self) -> None:
@@ -3272,10 +3287,10 @@ class TranscriberApp(tk.Tk):
             label = self._plan_value_labels.get(key)
             if label is not None:
                 label.configure(text=value)
-        ready = "[hub]" not in self.model_var.get()
         self._plan_readiness_label.configure(
             text=self._plan_readiness_line(),
-            foreground=self.CLR_SUCCESS_FG if ready else C.TEXT_SECONDARY)
+            foreground=self.CLR_SUCCESS_FG if self._model_is_ready()
+            else C.TEXT_SECONDARY)
         if self._plan_card.winfo_manager():
             self._run_subtitle.configure(text=self._plan_subtitle())
 
@@ -3877,11 +3892,13 @@ class TranscriberApp(tk.Tk):
             self._taskbar.clear()
             self.start_button.config(text="  Start transcription  ")
         elif done > 0 and failed == 0:
-            # All done, nothing pending — keep completion banner
-            pass
+            # All done, nothing pending — keep completion banner. The
+            # button names what a press would do, and with nothing left to
+            # run that is a fresh start, not a continuation.
+            self.start_button.config(text="  Start transcription  ")
         elif failed > 0:
             # Has failures, nothing queued — keep error banner
-            pass
+            self.start_button.config(text="  Start transcription  ")
         else:
             # Empty queue
             self._apply_app_state("idle")

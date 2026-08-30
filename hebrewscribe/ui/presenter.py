@@ -252,14 +252,21 @@ def result_headline(done: int, ended_early: bool) -> str:
     return f"Stopped — {ready}" if ended_early else ready
 
 
-def result_detail(save_to: str, formats: str, not_started: int) -> str:
-    """The line under it: where the transcripts went, or what is left."""
+def result_detail(save_to: str, formats: str, not_started: int,
+                  beside_the_audio: bool) -> str:
+    """The line under it: where the transcripts went, or what is left.
+
+    *save_to* is a folder's own name whenever the run did not write beside
+    the audio, so it is placed rather than lowercased — a folder called
+    "Transcripts" is named that way in the sentence too.
+    """
     if not_started > 0:
         counted, rest = ("1 file was", "it") if not_started == 1 \
             else (f"{not_started} files were", "them")
         return (f"{counted} not started. Start again to carry on with "
                 f"{rest}.")
-    return f"Saved {save_to.lower()} as {formats}."
+    where = "next to the audio" if beside_the_audio else f"to {save_to}"
+    return f"Saved {where} as {formats}."
 
 
 def result_show_button(done: int) -> str:

@@ -28,6 +28,7 @@ class PlanHarness:
 
     _plan_row_values = TranscriberApp._plan_row_values
     _plan_readiness_line = TranscriberApp._plan_readiness_line
+    _model_is_ready = TranscriberApp._model_is_ready
     _plan_subtitle = TranscriberApp._plan_subtitle
     _output_is_beside_audio = TranscriberApp._output_is_beside_audio
 
@@ -117,6 +118,22 @@ class TestTheReadinessLine(unittest.TestCase):
     def test_no_model_for_the_language(self):
         h = PlanHarness(model="")
         self.assertIn("Hebrew", h._plan_readiness_line())
+
+
+class TestWhatTheLineIsPaintedIn(unittest.TestCase):
+    """The line is green only where it says the model is already here.
+    Anything a user has to act on is stated in the ordinary colour."""
+
+    def test_a_model_already_here_reads_as_ready(self):
+        h = PlanHarness(model="★ ivrit-ai turbo v3 [local] — Hebrew · 1.6 GB")
+        self.assertTrue(h._model_is_ready())
+
+    def test_a_model_still_to_download_does_not(self):
+        h = PlanHarness(model="★ ivrit-ai turbo v3 [hub] — Hebrew · 1.6 GB")
+        self.assertFalse(h._model_is_ready())
+
+    def test_no_model_at_all_does_not(self):
+        self.assertFalse(PlanHarness(model="")._model_is_ready())
 
 
 class TestTheSubtitle(unittest.TestCase):

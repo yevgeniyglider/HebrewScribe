@@ -263,13 +263,20 @@ class TestTheResultCard:
 
     def test_the_detail_says_where_they_went(self):
         assert presenter.result_detail("Next to the audio",
-                                       "Text and Subtitles", 0) == \
+                                       "Text and Subtitles", 0, True) == \
             "Saved next to the audio as Text and Subtitles."
 
+    def test_a_chosen_folder_keeps_the_name_it_was_given(self):
+        assert presenter.result_detail("HebrewScribe Output",
+                                       "Text and Subtitles", 0, False) == \
+            "Saved to HebrewScribe Output as Text and Subtitles."
+
     def test_the_detail_says_what_is_left_instead(self):
-        assert presenter.result_detail("Next to the audio", "Text", 3) == \
+        assert presenter.result_detail("Next to the audio", "Text", 3,
+                                       True) == \
             "3 files were not started. Start again to carry on with them."
-        assert presenter.result_detail("Next to the audio", "Text", 1) == \
+        assert presenter.result_detail("Next to the audio", "Text", 1,
+                                       True) == \
             "1 file was not started. Start again to carry on with it."
 
     def test_the_button_names_what_it_opens(self):
