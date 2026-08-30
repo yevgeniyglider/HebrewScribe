@@ -10,6 +10,7 @@ import unittest
 
 from hebrewscribe.ui import presenter
 from hebrewscribe.ui.app import TranscriberApp
+from hebrewscribe.ui.theme import Colors as C
 
 
 class _Var:
@@ -25,13 +26,19 @@ class _Var:
 
 class _Bar:
     def __init__(self):
-        self._opts = {"value": 0, "maximum": 100}
+        self._opts = {"value": 0, "maximum": 100, "style": ""}
 
     def __setitem__(self, key, value):
         self._opts[key] = value
 
     def __getitem__(self, key):
         return self._opts[key]
+
+    def configure(self, **kw):
+        self._opts.update(kw)
+
+    def cget(self, key):
+        return self._opts.get(key)
 
 
 class _Widget:
@@ -56,8 +63,18 @@ class RunCardHarness:
     CLR_RUNNING_ACCENT = "#2a5cdb"
     CLR_PAUSED_FG = "#92400e"
 
+    def _set_sash_colour(self, colour):
+        self.sash_colour = colour
+
+    def set_tree_row(self, path_str, status=None):
+        self.redrawn.append(path_str)
+
     def __init__(self, diarize=False):
         self._run_diarize = diarize
+        self.sash_colour = None
+        self.redrawn = []
+        self._current_file_path = None
+        self._run_paused = False
         self._run_pct_var = _Var("")
         self._run_time_left_var = _Var("")
         self._speaker_progress = _Bar()
@@ -146,10 +163,42 @@ class TestAPauseRestylesTheCard(unittest.TestCase):
         h = RunCardHarness()
         h._show_run_paused(True)
         self.assertEqual(h._run_card_edge.cget("background"),
-                         h.CLR_PAUSED_FG)
+                         C.STATUS_PAUSED_RAIL)
+        self.assertEqual(h._run_pct_label.cget("foreground"), h.CLR_PAUSED_FG)
         h._show_run_paused(False)
         self.assertEqual(h._run_card_edge.cget("background"),
                          h.CLR_RUNNING_ACCENT)
+        self.assertEqual(h._run_pct_label.cget("foreground"),
+                         h.CLR_RUNNING_ACCENT)
+
+    def test_both_bars_take_the_paused_style(self):
+        """A bar left blue while frozen reads as work still going on."""
+        h = RunCardHarness(diarize=True)
+        h._show_run_paused(True)
+        for bar in (h._speaker_progress, h.current_progress):
+            self.assertEqual(bar.cget("style"),
+                             "Paused.Horizontal.TProgressbar")
+        h._show_run_paused(False)
+        for bar in (h._speaker_progress, h.current_progress):
+            self.assertEqual(bar.cget("style"), "Horizontal.TProgressbar")
+
+    def test_the_splitter_follows_the_run(self):
+        h = RunCardHarness()
+        h._show_run_paused(True)
+        self.assertEqual(h.sash_colour, C.STATUS_PAUSED_RAIL)
+        h._show_run_paused(False)
+        self.assertEqual(h.sash_colour, h.CLR_RUNNING_ACCENT)
+
+    def test_the_row_of_the_held_file_is_redrawn(self):
+        h = RunCardHarness()
+        h._current_file_path = "a.wav"
+        h._show_run_paused(True)
+        self.assertEqual(h.redrawn, ["a.wav"])
+
+    def test_no_row_is_redrawn_when_no_file_is_in_hand(self):
+        h = RunCardHarness()
+        h._show_run_paused(True)
+        self.assertEqual(h.redrawn, [])
 
 
 class TestTheDetailsSentences(unittest.TestCase):

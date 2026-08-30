@@ -210,6 +210,9 @@ _QUEUE_STATUS = {
     "done": "✓ Done",
     "failed": "Didn’t work",
     "cancelled": "Cancelled",
+    # Not an engine status: the file in hand while the run is paused. The
+    # queue still holds it as running; only the word moves.
+    "paused": "Paused",
     # Not an engine status: the row whose transcript the pane is showing.
     "reading": "✓ Reading",
     # Not an engine status either: a file whose length could not be read,

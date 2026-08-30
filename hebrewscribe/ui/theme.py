@@ -94,6 +94,9 @@ class Colors:
     STATUS_PAUSED_BG = "#fef3c7"
     STATUS_PAUSED_FG = "#92400e"
     STATUS_PAUSED_BORDER = "#f0d98c"  # amber card edge and border
+    STATUS_PAUSED_ROW_BG = "#fdf6e3"  # queue row of the file a pause holds
+    STATUS_PAUSED_RAIL = "#d9a441"    # the run card's edge while paused
+    STATUS_PAUSED_BAR = "#c8a253"     # the run card's bars while paused
 
     STATUS_SUCCESS_BG = "#dcfce7"
     STATUS_SUCCESS_FG = "#166534"
@@ -377,12 +380,32 @@ def install_modern_theme(dpi_scale: float = 1.0) -> None:
             },
 
             # --- Progressbar ---
+            # clam draws the trough and the bar from bordercolor/lightcolor/
+            # darkcolor, which "borderwidth": 0 does not reach: without them
+            # both carry a dark outline. Setting each to the fill it belongs
+            # to is what makes the bar the flat track it is meant to be.
             "Horizontal.TProgressbar": {
                 "configure": {
                     "background": Colors.ACCENT,
                     "troughcolor": Colors.SCROLLBAR_BG,
+                    "bordercolor": Colors.SCROLLBAR_BG,
+                    "lightcolor": Colors.ACCENT,
+                    "darkcolor": Colors.ACCENT,
                     "borderwidth": 0,
-                    "thickness": _s(8),
+                    "thickness": _s(14),
+                },
+            },
+            # The same bar while the run is paused. A named style, so the
+            # pause swaps it rather than repainting three options by hand.
+            "Paused.Horizontal.TProgressbar": {
+                "configure": {
+                    "background": Colors.STATUS_PAUSED_BAR,
+                    "troughcolor": Colors.SCROLLBAR_BG,
+                    "bordercolor": Colors.SCROLLBAR_BG,
+                    "lightcolor": Colors.STATUS_PAUSED_BAR,
+                    "darkcolor": Colors.STATUS_PAUSED_BAR,
+                    "borderwidth": 0,
+                    "thickness": _s(14),
                 },
             },
 

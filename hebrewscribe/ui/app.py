@@ -106,6 +106,11 @@ READING = "reading"
 # tells the user nothing until a run fails on it.
 UNREADABLE = "unreadable"
 
+# The file in hand while the run is paused. Not an engine status: a pause is
+# a state of the run, so the queue goes on holding the file as running and
+# only the word the row shows moves.
+PAUSED = "paused"
+
 # How long a quit waits for a cancelled run to put its file down. Loading a
 # model cannot be interrupted, so the wait is bounded rather than open: a run
 # still inside that is writing nothing a quit could damage.
@@ -444,6 +449,13 @@ class TranscriberApp(tk.Tk):
         # The file the text panel is showing, when it is showing one file's
         # finished transcript rather than the run's live stream.
         self._reading_path: Optional[str] = None
+        # Whether the run is holding. The row of the file in hand reads it,
+        # so it lives beside the other display-only states rather than in
+        # the queue, which goes on holding that file as running.
+        self._run_paused: bool = False
+        # The colour the splitter pill carries, held so a hover can put it
+        # back rather than reverting to the resting grey mid-run.
+        self._sash_colour: str = C.SASH_GRIP
 
         # The dictation text as last written to disk; "" until a save.
         self._rec_saved_text: str = ""
@@ -885,6 +897,11 @@ class TranscriberApp(tk.Tk):
         self.file_tree.tag_configure("failed", foreground=self.CLR_ERROR_FG)
         self.file_tree.tag_configure("cancelled", foreground=self.CLR_WARNING_FG)
         self.file_tree.tag_configure("unreadable", foreground=self.CLR_WARNING_FG)
+        # The file a pause holds, in the amber the rest of the paused state
+        # already uses.
+        self.file_tree.tag_configure("paused",
+                                     foreground=self.CLR_PAUSED_FG,
+                                     background=C.STATUS_PAUSED_ROW_BG)
         # The row whose transcript is open, marked the way the running
         # row is: this is the file the pane is about.
         self.file_tree.tag_configure("reading",
@@ -3462,13 +3479,28 @@ class TranscriberApp(tk.Tk):
         except Exception:
             pass  # sash or widget not yet available
 
+    def _set_sash_colour(self, colour: str) -> None:
+        """Tint the pill with the run, as the run card's rail is tinted.
+
+        Held as well as painted: the pointer leaving the pill puts this
+        colour back rather than the resting grey, so a hover mid-run does
+        not quietly end the tint.
+        """
+        self._sash_colour = colour
+        try:
+            self._grip_canvas.itemconfigure(self._grip_pill_id, fill=colour)
+        except (AttributeError, tk.TclError):
+            logger.debug("Could not colour the sash pill", exc_info=True)
+
     def _on_grip_enter(self, _event) -> None:
         self._grip_canvas.configure(background=C.SASH_BG_HOVER, cursor="sb_h_double_arrow")
         self._grip_canvas.itemconfigure(self._grip_pill_id, fill=C.SASH_GRIP_HOVER)
 
     def _on_grip_leave(self, _event) -> None:
         self._grip_canvas.configure(background=C.BG_PRIMARY, cursor="")
-        self._grip_canvas.itemconfigure(self._grip_pill_id, fill=C.SASH_GRIP)
+        self._grip_canvas.itemconfigure(
+            self._grip_pill_id,
+            fill=getattr(self, "_sash_colour", C.SASH_GRIP))
 
     def _on_grip_press(self, event) -> None:
         """Cache paned x-origin at drag start for smooth tracking."""
@@ -4869,13 +4901,28 @@ class TranscriberApp(tk.Tk):
             presenter.duration_words(self._last_file_eta_s)))
 
     def _show_run_paused(self, paused: bool) -> None:
-        """Restyle the run card for a pause. The figures do not move: the
-        run is where it was, and says so when it resumes."""
+        """Show the whole window that the run is holding.
+
+        The figures do not move — the run is where it was, and says so when
+        it resumes — but everything that carries the run's colour takes the
+        amber, down to the row of the file being held. A bar left blue while
+        frozen at 42% reads as work still going on.
+        """
+        self._run_paused = paused
         self._run_time_left_var.set(presenter.time_left_line(
             presenter.duration_words(self._last_file_eta_s), paused=paused))
-        colour = self.CLR_PAUSED_FG if paused else self.CLR_RUNNING_ACCENT
-        self._run_card_edge.configure(background=colour)
-        self._run_pct_label.configure(foreground=colour)
+        rail = C.STATUS_PAUSED_RAIL if paused else self.CLR_RUNNING_ACCENT
+        figure = self.CLR_PAUSED_FG if paused else self.CLR_RUNNING_ACCENT
+        self._run_card_edge.configure(background=rail)
+        self._run_pct_label.configure(foreground=figure)
+        style = ("Paused.Horizontal.TProgressbar" if paused
+                 else "Horizontal.TProgressbar")
+        for bar in (self._speaker_progress, self.current_progress):
+            bar.configure(style=style)
+        self._set_sash_colour(rail if paused else self.CLR_RUNNING_ACCENT)
+        # The row of the file being held says so too; the rest are untouched.
+        if self._current_file_path:
+            self.set_tree_row(self._current_file_path)
 
     def _run_details_lines(self) -> List[str]:
         """The run's own totals, as the sentences behind Details."""
@@ -5380,7 +5427,8 @@ class TranscriberApp(tk.Tk):
         One tag per status the row can show, and anything else falls back to
         the queued colour rather than leaving the row untagged.
         """
-        return status if status in (*STATUS_CODES, READING, UNREADABLE) else QUEUED
+        return (status if status in (*STATUS_CODES, READING, UNREADABLE, PAUSED)
+                else QUEUED)
 
     def _transcript_cell(self, path_str: str, status: str) -> str:
         """What *path_str*'s Transcript column offers."""
@@ -5397,6 +5445,8 @@ class TranscriberApp(tk.Tk):
         status = self.file_status.get(path_str, QUEUED)
         if status == DONE and path_str == self._reading_path:
             return READING
+        if status == RUNNING and getattr(self, "_run_paused", False):
+            return PAUSED
         if status == QUEUED and path_str in self.file_unreadable:
             return UNREADABLE
         return status
@@ -5853,6 +5903,10 @@ class TranscriberApp(tk.Tk):
             self._hide_run_controls()
             self._stop_pause_blink()
             self._sleep_inhibitor.release()
+            # Nothing is running, so nothing carries the run's colour and no
+            # row is being held.
+            self._run_paused = False
+            self._set_sash_colour(C.SASH_GRIP)
             self._set_run_locked(False)
             # Reads the flag just cleared, so the Start button comes back even
             # though this runs from the terminal-event handlers, where the

@@ -35,6 +35,9 @@ class _AliveThread:
 class _ReleaseHarness:
     """Drives the real set_controls_running(False) over stubbed widgets."""
 
+    def _set_sash_colour(self, colour):
+        self.sash_colour = colour
+
     def __init__(self):
         # Run state as the done drain sees it: flag still up, thread alive.
         self._run_locked = True
@@ -63,6 +66,8 @@ class _ReleaseHarness:
         self.file_errors = {}
         self._sleep_inhibitor = self
         self.enabled = {}  # id(btn) -> last enabled value
+        self.sash_colour = None
+        self._run_paused = True
 
     # -- recorded seam ----------------------------------------------------
     def _set_button_enabled(self, btn, enabled):

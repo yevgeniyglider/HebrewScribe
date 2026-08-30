@@ -19,7 +19,7 @@ from pathlib import Path
 
 from hebrewscribe.core.session import CANCELLED, DONE, FAILED, QUEUED, RUNNING
 from hebrewscribe.ui import presenter
-from hebrewscribe.ui.app import UNREADABLE, TranscriberApp
+from hebrewscribe.ui.app import PAUSED, UNREADABLE, TranscriberApp
 from tests.helpers import install_file_queue
 from tests.ui.test_app_reorder import MockTreeview
 
@@ -51,6 +51,7 @@ class StatusHarness:
         self._grip_blank = "spacer"
         self.file_outputs = {}
         self._reading_path = None
+        self._run_paused = False
         self._build_tree(cell_statuses or {})
 
     def _build_tree(self, cell_statuses):
@@ -217,6 +218,52 @@ class TestAFileThatCannotBeRead(unittest.TestCase):
         h.refresh_file_tree()
         self.assertEqual(h.cell_status("a.wav"),
                          presenter.status_text(QUEUED))
+
+
+class TestAPausedRunSaysSoOnTheRow(unittest.TestCase):
+    """A pause is a state of the run, not of the file: the queue goes on
+    holding the file as running, and only the word changes."""
+
+    def _paused(self):
+        h = StatusHarness(["a.wav", "b.wav"],
+                          statuses={"a.wav": RUNNING, "b.wav": QUEUED})
+        h._run_paused = True
+        h.refresh_file_tree()
+        return h
+
+    def test_the_row_under_way_reads_paused(self):
+        h = self._paused()
+        self.assertEqual(h.cell_status("a.wav"),
+                         presenter.status_text(PAUSED))
+
+    def test_the_queue_still_holds_it_as_running(self):
+        h = self._paused()
+        self.assertEqual(h.file_status["a.wav"], RUNNING)
+
+    def test_the_row_carries_the_paused_tag(self):
+        h = self._paused()
+        tags = h.file_tree.item(h.file_items["a.wav"], "tags")
+        self.assertIn(PAUSED, tags)
+
+    def test_the_files_still_waiting_are_untouched(self):
+        h = self._paused()
+        self.assertEqual(h.cell_status("b.wav"),
+                         presenter.status_text(QUEUED))
+
+    def test_resuming_gives_the_word_back(self):
+        h = self._paused()
+        h._run_paused = False
+        h.refresh_file_tree()
+        self.assertEqual(h.cell_status("a.wav"),
+                         presenter.status_text(RUNNING))
+
+    def test_a_finished_row_is_not_repainted_by_a_pause(self):
+        """Only the file in hand is paused; the rest keep their answers."""
+        h = StatusHarness(["a.wav"], statuses={"a.wav": DONE})
+        h._run_paused = True
+        h.refresh_file_tree()
+        self.assertEqual(h.cell_status("a.wav"),
+                         presenter.status_text(DONE))
 
 
 if __name__ == "__main__":
