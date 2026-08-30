@@ -3173,6 +3173,27 @@ class TranscriberApp(tk.Tk):
                 fill="x", pady=(0, self._s(2)),
                 **self._pane_position(before=self._plan_card))
         self._refresh_failure_strip(failed_paths)
+        self._keep_a_transcript_on_screen()
+
+    def _last_transcript_path(self) -> Optional[str]:
+        """The last file in the queue that produced any text."""
+        for path_str in reversed(self.file_paths):
+            if self.file_previews.get(path_str):
+                return path_str
+        return None
+
+    def _keep_a_transcript_on_screen(self) -> None:
+        """End a run on text, not on a blank panel.
+
+        A run whose last file could not be transcribed leaves the panel
+        empty — it was cleared for a file that then wrote nothing — and the
+        text the run did produce is what a returning user came back for.
+        """
+        if self._preview_has_content:
+            return
+        last = self._last_transcript_path()
+        if last is not None:
+            self._open_transcript(last)
 
     def _refresh_failure_strip(self, failed_paths: List[str]) -> None:
         """Name what did not work — and take the strip down when nothing did.

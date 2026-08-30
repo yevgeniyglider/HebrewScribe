@@ -141,5 +141,42 @@ class TestShowingWhatTheRunWrote(unittest.TestCase):
         self.assertTrue(h.opened_folder)
 
 
+class TestTheTextStaysOnScreen(unittest.TestCase):
+    """A run that ends on a file which produced nothing must not leave the
+    panel blank: the transcripts the run did produce are what a returning
+    user came back for."""
+
+    class _Harness:
+        _last_transcript_path = TranscriberApp._last_transcript_path
+        _keep_a_transcript_on_screen = \
+            TranscriberApp._keep_a_transcript_on_screen
+
+        def __init__(self, previews, has_content):
+            install_file_queue(self, list(previews), {})
+            self.file_previews = {k: v for k, v in previews.items() if v}
+            self._preview_has_content = has_content
+            self.opened = []
+
+        def _open_transcript(self, path_str):
+            self.opened.append(path_str)
+
+    def test_a_blank_panel_falls_back_to_the_last_file_with_text(self):
+        h = self._Harness({"a.wav": [("one\n", None)],
+                           "b.wav": [("two\n", None)],
+                           "c.wav": []}, has_content=False)
+        h._keep_a_transcript_on_screen()
+        self.assertEqual(h.opened, ["b.wav"])
+
+    def test_a_panel_that_already_holds_text_is_left_alone(self):
+        h = self._Harness({"a.wav": [("one\n", None)]}, has_content=True)
+        h._keep_a_transcript_on_screen()
+        self.assertEqual(h.opened, [])
+
+    def test_a_run_that_produced_nothing_opens_nothing(self):
+        h = self._Harness({"a.wav": [], "b.wav": []}, has_content=False)
+        h._keep_a_transcript_on_screen()
+        self.assertEqual(h.opened, [])
+
+
 if __name__ == "__main__":
     unittest.main()
