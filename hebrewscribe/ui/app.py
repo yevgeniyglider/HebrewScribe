@@ -1222,7 +1222,7 @@ class TranscriberApp(tk.Tk):
         self._run_pct_label = tk.Label(
             run_inner, textvariable=self._run_pct_var,
             font=(SYSTEM_FONT, _fs(30), "bold"), background=C.BG_CARD,
-            foreground=self.CLR_RUNNING_ACCENT, anchor="w",
+            foreground=self.CLR_RUNNING_FG, anchor="w",
             borderwidth=0, padx=0)
         self._run_pct_label.pack(fill="x")
 
@@ -1271,22 +1271,39 @@ class TranscriberApp(tk.Tk):
 
         self._run_details_panel = tk.Frame(run_inner, background=C.BG_CARD)
         # NOT packed — opened by Details
-        self._run_details_var = tk.StringVar(value="")
-        tk.Label(self._run_details_panel, textvariable=self._run_details_var,
-                 font=self.FONT_SMALL, background=C.BG_CARD,
-                 foreground=C.TEXT_SECONDARY, anchor="w", justify="left",
-                 borderwidth=0, padx=0).pack(fill="x")
+        tk.Frame(self._run_details_panel, height=1,
+                 background=C.BORDER_CARD).pack(fill="x")
+        # A Text rather than a Label so the figures in each sentence can
+        # carry their own weight. Never focusable and never editable: it is
+        # three sentences, not a field.
+        self._run_details_text = tk.Text(
+            self._run_details_panel, height=3, wrap="word",
+            font=self.FONT_LABEL, background=C.BG_CARD,
+            foreground=C.TEXT_SECONDARY, relief="flat", borderwidth=0,
+            highlightthickness=0, takefocus=0, cursor="",
+            padx=0, pady=0, spacing1=self._s(3))
+        self._run_details_text.tag_configure(
+            "figure", font=self.FONT_LABEL_BOLD, foreground=C.TEXT_PRIMARY)
+        self._run_details_text.pack(fill="x", pady=(_s(11), 0))
+        self._run_details_text.configure(state="disabled")
         # The controls that act on the run, in the card that describes it.
+        # The rule above them is the card's own division, so Details opens
+        # between the figures and the buttons rather than past them.
+        self._run_footer_rule = tk.Frame(run_inner, height=1,
+                                         background=C.BORDER_CARD)
+        self._run_footer_rule.pack(fill="x", pady=(_s(13), 0))
         self._run_footer = tk.Frame(run_inner, background=C.BG_CARD)
-        self._run_footer.pack(fill="x", pady=(_s(13), 0))
+        self._run_footer.pack(fill="x", pady=(_s(12), 0))
         self._run_controls = ttk.Frame(self._run_footer)
         # NOT packed initially — shown by _show_run_controls()
+        # Pause and Resume are one control in two states, so only the one
+        # that can act is on screen. Resume takes the accent: it is what the
+        # window is waiting for while a run is held.
         self.pause_button = self._make_button(
             self._run_controls, text="Pause", command=self.pause_processing)
-        self.pause_button.pack(side="left")
         self.resume_button = self._make_button(
-            self._run_controls, text="Resume", command=self.resume_processing)
-        self.resume_button.pack(side="left", padx=(_s(6), 0))
+            self._run_controls, text="Resume", command=self.resume_processing,
+            variant="primary")
         self.stop_button = self._make_button(
             self._run_controls, text="Stop after this file",
             command=self.request_stop_after_current)
@@ -4914,17 +4931,31 @@ class TranscriberApp(tk.Tk):
         self._run_details_open = not self._run_details_open
         if self._run_details_open:
             self._refresh_run_details()
-            self._run_details_panel.pack(fill="x", pady=(self._s(12), 0))
+            self._run_details_panel.pack(fill="x", pady=(self._s(12), 0),
+                                         before=self._run_footer_rule)
             self._run_details_link.configure(text="Details ▴")
         else:
             self._run_details_panel.pack_forget()
             self._run_details_link.configure(text="Details ▾")
 
     def _refresh_run_details(self) -> None:
-        """Restate the run's totals, while anyone is reading them."""
+        """Restate the run's totals, while anyone is reading them.
+
+        Each figure carries its own weight, so the sentences can be read at
+        a glance for the numbers rather than word by word.
+        """
         if not getattr(self, "_run_details_open", False):
             return
-        self._run_details_var.set("\n".join(self._run_details_lines()))
+        lines = self._run_details_parts()
+        text = self._run_details_text
+        text.configure(state="normal", height=max(1, len(lines)))
+        text.delete("1.0", "end")
+        for index, line in enumerate(lines):
+            if index:
+                text.insert("end", "\n")
+            for part, figure in line:
+                text.insert("end", part, "figure" if figure else "")
+        text.configure(state="disabled")
 
     def _render_run_progress(self, payload: dict) -> None:
         """Draw one file's progress on the run card.
@@ -4962,7 +4993,7 @@ class TranscriberApp(tk.Tk):
         self._run_time_left_var.set(presenter.time_left_line(
             presenter.duration_words(self._last_file_eta_s), paused=paused))
         rail = C.STATUS_PAUSED_RAIL if paused else self.CLR_RUNNING_ACCENT
-        figure = self.CLR_PAUSED_FG if paused else self.CLR_RUNNING_ACCENT
+        figure = self.CLR_PAUSED_FG if paused else self.CLR_RUNNING_FG
         self._run_card_edge.configure(background=rail)
         self._run_pct_label.configure(foreground=figure)
         style = ("Paused.Horizontal.TProgressbar" if paused
@@ -4970,25 +5001,39 @@ class TranscriberApp(tk.Tk):
         for bar in (self._speaker_progress, self.current_progress):
             bar.configure(style=style)
         self._set_sash_colour(rail if paused else self.CLR_RUNNING_ACCENT)
+        # The pair follows the engine's own report, not only the click that
+        # asked for it — but a run already told to stop after this file has
+        # nothing left for either button to do.
+        self._show_pause_or_resume(
+            paused, enabled=not self._session.stop_requested)
         # The row of the file being held says so too; the rest are untouched.
         if self._current_file_path:
             self.set_tree_row(self._current_file_path)
 
-    def _run_details_lines(self) -> List[str]:
-        """The run's own totals, as the sentences behind Details."""
+    def _run_figures(self) -> tuple:
+        """The five figures the Details sentences are built from."""
         done = self._batch_audio_done + getattr(
             self, "_batch_audio_done_current", 0.0)
         total = self._run_audio_total()
         working = self._elapsed(self._batch_wall_start)
         speed = self._last_batch_speed
         words = presenter.duration_words
-        return presenter.run_details(
+        return (
             words(done) if done > 0 else None,
             words(total) if total > 0 else None,
             words(self._last_batch_eta_s) if self._last_batch_eta_s else None,
             words(working) if working > 0 else None,
             words(3600.0 / speed) if speed and speed > 0 else None,
         )
+
+    def _run_details_parts(self) -> List[list]:
+        """The sentences behind Details, each split so its figures can be
+        weighted."""
+        return presenter.run_details_parts(*self._run_figures())
+
+    def _run_details_lines(self) -> List[str]:
+        """The same sentences as plain text."""
+        return presenter.run_details(*self._run_figures())
 
     def _run_audio_total(self) -> float:
         """Seconds of audio this run covers, as things stand.
@@ -5924,6 +5969,21 @@ class TranscriberApp(tk.Tk):
 
         return opts
 
+    def _show_pause_or_resume(self, paused: bool, enabled: bool = True) -> None:
+        """Put the one of the pair that can act on screen, and take the
+        other off.
+
+        One owner: every route into a pause or out of one asks here, so the
+        card can never show a Pause beside a Resume.
+        """
+        shown, hidden = ((self.resume_button, self.pause_button) if paused
+                         else (self.pause_button, self.resume_button))
+        if hidden.winfo_manager():
+            hidden.pack_forget()
+        if not shown.winfo_manager():
+            shown.pack(side="left", before=self.stop_button)
+        self._set_button_enabled(shown, enabled)
+
     def _show_run_controls(self) -> None:
         """Show Pause/Resume/Stop buttons and Cancel (separated)."""
         if not self._run_controls.winfo_manager():
@@ -5941,8 +6001,7 @@ class TranscriberApp(tk.Tk):
     def set_controls_running(self, is_running: bool) -> None:
         if is_running:
             self._show_run_controls()
-            self._set_button_enabled(self.pause_button, True)
-            self._set_button_enabled(self.resume_button, False)
+            self._show_pause_or_resume(False)
             self._set_button_enabled(self.stop_button, True)
             self._set_button_enabled(self.cancel_button, True)
             self._set_button_enabled(self.start_button, False)
@@ -6104,8 +6163,7 @@ class TranscriberApp(tk.Tk):
         if not (self.worker_thread and self.worker_thread.is_alive()):
             return
         self._session.pause()
-        self._set_button_enabled(self.pause_button, False)
-        self._set_button_enabled(self.resume_button, True)
+        self._show_pause_or_resume(True)
         self.job_status_var.set("Pause requested. Will pause at the next safe point.")
         self.log("Pause requested.")
         self._start_pause_blink()
@@ -6114,8 +6172,7 @@ class TranscriberApp(tk.Tk):
         if not (self.worker_thread and self.worker_thread.is_alive()):
             return
         self._session.resume()
-        self._set_button_enabled(self.pause_button, True)
-        self._set_button_enabled(self.resume_button, False)
+        self._show_pause_or_resume(False)
         self.job_status_var.set("Resuming…")
         self._stop_pause_blink()
         self.log("Resume requested.")
@@ -6262,8 +6319,8 @@ class TranscriberApp(tk.Tk):
         # in wait_if_paused and would never reach the stop check.
         self._session.stop_after_current()
         self._stop_pause_blink()
-        self._set_button_enabled(self.pause_button, False)
-        self._set_button_enabled(self.resume_button, False)
+        # Neither can act now: the run is ending after the file in hand.
+        self._show_pause_or_resume(False, enabled=False)
         self.job_status_var.set("Will stop after the current file.")
         self.log("Stop requested. The app will stop after the current file finishes.")
 

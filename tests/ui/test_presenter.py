@@ -221,6 +221,30 @@ class TestTheRunCardsDetails:
         assert presenter.run_details(None, None, None, None, None) == []
 
 
+class TestTheDetailsSentencesCarryTheirFigures:
+    """Each sentence comes apart so the numbers can be weighted, and joins
+    back into exactly the sentence the plain form gives."""
+
+    ARGS = ("54 minutes", "2 hours 38", "50 minutes", "27 minutes",
+            "30 minutes")
+
+    def test_the_figures_are_marked_and_the_words_are_not(self):
+        first = presenter.run_details_parts(*self.ARGS)[0]
+        assert [text for text, figure in first if figure] == [
+            "54 minutes", "2 hours 38", "50 minutes"]
+        assert "".join(t for t, _f in first) == (
+            "This run: 54 minutes of 2 hours 38 transcribed, "
+            "about 50 minutes to go.")
+
+    def test_the_two_forms_never_drift(self):
+        assert ["".join(t for t, _f in line)
+                for line in presenter.run_details_parts(*self.ARGS)] ==             presenter.run_details(*self.ARGS)
+
+    def test_a_sentence_the_run_cannot_state_is_dropped_from_both(self):
+        assert presenter.run_details_parts(None, None, None, None, None) == []
+        assert presenter.run_details(None, None, None, None, None) == []
+
+
 class TestTheTimeLeftLine:
     def test_running(self):
         assert presenter.time_left_line("8 minutes") == \

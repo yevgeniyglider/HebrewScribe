@@ -91,25 +91,42 @@ def file_percent(phase: str, percent: float, speakers: bool) -> float:
     return (left + right) / 2.0
 
 
-def run_details(audio_done: Optional[str], audio_total: Optional[str],
-                remaining: Optional[str], working_for: Optional[str],
-                hour_takes: Optional[str]) -> "list[str]":
-    """The run's own totals, as the plain sentences behind Details.
+def run_details_parts(audio_done: Optional[str], audio_total: Optional[str],
+                      remaining: Optional[str], working_for: Optional[str],
+                      hour_takes: Optional[str]) -> "list[list[tuple]]":
+    """The run's own totals behind Details, as sentences in parts.
 
-    A figure the run cannot state yet drops its sentence rather than
+    Each sentence is a list of ``(text, is_figure)`` pairs, so whoever draws
+    them can weight the numbers without picking them back out of a finished
+    string. A figure the run cannot state yet drops its sentence rather than
     printing a placeholder.
     """
     lines = []
     if audio_done and audio_total:
-        line = f"This run: {audio_done} of {audio_total} transcribed"
-        line += f", about {remaining} to go." if remaining else "."
+        line = [("This run: ", False), (audio_done, True), (" of ", False),
+                (audio_total, True), (" transcribed", False)]
+        if remaining:
+            line += [(", about ", False), (remaining, True),
+                     (" to go.", False)]
+        else:
+            line.append((".", False))
         lines.append(line)
     if working_for:
-        lines.append(f"The app has been working for {working_for}.")
+        lines.append([("The app has been working for ", False),
+                      (working_for, True), (".", False)])
     if hour_takes:
-        lines.append(f"It transcribes an hour of audio in about "
-                     f"{hour_takes}.")
+        lines.append([("It transcribes an hour of audio in about ", False),
+                      (hour_takes, True), (".", False)])
     return lines
+
+
+def run_details(audio_done: Optional[str], audio_total: Optional[str],
+                remaining: Optional[str], working_for: Optional[str],
+                hour_takes: Optional[str]) -> "list[str]":
+    """The same sentences as plain text, for anything that cannot weight."""
+    return ["".join(text for text, _figure in line)
+            for line in run_details_parts(audio_done, audio_total, remaining,
+                                          working_for, hour_takes)]
 
 
 def time_left_line(remaining: Optional[str], paused: bool = False) -> str:

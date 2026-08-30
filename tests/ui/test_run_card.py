@@ -57,14 +57,20 @@ class RunCardHarness:
 
     _render_run_progress = TranscriberApp._render_run_progress
     _show_run_paused = TranscriberApp._show_run_paused
+    _run_figures = TranscriberApp._run_figures
     _run_details_lines = TranscriberApp._run_details_lines
+    _run_details_parts = TranscriberApp._run_details_parts
     _run_audio_total = TranscriberApp._run_audio_total
     _elapsed = TranscriberApp._elapsed
     CLR_RUNNING_ACCENT = "#2a5cdb"
+    CLR_RUNNING_FG = "#1a3a7a"
     CLR_PAUSED_FG = "#92400e"
 
     def _set_sash_colour(self, colour):
         self.sash_colour = colour
+
+    def _show_pause_or_resume(self, paused, enabled=True):
+        self.pair = ("Resume" if paused else "Pause", enabled)
 
     def set_tree_row(self, path_str, status=None):
         self.redrawn.append(path_str)
@@ -72,6 +78,7 @@ class RunCardHarness:
     def __init__(self, diarize=False):
         self._run_diarize = diarize
         self.sash_colour = None
+        self.pair = None
         self.redrawn = []
         self._current_file_path = None
         self._run_paused = False
@@ -169,7 +176,7 @@ class TestAPauseRestylesTheCard(unittest.TestCase):
         self.assertEqual(h._run_card_edge.cget("background"),
                          h.CLR_RUNNING_ACCENT)
         self.assertEqual(h._run_pct_label.cget("foreground"),
-                         h.CLR_RUNNING_ACCENT)
+                         h.CLR_RUNNING_FG)
 
     def test_both_bars_take_the_paused_style(self):
         """A bar left blue while frozen reads as work still going on."""
@@ -181,6 +188,21 @@ class TestAPauseRestylesTheCard(unittest.TestCase):
         h._show_run_paused(False)
         for bar in (h._speaker_progress, h.current_progress):
             self.assertEqual(bar.cget("style"), "Horizontal.TProgressbar")
+
+    def test_one_of_the_pair_is_shown_not_both(self):
+        """The card follows the engine's report, not only the click that
+        asked for the pause."""
+        h = RunCardHarness()
+        h._show_run_paused(True)
+        assert h.pair == ("Resume", True)
+        h._show_run_paused(False)
+        assert h.pair == ("Pause", True)
+
+    def test_a_run_told_to_stop_leaves_neither_able_to_act(self):
+        h = RunCardHarness()
+        h._session.stop_after_current()
+        h._show_run_paused(False)
+        assert h.pair == ("Pause", False)
 
     def test_the_splitter_follows_the_run(self):
         h = RunCardHarness()
