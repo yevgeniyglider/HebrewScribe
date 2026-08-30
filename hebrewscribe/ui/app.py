@@ -816,10 +816,11 @@ class TranscriberApp(tk.Tk):
         self._paned = ttk.Panedwindow(root, orient="horizontal")
         self._paned.pack(fill="both", expand=True, pady=(6, 0))
         middle = self._paned
-        # Apply the intended 60/40 idle split once real geometry exists —
-        # without this the sash sat wherever clam left it (~80/20).
+        # Apply the 60/40 split once real geometry exists — without this the
+        # sash sat wherever clam left it (~80/20). Once. Nothing moves it
+        # afterwards except the user, so a split they chose is the one they
+        # keep, and dictation, which puts it back.
         self._panel_ratio_initialized = False
-        self._user_panel_ratio: Optional[float] = None
         self._paned.bind("<Configure>", self._init_panel_ratio_once, add="+")
 
         # Gutter padding: breathing room between panel content and the sash.
@@ -3346,7 +3347,11 @@ class TranscriberApp(tk.Tk):
             return
         try:
             total = self._paned.winfo_width()
-            if total > 50 and abs(self._paned.sashpos(0) - int(total * 0.55)) <= self._s(24):
+            # Against the position dictation actually reached, not the one
+            # it asked for: the clamp rewrites the request on a narrow
+            # window, and comparing with the request never matched there.
+            widened = self._clamp_sash(int(total * 0.55), total)
+            if total > 50 and abs(self._paned.sashpos(0) - widened) <= self._s(24):
                 self._paned.sashpos(0, prev)
                 self._reposition_grip()
         except Exception:
@@ -3523,17 +3528,18 @@ class TranscriberApp(tk.Tk):
             self._run_subtitle.configure(text=self._plan_subtitle())
 
     def _init_panel_ratio_once(self, _event=None) -> None:
-        """One-shot: set the idle 60/40 split as soon as the paned window
-        has real width (a plain <Map> can fire while width is still 1)."""
+        """One-shot: set the 60/40 split as soon as the paned window has
+        real width (a plain <Map> can fire while width is still 1).
+
+        The one time the app positions the sash. The split held through
+        every state: what the user watches during a run is a column of
+        text, which does not read better for being wider, and a queue that
+        narrows mid-run is what makes its column budget a moving target.
+        """
         if self._panel_ratio_initialized or self._paned.winfo_width() <= 50:
             return
         self._panel_ratio_initialized = True
         self._set_panel_ratio(0.6)
-
-    def _apply_panel_ratio(self, default: float) -> None:
-        """State-transition ratio changes honor a user-dragged sash."""
-        ratio = self._user_panel_ratio
-        self._set_panel_ratio(ratio if ratio is not None else default)
 
     def _clamp_sash(self, sash_x: int, total: int) -> int:
         """Keep both panes usable: the queue toolbar (buttons + reorder
@@ -3659,13 +3665,6 @@ class TranscriberApp(tk.Tk):
 
     def _on_grip_release(self, _event) -> None:
         self._reposition_grip()
-        # Remember the user's chosen split so state transitions honor it.
-        try:
-            total = self._paned.winfo_width()
-            if total > 50:
-                self._user_panel_ratio = self._paned.sashpos(0) / total
-        except Exception:
-            pass
 
     # --- Speed presets ---------------------------------------------------
 
@@ -4162,7 +4161,6 @@ class TranscriberApp(tk.Tk):
                 # phase it is in is the run card's to say, and the title's.
                 self._update_banner("running", presenter.banner_word("running"))
                 self._hide_plan_card()
-                self._apply_panel_ratio(0.40)
                 return
             pct_str = f" \u00b7 {file_pct:.0f}%" if file_pct >= 0 else ""
             filename = bidi_name(filename)  # Hebrew names + digits scramble without an RTL base
@@ -4183,7 +4181,6 @@ class TranscriberApp(tk.Tk):
             # run card's, and the title carries them for a minimised window.
             self._update_banner("running", presenter.banner_word("running"))
             self._hide_plan_card()
-            self._apply_panel_ratio(0.40)
         elif state == "complete":
             done = kwargs.get("done", 0)
             failed = kwargs.get("failed", 0)
@@ -4202,7 +4199,6 @@ class TranscriberApp(tk.Tk):
                 # left are the result card's, which is on screen beneath it.
                 self._update_banner("stopped", presenter.banner_word("stopped"))
                 self._notify_completion(kwargs.get("message", "Transcription complete."))
-                self._apply_panel_ratio(0.50)
                 return
             if failed > 0:
                 title_tag = f"[Done: {done}, {failed} failed]"
@@ -4223,7 +4219,6 @@ class TranscriberApp(tk.Tk):
                 self._taskbar.clear()
             self._update_banner("complete", presenter.banner_word("complete"))
             self._notify_completion(kwargs.get("message", "Transcription complete."))
-            self._apply_panel_ratio(0.50)  # balanced on completion
         elif state == "failed":
             # Fatal run failure (setup/model error or an unexpected worker crash).
             # Render an explicit error state — never the green success banner that
@@ -4240,7 +4235,6 @@ class TranscriberApp(tk.Tk):
             # First line only: the message may carry a full traceback (already
             # in the log file), which must not be pushed into an OS notification.
             self._notify_completion(message.split("\n", 1)[0].strip() or "Run failed.")
-            self._apply_panel_ratio(0.50)
         else:  # idle
             self.title(APP_TITLE)
             self._taskbar.clear()

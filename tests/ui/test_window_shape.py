@@ -203,3 +203,29 @@ class TestTheRunIsNarratedToTheLogFile(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTheSplitIsTheUsers(unittest.TestCase):
+    """The window positions the sash once, at launch. Nothing afterwards
+    moves it but the user — and dictation, which puts it back."""
+
+    def test_no_state_transition_reaches_the_sash(self):
+        """A run used to re-assert the split on every progress event, which
+        arrive every 120 ms: a sash the user dragged was pulled back before
+        they let go of it."""
+        import inspect
+        from hebrewscribe.ui.app import TranscriberApp
+        source = inspect.getsource(TranscriberApp._apply_app_state)
+        for reach in ("sashpos", "_set_panel_ratio", "_apply_panel_ratio"):
+            self.assertNotIn(reach, source,
+                             f"_apply_app_state moves the sash via {reach}")
+
+    def test_the_only_positioner_is_the_one_shot(self):
+        import inspect
+        from hebrewscribe.ui import app as app_module
+        source = inspect.getsource(app_module)
+        callers = [line.strip() for line in source.splitlines()
+                   if "_set_panel_ratio(" in line and "def " not in line]
+        self.assertEqual(
+            len(callers), 2,
+            f"_set_panel_ratio has gained a caller: {callers}")
