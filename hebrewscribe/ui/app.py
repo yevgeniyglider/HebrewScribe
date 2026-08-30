@@ -459,7 +459,7 @@ class TranscriberApp(tk.Tk):
         self._on_language_changed()
         self._wire_readiness_checks()
         self._check_readiness()
-        self.after(120, self.process_event_queue)
+        self._event_poll_id = self.after(120, self.process_event_queue)
 
         # Taskbar progress (Windows only, degrades silently)
         self._taskbar = TaskbarProgress()
@@ -1430,7 +1430,30 @@ class TranscriberApp(tk.Tk):
         except Exception:
             logger.debug("Config save on close failed", exc_info=True)
         self._sleep_inhibitor.release()
+        self._cancel_scheduled()
         self.destroy()
+
+    def _cancel_scheduled(self) -> None:
+        """Take every repeating callback off the clock.
+
+        Tk fires a scheduled callback by name, and a name belonging to a
+        window that has been destroyed raises into the event loop instead —
+        where a packaged build has no console for it to reach. One owner for
+        the whole set, so a new ticker has one place to register itself.
+        """
+        self._stop_elapsed_ticker()
+        self._stop_vram_ticker()
+        self._stop_pause_blink()
+        for attr in ("_event_poll_id", "_selftest_poll_id"):
+            after_id = getattr(self, attr, None)
+            if not after_id:
+                continue
+            try:
+                self.after_cancel(after_id)
+            except tk.TclError:
+                # Already fired or already cancelled; either way it is off.
+                pass
+            setattr(self, attr, None)
 
     def _unsaved_dictation(self) -> bool:
         """True when the dictation pane holds text that is not yet on disk.
@@ -3021,7 +3044,7 @@ class TranscriberApp(tk.Tk):
             if step:
                 self._selftest_status.configure(text=step,
                                                 foreground=C.TEXT_TERTIARY)
-            self.after(200, self._poll_selftest)
+            self._selftest_poll_id = self.after(200, self._poll_selftest)
             return
         # Done — restore button
         self._selftest_btn.configure(state="normal", text="\u25b6 Run check")
@@ -6538,7 +6561,7 @@ class TranscriberApp(tk.Tk):
                     logger.error("Error handling event %s", kind, exc_info=True)
         except queue.Empty:
             pass
-        self.after(120, self.process_event_queue)
+        self._event_poll_id = self.after(120, self.process_event_queue)
 
     # The GUI's own event kinds — put on the queue by app.py itself (folder
     # scans, duration probes, the device probe), never posted by the engine.

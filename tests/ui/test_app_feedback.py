@@ -1166,6 +1166,10 @@ class _QuitHarness(_PlanCardStub):
 
     def __init__(self, running=False, text="", saved="", thread=None):
         self._session = _FakeSession()
+        self.cancelled_ids = []
+        self.tickers_stopped = []
+        self._event_poll_id = "after#event"
+        self._selftest_poll_id = "after#selftest"
         self.worker_thread = thread or (
             _LiveThread() if running else _DeadThread())
         self._rec_text = _FakeText(text)
@@ -1182,6 +1186,21 @@ class _QuitHarness(_PlanCardStub):
 
     def _run_active(self):
         return self.worker_thread.is_alive()
+
+    # --- the clock the window keeps, and what a quit must take off it ---
+    _cancel_scheduled = TranscriberApp._cancel_scheduled
+
+    def after_cancel(self, after_id):
+        self.cancelled_ids.append(after_id)
+
+    def _stop_elapsed_ticker(self):
+        self.tickers_stopped.append("elapsed")
+
+    def _stop_vram_ticker(self):
+        self.tickers_stopped.append("vram")
+
+    def _stop_pause_blink(self):
+        self.tickers_stopped.append("pause blink")
 
     def _widen_for_recording(self):
         self.widened += 1
@@ -1217,6 +1236,28 @@ class TestQuittingConfirmsWhatItWouldDestroy:
         assert app.widened == 0
         assert ask.call_count == 1
         assert app.destroyed is True
+
+    def test_the_window_leaves_nothing_on_the_clock(self):
+        """Tk fires a scheduled callback by name, and a name that no longer
+        exists raises into the event loop — where a packaged build has no
+        console for it to reach. Everything repeating comes off before the
+        window is destroyed."""
+        app = _QuitHarness()
+        with patch.object(app_mod.messagebox, "askyesno", return_value=True):
+            app._on_close()
+        assert set(app.cancelled_ids) == {"after#event", "after#selftest"}
+        assert app._event_poll_id is None
+        assert app._selftest_poll_id is None
+        assert set(app.tickers_stopped) == {"elapsed", "vram", "pause blink"}
+        assert app.destroyed is True
+
+    def test_a_quit_that_is_declined_leaves_the_clock_running(self):
+        app = _QuitHarness(text="shalom")
+        with patch.object(app_mod.messagebox, "askyesno", return_value=False):
+            app._on_close()
+        assert app.cancelled_ids == []
+        assert app.tickers_stopped == []
+        assert app.destroyed is False
 
     def test_quitting_a_run_stops_it_before_the_window_goes(self):
         """The prompt asks; this is the acting on the answer.
