@@ -733,6 +733,23 @@ class TranscriberApp(tk.Tk):
 
         return btn
 
+    def _set_button_variant(self, btn: tk.Button, variant: str) -> None:
+        """Restyle a button as *variant*, keeping whether it is enabled.
+
+        The colours a button answers to are recorded on it at build time, so
+        a variant change replaces that record as well — the next enable
+        reads it, and paints the variant the button now carries.
+        """
+        colors = self._BTN_STYLES.get(variant, self._BTN_STYLES["secondary"])
+        if getattr(btn, "_btn_colors", None) is colors:
+            return
+        btn._btn_colors = colors  # type: ignore[attr-defined]
+        enabled = str(btn.cget("state")) != "disabled"
+        btn.configure(activebackground=colors["press_bg"],
+                      activeforeground=colors["fg"],
+                      disabledforeground=colors["disabled_fg"])
+        self._set_button_enabled(btn, enabled)
+
     def _set_button_enabled(self, btn: tk.Button, enabled: bool) -> None:
         """Enable/disable a styled button, updating colors to match."""
         colors = getattr(btn, "_btn_colors", self._BTN_STYLES["secondary"])
@@ -786,7 +803,7 @@ class TranscriberApp(tk.Tk):
         # collapsed when empty moved the whole window with it.
         self._banner_label = tk.Label(
             self._banner_frame, text="", font=self.FONT_VALUE,
-            background=self.CLR_IDLE_BG, foreground=self.CLR_IDLE_FG,
+            background=C.BG_PRIMARY, foreground=self.CLR_IDLE_FG,
             anchor="center", height=1, padx=12, pady=4,
         )
         self._banner_label.pack(fill="x")
@@ -944,43 +961,43 @@ class TranscriberApp(tk.Tk):
                             lambda e: self.after(50, self._reelide_tree_names),
                             add="+")
 
-        # Empty state: clear call-to-action when queue is empty
-        self._empty_frame = tk.Frame(tree_container, background=C.BG_PRIMARY)
-        self._empty_frame.grid(row=0, column=0, columnspan=3, sticky="nsew")
-        self._empty_frame.lift()
-        # Center the content vertically
-        self._empty_frame.grid_rowconfigure(0, weight=1)
-        self._empty_frame.grid_rowconfigure(2, weight=1)
-        self._empty_frame.grid_columnconfigure(0, weight=1)
-        empty_inner = tk.Frame(self._empty_frame, background=C.BG_PRIMARY)
-        empty_inner.grid(row=1, column=0)
-        tk.Label(
-            empty_inner, text="\u266b", font=(SYSTEM_FONT, _fs(32)),
-            foreground=C.TEXT_PLACEHOLDER, background=C.BG_PRIMARY,
-        ).pack(pady=(0, 6))
-        tk.Label(
+        # The empty state sits on the list's own surface, so an empty queue
+        # reads as an empty list rather than a hole where one will appear.
+        self._empty_frame = tk.Frame(tree_container,
+                                     background=C.BG_ELEVATED)
+        empty_inner = tk.Frame(self._empty_frame, background=C.BG_ELEVATED)
+        empty_inner.pack(expand=True)
+        icon = load_icon("empty-queue", self._dpi_scale)
+        if icon is not None:
+            # No fallback glyph: a character borrowed as an icon renders
+            # differently under Segoe UI and SF Pro, and nothing reads
+            # better than a shape that changes between the two.
+            self._empty_icon = tk.Label(empty_inner, image=icon,
+                                        background=C.BG_ELEVATED)
+            self._empty_icon._icon_ref = icon  # type: ignore[attr-defined]
+            self._empty_icon.pack(pady=(0, self._s(9)))
+        self._empty_headline = tk.Label(
             empty_inner, text="No audio files yet",
-            font=(SYSTEM_FONT, _fs(12)), foreground=C.TEXT_SECONDARY, background=C.BG_PRIMARY,
-        ).pack()
-        # Filled in after _setup_dnd reports whether dropping actually works —
-        # promising a gesture that silently does nothing is worse than silence.
+            font=(SYSTEM_FONT, _fs(12)), foreground=C.TEXT_EMPTY_STATE,
+            background=C.BG_ELEVATED,
+        )
+        self._empty_headline.pack()
+        # Both lines are settled once _setup_dnd reports whether dropping
+        # actually works: promising a gesture that silently does nothing is
+        # worse than silence, so the drop is named only where it exists.
         self._empty_dnd_hint = tk.Label(
-            empty_inner, text="", font=(SYSTEM_FONT, _fs(9)),
-            foreground=C.TEXT_PLACEHOLDER, background=C.BG_PRIMARY,
+            empty_inner, text="Add files or a folder with the buttons above",
+            font=(SYSTEM_FONT, _fs(9)),
+            foreground=C.TEXT_PLACEHOLDER, background=C.BG_ELEVATED,
         )
-        self._empty_dnd_hint.pack()
-        # Small spacer before the Add files button
-        tk.Frame(empty_inner, height=12, background=C.BG_PRIMARY).pack()
-        self._empty_add_btn = self._make_button(
-            empty_inner, text="  Add files\u2026  ",
-            command=self.add_files, variant="primary",
-            font=(SYSTEM_FONT, _fs(10), "bold"), icon_name="add-file-white",
-        )
-        self._empty_add_btn.pack()
+        self._empty_dnd_hint.pack(pady=(self._s(4), 0))
 
         self._setup_dnd(tree_container)
         if getattr(self, "_dnd_enabled", False):
-            self._empty_dnd_hint.configure(text="or drag and drop them here")
+            self._empty_headline.configure(
+                text="Drop audio or video files here")
+            self._empty_dnd_hint.configure(
+                text="or add them with the buttons above")
 
         self._tree_menu = tk.Menu(self.file_tree, tearoff=0)
         self._tree_menu.add_command(label="Show error", command=self._show_file_error)
@@ -1403,6 +1420,9 @@ class TranscriberApp(tk.Tk):
         self.preview_text.pack(side="left", fill="both", expand=True)
         preview_vsb.pack(side="right", fill="y")
 
+        # The queue is empty at launch, and the list has to say so before
+        # anything has been added for it to react to.
+        self._update_empty_state()
         self._apply_tooltips()
 
     # --- Keyboard shortcuts ---
@@ -4404,12 +4424,26 @@ class TranscriberApp(tk.Tk):
         self.after(1, _show)
 
     def _update_empty_state(self) -> None:
-        """Show/hide the empty-state overlay depending on whether files exist."""
-        if self.file_paths:
-            self._empty_frame.grid_remove()
-        else:
-            self._empty_frame.grid()
+        """Show the message inside the list while the list is empty.
+
+        Placed over the tree's body rather than gridded over its container,
+        so the four headings and the list's own border stay on screen: they
+        name what the app is about to show, and they teach most at the
+        moment there is nothing under them.
+
+        The toolbar's Add files carries the accent while there is nothing to
+        do but add — emphasis goes to the control that already exists,
+        rather than to a second copy of it inside the list.
+        """
+        empty = not self.file_paths
+        if empty:
+            self._empty_frame.place(in_=self.file_tree, relx=0.5, rely=0.5,
+                                    anchor="center")
             self._empty_frame.lift()
+        elif self._empty_frame.winfo_manager():
+            self._empty_frame.place_forget()
+        self._set_button_variant(self._btn_add_files,
+                                 "primary" if empty else "secondary")
 
     # --- Right-click context menu for file tree ---
 

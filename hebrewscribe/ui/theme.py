@@ -60,6 +60,7 @@ class Colors:
     TEXT_MUTED = "#666666"         # idle/muted text
     TEXT_DISABLED = "#a0a0a0"      # truly disabled
     TEXT_PLACEHOLDER = "#c0c0c0"   # placeholder icons
+    TEXT_EMPTY_STATE = "#7b8593"   # the empty list's own message
 
     # --- Brand accent (fixed branding — do not change) ---
     ACCENT = "#2a5cdb"
