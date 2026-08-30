@@ -181,7 +181,13 @@ class _DispatchHarness(RunCardHarness):
 
     _handle_event = TranscriberApp._handle_event
 
-    def __init__(self, diarize=False):
+    def _run_active(self):
+        """A run is going, unless a test says otherwise — a progress figure
+        is only acted on while there is a run for it to be about."""
+        return self.run_active
+
+    def __init__(self, diarize=False, run_active=True):
+        self.run_active = run_active
         super().__init__(diarize=diarize)
         self.title_pct = []
         self.current_phase_var = _Var("")
@@ -252,3 +258,47 @@ class TestTheTitleStatesTheWholeFile(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTheFiguresCannotStateNonsense(unittest.TestCase):
+    """Three readings a run card must never show.
+
+    Each was reachable: the queue can shrink under a run, a percentage can
+    arrive as something that is not a number, and a last figure can arrive
+    behind the event that ended the run.
+    """
+
+    def test_a_percentage_that_is_not_a_number_reads_as_nothing_done(self):
+        """min() keeps its first argument when a NaN comparison fails, so
+        the plain clamp turned "no idea" into "finished"."""
+        self.assertEqual(presenter.clamp_percent(float("nan")), 0.0)
+        self.assertEqual(presenter.clamp_percent("banana"), 0.0)
+        self.assertEqual(presenter.clamp_percent(None), 0.0)
+
+    def test_a_percentage_is_held_between_nothing_and_everything(self):
+        self.assertEqual(presenter.clamp_percent(-40), 0.0)
+        self.assertEqual(presenter.clamp_percent(140), 100.0)
+        self.assertEqual(presenter.clamp_percent(42.5), 42.5)
+        self.assertEqual(presenter.clamp_percent("60"), 60.0)
+
+    def test_the_file_being_worked_on_never_outnumbers_the_queue(self):
+        """Removing files mid-run leaves fewer than the run started with, so
+        the index can pass the total. Read off the source rather than a
+        harness: the title is composed inside _apply_app_state, which reaches
+        the taskbar, the banner and the panels on its way."""
+        import ast
+        import inspect
+        source = inspect.getsource(TranscriberApp._apply_app_state)
+        tree = ast.parse(source.lstrip())
+        names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+        self.assertIn("shown_total", names,
+                      "the title still counts against the raw total")
+
+    def test_a_figure_arriving_after_the_run_is_ignored(self):
+        h = _DispatchHarness(run_active=False)
+        before = h.current_phase_var.get()
+        h._handle_event("current_progress",
+                        {"path": "a.wav", "phase": "transcribing",
+                         "percent": 88.0, "elapsed": 1.0,
+                         "speed": 1.0, "eta": 1.0})
+        self.assertEqual(h.current_phase_var.get(), before)

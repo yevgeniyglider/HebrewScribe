@@ -3988,11 +3988,19 @@ class TranscriberApp(tk.Tk):
                 return
             pct_str = f" \u00b7 {file_pct:.0f}%" if file_pct >= 0 else ""
             filename = bidi_name(filename)  # Hebrew names + digits scramble without an RTL base
-            self.title(f"[{idx}/{total}{pct_str}] {filename} \u2014 {APP_TITLE}")
+            # The queue can shrink while a run is going, so the file being
+            # worked on can outnumber the files left to do. Counting past the
+            # total reads as an error in the app rather than as what it is,
+            # which is a queue the user edited.
+            shown_total = max(idx, total)
+            self.title(
+                f"[{idx}/{shown_total}{pct_str}] {filename} \u2014 {APP_TITLE}")
             self._taskbar.set_state(TaskbarProgress.TBPF_NORMAL)
-            if total > 0:
+            if shown_total > 0:
                 done_frac = max(0, idx - 1) + (file_pct / 100.0 if file_pct >= 0 else 0)
-                self._taskbar.set_progress(int(done_frac * 1000), total * 1000)
+                self._taskbar.set_progress(
+                    int(min(done_frac, float(shown_total)) * 1000),
+                    shown_total * 1000)
             # Banner: show running state with file info
             banner_text = f"Transcribing {idx}/{total}: {filename}" + (f" ({file_pct:.0f}%)" if file_pct >= 0 else "")
             self._update_banner("running", banner_text)
@@ -6652,8 +6660,14 @@ class TranscriberApp(tk.Tk):
                     self.current_progress.config(mode="indeterminate")
                     self.current_progress.start(20)
         elif kind == "current_progress":
+            if not self._run_active():
+                # A last figure can arrive behind the event that ended the
+                # run. Acting on it puts the running title and the running
+                # bar back over a finished one, so the window contradicts
+                # itself; the run is over and this figure is about nothing.
+                return
             self._ensure_determinate_progress()
-            percent = max(0.0, min(100.0, float(payload.get("percent", 0.0))))
+            percent = presenter.clamp_percent(payload.get("percent", 0.0))
             self.current_phase_var.set(
                 presenter.phase_label(payload["phase"])
                 if payload.get("phase") else self.current_phase_var.get())

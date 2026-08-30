@@ -72,7 +72,7 @@ def split_progress(phase: str, percent: float,
     is full the moment the speakers are known. With it off there is no left
     half and transcription has the whole bar.
     """
-    percent = max(0.0, min(100.0, float(percent)))
+    percent = clamp_percent(percent)
     if not speakers:
         return None, percent
     if phase in SPEAKER_PHASES:
@@ -147,6 +147,23 @@ def job_status_line(code: str, idx: Optional[int] = None,
     if code == "file" and name is not None:
         return file_line(idx, total, name, retry=retry)
     return _JOB_STATUS_LINES.get(code, code)
+
+
+def clamp_percent(percent) -> float:
+    """*percent* as a figure between 0 and 100.
+
+    A value that is not a number at all reads as 0, not as 100. Python's
+    min() keeps its first argument when a comparison with NaN fails, so the
+    plain clamp turned "no idea" into "finished" — the worst reading of an
+    unknown a progress bar can offer.
+    """
+    try:
+        value = float(percent)
+    except (TypeError, ValueError):
+        return 0.0
+    if value != value:  # NaN, which compares false against everything
+        return 0.0
+    return max(0.0, min(100.0, value))
 
 
 # -- the queue's statuses --------------------------------------------------
