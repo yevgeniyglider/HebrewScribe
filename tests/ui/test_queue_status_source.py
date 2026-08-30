@@ -31,6 +31,8 @@ class StatusHarness:
     _is_queued = TranscriberApp._is_queued
     _is_movable_index = TranscriberApp._is_movable_index
     _retryable_paths = TranscriberApp._retryable_paths
+    _is_queued = TranscriberApp._is_queued
+    _row_grip = TranscriberApp._row_grip
     _row_cells = TranscriberApp._row_cells
     _transcript_cell = TranscriberApp._transcript_cell
     _status_tag = staticmethod(TranscriberApp._status_tag)
@@ -43,6 +45,8 @@ class StatusHarness:
         self.file_tree = MockTreeview()
         self.file_durations = {}
         self.file_errors = {}
+        self._grip_image = "grip"
+        self._grip_blank = "spacer"
         self.file_outputs = {}
         self._reading_path = None
         self._build_tree(cell_statuses or {})

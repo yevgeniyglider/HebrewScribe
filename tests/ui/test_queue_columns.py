@@ -32,6 +32,8 @@ class ColumnHarness:
     """The parts of TranscriberApp that draw a queue row."""
 
     _status_tag = staticmethod(TranscriberApp._status_tag)
+    _is_queued = TranscriberApp._is_queued
+    _row_grip = TranscriberApp._row_grip
     _row_cells = TranscriberApp._row_cells
     _transcript_cell = TranscriberApp._transcript_cell
     _on_tree_click = TranscriberApp._on_tree_click
@@ -51,6 +53,8 @@ class ColumnHarness:
         self.errors_shown = []
         self._reading_path = None
         self.file_previews = {}
+        self._grip_image = "grip"
+        self._grip_blank = "spacer"
         self.refresh_file_tree()
 
     def _show_file_error(self, path_str):

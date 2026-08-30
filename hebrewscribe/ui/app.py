@@ -962,6 +962,7 @@ class TranscriberApp(tk.Tk):
             highlightbackground=C.CHIP_UNDERLINE, highlightthickness=1,
             anchor="w", padx=self._s(10), pady=self._s(3))
         self._drag_line = tk.Frame(self.file_tree, background=C.ACCENT)
+        self._build_grip_images()
         self.file_tree.bind("<Button-1>", self._drag_press, add="+")
         self.file_tree.bind("<B1-Motion>", self._drag_motion, add="+")
         self.file_tree.bind("<ButtonRelease-1>", self._drag_release, add="+")
@@ -4315,6 +4316,32 @@ class TranscriberApp(tk.Tk):
         """Which rows may still change places, in queue order."""
         return [self._is_queued(p) for p in self.file_paths]
 
+    def _build_grip_images(self) -> None:
+        """The grip a movable row carries, and a blank of the same size.
+
+        Drawn rather than loaded: a row has one image slot and this one
+        has to line up with the names beside it at every scale. Unpainted
+        pixels stay transparent, so both images take the row's own colour.
+        """
+        dot = max(1, self._s(2))
+        width, height = dot * 5, dot * 7
+        self._grip_image = tk.PhotoImage(width=width, height=height)
+        self._grip_blank = tk.PhotoImage(width=width, height=height)
+        for column in (0, dot * 3):
+            for row in (0, dot * 3, dot * 6):
+                self._grip_image.put(
+                    C.TEXT_PLACEHOLDER,
+                    to=(column, row, column + dot, row + dot))
+
+    def _row_grip(self, path_str: str):
+        """A grip on a row that can be dragged, a spacer on one that cannot.
+
+        The spacer is the grip's own size: without it every file name would
+        shift sideways as the run reached its row.
+        """
+        return (self._grip_image if self._is_queued(path_str)
+                else self._grip_blank)
+
     # --- Dragging a row to reorder it -------------------------------------
 
     def _drag_press(self, event) -> None:
@@ -5354,6 +5381,7 @@ class TranscriberApp(tk.Tk):
             item_id = self.file_tree.insert(
                 "", "end",
                 text=self._tree_file_display(Path(path_str).name),
+                image=self._row_grip(path_str),
                 values=self._row_cells(path_str),
                 tags=tags)
             self.file_items[path_str] = item_id
@@ -5379,6 +5407,7 @@ class TranscriberApp(tk.Tk):
         if current == DONE and path_str == self._reading_path:
             current = READING
         self.file_tree.item(item_id, values=self._row_cells(path_str),
+                            image=self._row_grip(path_str),
                             tags=(self._status_tag(current),))
 
     def _on_tree_click(self, event) -> None:

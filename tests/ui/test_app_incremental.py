@@ -841,6 +841,10 @@ class _FileStartedHost:
 _FileStartedHost._handle_event = TranscriberApp._handle_event
 _FileStartedHost.set_tree_row = TranscriberApp.set_tree_row
 _FileStartedHost._row_cells = TranscriberApp._row_cells
+_FileStartedHost._is_queued = TranscriberApp._is_queued
+_FileStartedHost._row_grip = TranscriberApp._row_grip
+_FileStartedHost._grip_image = "grip"
+_FileStartedHost._grip_blank = "spacer"
 _FileStartedHost._transcript_cell = TranscriberApp._transcript_cell
 _FileStartedHost._status_tag = staticmethod(TranscriberApp._status_tag)
 _FileStartedHost._paused_now = TranscriberApp._paused_now

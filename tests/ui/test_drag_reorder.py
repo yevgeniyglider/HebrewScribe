@@ -264,5 +264,28 @@ class TestWhichRowsCanMove(unittest.TestCase):
         self.assertEqual(h._movable_flags(), [False, False, True])
 
 
+class TestTheGripMarksWhatCanMove(unittest.TestCase):
+    """A grip appears on a row only while it can actually be moved, and
+    every other row keeps its width so no file name shifts as a run goes."""
+
+    def _harness(self, statuses):
+        from hebrewscribe.ui.app import TranscriberApp
+        h = DragHarness(list(statuses), statuses)
+        h._row_grip = TranscriberApp._row_grip.__get__(h)
+        h._grip_image = "grip"
+        h._grip_blank = "spacer"
+        return h
+
+    def test_a_waiting_row_carries_the_grip(self):
+        h = self._harness({"a": QUEUED})
+        self.assertEqual(h._row_grip("a"), "grip")
+
+    def test_no_other_status_does(self):
+        for status in (RUNNING, DONE, FAILED, "cancelled"):
+            h = self._harness({"a": status})
+            self.assertEqual(h._row_grip("a"), "spacer",
+                             f"{status} offered a grip")
+
+
 if __name__ == "__main__":
     unittest.main()

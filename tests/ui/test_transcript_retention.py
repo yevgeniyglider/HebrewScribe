@@ -49,6 +49,8 @@ class RetentionHarness:
     _open_transcript = TranscriberApp._open_transcript
     _reset_preview = TranscriberApp._reset_preview
     _bidi_display = staticmethod(TranscriberApp._bidi_display)
+    _is_queued = TranscriberApp._is_queued
+    _row_grip = TranscriberApp._row_grip
     _row_cells = TranscriberApp._row_cells
     _transcript_cell = TranscriberApp._transcript_cell
     _status_tag = staticmethod(TranscriberApp._status_tag)
@@ -69,6 +71,8 @@ class RetentionHarness:
         self._reading_path = None
         self._transcript_header_var = _Var()
         self._copy_row = _Row()
+        self._grip_image = "grip"
+        self._grip_blank = "spacer"
         self._preview_container = object()
         for idx, path in enumerate(self.file_paths):
             self.file_items[path] = self.file_tree.insert(
