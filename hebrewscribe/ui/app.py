@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import tkinter as tk
 from tkinter import filedialog, font as tkfont, messagebox, ttk
@@ -6667,7 +6667,6 @@ class TranscriberApp(tk.Tk):
                 # itself; the run is over and this figure is about nothing.
                 return
             self._ensure_determinate_progress()
-            percent = presenter.clamp_percent(payload.get("percent", 0.0))
             self.current_phase_var.set(
                 presenter.phase_label(payload["phase"])
                 if payload.get("phase") else self.current_phase_var.get())
