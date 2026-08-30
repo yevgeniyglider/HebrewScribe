@@ -446,6 +446,10 @@ class TranscriberApp(tk.Tk):
         # path -> the transcript's lines as they were rendered, so a
         # finished row can open its own text.
         self.file_previews: Dict[str, List[tuple]] = {}
+        # path -> the distinct speaker labels this file's run produced, which
+        # is what the text panel counts. The setting is a hint; this is what
+        # actually came back.
+        self.file_speakers: Dict[str, set] = {}
         # The file the text panel is showing, when it is showing one file's
         # finished transcript rather than the run's live stream.
         self._reading_path: Optional[str] = None
@@ -1320,22 +1324,46 @@ class TranscriberApp(tk.Tk):
         self._text_panel = ttk.Frame(self._run_details_frame, padding=4)
         self._text_panel.pack(fill="both", expand=True)
 
-        preview_tab = self._text_panel
+        # One bordered box holds the header, the text and the copy strip, so
+        # the panel's own edge runs around all three. Drawn here rather than
+        # on the Text itself, which would put that edge between the file's
+        # name and the text it names.
+        preview_tab = tk.Frame(self._text_panel, background=C.BG_ELEVATED,
+                               highlightbackground=C.BORDER_CARD,
+                               highlightthickness=1)
+        preview_tab.pack(fill="both", expand=True)
+
+        # The header names the file the panel is holding: its name on the
+        # left, its length and speakers on the right. Two labels rather than
+        # one string — a single anchor cannot put text at both ends, and an
+        # RTL name and an LTR duration in one run scramble.
+        self._transcript_header = tk.Frame(preview_tab,
+                                           background=C.BG_ELEVATED)
         self._transcript_header_var = tk.StringVar(value="")
-        self._transcript_header = tk.Label(
-            preview_tab, textvariable=self._transcript_header_var,
-            font=self.FONT_LABEL, background=C.BG_ELEVATED,
-            foreground=C.TEXT_PRIMARY, anchor="w",
-            padx=self._s(12), pady=self._s(7))
+        self._transcript_meta_var = tk.StringVar(value="")
+        tk.Label(self._transcript_header,
+                 textvariable=self._transcript_header_var,
+                 font=self.FONT_LABEL_BOLD, background=C.BG_ELEVATED,
+                 foreground=C.TEXT_PRIMARY, anchor="w", borderwidth=0,
+                 padx=0).pack(side="left", padx=(self._s(12), 0),
+                              pady=self._s(7))
+        tk.Label(self._transcript_header,
+                 textvariable=self._transcript_meta_var,
+                 font=self.FONT_SMALL, background=C.BG_ELEVATED,
+                 foreground=C.TEXT_TERTIARY, anchor="e", borderwidth=0,
+                 padx=0).pack(side="right", padx=(0, self._s(12)),
+                              pady=self._s(7))
+        self._transcript_rule = tk.Frame(preview_tab, height=1,
+                                         background=C.BORDER_CARD)
         # NOT packed — shown while the panel holds one file's transcript
 
         # The panel's bottom edge, on screen once there is text to copy.
-        self._copy_row = tk.Frame(preview_tab, background=C.BG_CARD_ALT,
-                                  highlightbackground=C.BORDER_LIGHT,
+        self._copy_row = tk.Frame(preview_tab, background=C.COPY_STRIP_BG,
+                                  highlightbackground=C.BORDER_CARD,
                                   highlightthickness=1)
         self._copy_preview_btn = tk.Label(
             self._copy_row, text="Copy to clipboard", font=self.FONT_SMALL,
-            background=C.BG_CARD_ALT, foreground=C.ACCENT_PRESS,
+            background=C.COPY_STRIP_BG, foreground=C.ACCENT_PRESS,
             cursor="hand2", borderwidth=0,
             padx=self._s(12), pady=self._s(5))
         self._copy_preview_btn.pack(side="right")
@@ -1357,15 +1385,19 @@ class TranscriberApp(tk.Tk):
             font=(SYSTEM_FONT, _fs(11)),
             background=C.BG_ELEVATED, foreground=C.TEXT_PRIMARY,
             insertbackground=C.TEXT_PRIMARY,
-            relief="flat", borderwidth=0,
-            highlightthickness=1, highlightbackground=C.BORDER_CARD,
-            highlightcolor=C.BORDER_CARD,
+            relief="flat", borderwidth=0, highlightthickness=0,
             padx=self._s(12), pady=self._s(8),
             spacing1=self._s(1), spacing3=self._s(4),
         )
         # RTL/LTR tag for Hebrew vs other languages
         self.preview_text.tag_configure("rtl", justify="right")
         self.preview_text.tag_configure("ltr", justify="left")
+        # A speaker's name opens their turn, so it carries the weight and
+        # the colour the active row does rather than reading as more text.
+        for tag, justify in (("speaker_rtl", "right"), ("speaker_ltr", "left")):
+            self.preview_text.tag_configure(
+                tag, justify=justify, font=(SYSTEM_FONT, _fs(11), "bold"),
+                foreground=C.STATUS_RUNNING_FG)
         preview_vsb = ttk.Scrollbar(preview_container, orient="vertical", command=self.preview_text.yview)
         self.preview_text.configure(yscrollcommand=preview_vsb.set)
         self.preview_text.pack(side="left", fill="both", expand=True)
@@ -1939,53 +1971,72 @@ class TranscriberApp(tk.Tk):
         tag = self._get_preview_text_tag()
         rtl = tag == "rtl"
 
+        speaker_tag = "speaker_rtl" if rtl else "speaker_ltr"
         lines = []
         if new_turn:
             if self._preview_has_content and (speaker_label
                                               or self._preview_labeled):
-                lines.append("\n")
+                lines.append(("\n", tag))
             if speaker_label:
                 lines.append(
-                    self._bidi_display(f"{speaker_label}:", rtl) + "\n")
+                    (self._bidi_display(f"{speaker_label}:", rtl) + "\n",
+                     speaker_tag))
+                self._note_speaker(speaker_label)
             self._preview_labeled = bool(speaker_label)
-        lines.append(self._bidi_display(text, rtl) + "\n")
+        lines.append((self._bidi_display(text, rtl) + "\n", tag))
 
-        for line in lines:
-            self.preview_text.insert("end", line, tag)
+        for line, line_tag in lines:
+            self.preview_text.insert("end", line, line_tag)
+        if speaker_label and self._reading_path is None:
+            self._show_transcript_header(self._current_file_path)
         self.preview_text.see("end")
         self._preview_has_content = True
         self._update_copy_link()
-        self._remember_preview(lines, tag)
+        self._remember_preview(lines)
 
-    def _remember_preview(self, lines: List[str], tag: str) -> None:
+    def _note_speaker(self, label: str) -> None:
+        """Record that this file's run labelled another speaker.
+
+        Counted from the labels that came back, never from the number the
+        settings asked for — that is a hint, and a run may find fewer.
+        """
+        path_str = self._current_file_path
+        if path_str:
+            self.file_speakers.setdefault(path_str, set()).add(label)
+
+    def _remember_preview(self, lines: List[tuple]) -> None:
         """Keep this file's transcript as the lines it was rendered from.
 
         Stored, never re-derived: opening the file again inserts each line
-        once, the same way it arrived.
+        once, with the tag it carried, the same way it arrived.
         """
         path_str = self._current_file_path
         if not path_str:
             return
-        kept = self.file_previews.setdefault(path_str, [])
-        kept.extend((line, tag) for line in lines)
+        self.file_previews.setdefault(path_str, []).extend(lines)
 
     def _show_transcript_header(self, path_str: Optional[str]) -> None:
         """Name the file whose transcript the panel is showing.
 
-        Nothing while the panel holds the run's live stream: that text is
-        about the file the run card already names.
+        On screen whenever the panel holds one file's text, the run's own
+        stream included: a filename is identity, not progress, so it repeats
+        nothing the run card states.
         """
         if not path_str:
             self._transcript_header_var.set("")
-            if self._transcript_header.winfo_manager():
-                self._transcript_header.pack_forget()
+            self._transcript_meta_var.set("")
+            for part in (self._transcript_header, self._transcript_rule):
+                if part.winfo_manager():
+                    part.pack_forget()
             return
-        length = format_hms(self.file_durations.get(path_str))
-        name = bidi_name(Path(path_str).name)
-        self._transcript_header_var.set(f"{name}   {length}")
-        if not self._transcript_header.winfo_manager():
-            self._transcript_header.pack(fill="x", side="top",
-                                         before=self.preview_text.master)
+        self._transcript_header_var.set(bidi_name(Path(path_str).name))
+        self._transcript_meta_var.set(presenter.transcript_meta(
+            format_hms(self.file_durations.get(path_str)),
+            len(self.file_speakers.get(path_str, ()))))
+        for part in (self._transcript_rule, self._transcript_header):
+            if not part.winfo_manager():
+                part.pack(fill="x", side="top",
+                          before=self.preview_text.master)
 
     def _open_transcript(self, path_str: str) -> None:
         """Show one finished file's transcript in the text panel.
@@ -5772,6 +5823,7 @@ class TranscriberApp(tk.Tk):
             self.file_errors.pop(path_str, None)
             self.file_outputs.pop(path_str, None)
             self.file_previews.pop(path_str, None)
+            self.file_speakers.pop(path_str, None)
             self.file_unreadable.discard(path_str)
         self._refresh_failure_strip(self._failed_paths())
         self.refresh_file_tree()
@@ -5805,6 +5857,7 @@ class TranscriberApp(tk.Tk):
         self.file_outputs.clear()
         self._refresh_queue_subtitle()
         self.file_previews.clear()
+        self.file_speakers.clear()
         self.file_unreadable.clear()
         # The panel goes with the queue: its text belongs to a file that is
         # no longer in the session, and nothing on screen would say so.
@@ -6923,6 +6976,7 @@ class TranscriberApp(tk.Tk):
             self._segments_done = 0
             self._words_transcribed = 0
             self._reset_preview()
+            self._show_transcript_header(path_str)
             self._apply_app_state("running",
                                   idx=self._current_file_idx,
                                   total=self._current_file_total,

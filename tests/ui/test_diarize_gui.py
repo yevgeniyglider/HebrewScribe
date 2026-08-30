@@ -372,7 +372,11 @@ class TestStreamedPreviewHandler:
         _append_preview = TranscriberApp._append_preview
         _update_copy_link = TranscriberApp._update_copy_link
         _remember_preview = TranscriberApp._remember_preview
+        _note_speaker = TranscriberApp._note_speaker
         _set_preview_placeholder = TranscriberApp._set_preview_placeholder
+
+        def _show_transcript_header(self, path_str=None):
+            pass
 
         def __init__(self, lang="he"):
             self.language_var = _FakeVar(lang)
@@ -380,6 +384,7 @@ class TestStreamedPreviewHandler:
             self._preview_has_content = False
             self._preview_labeled = False
             self.file_previews = {}
+            self.file_speakers = {}
             self._current_file_path = None
             self._reading_path = None
             self._segments_done = 0

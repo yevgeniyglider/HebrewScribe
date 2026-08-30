@@ -355,6 +355,23 @@ class TestWhatEachPaneCallsItself:
             "Add files or folders to transcribe")
 
 
+class TestTheTranscriptPanelsHeader:
+    """What the panel says about the file it is holding, beside its name."""
+
+    def test_the_length_alone_when_nobody_was_labelled(self):
+        assert presenter.transcript_meta("42:15") == "42:15"
+
+    def test_the_speakers_the_run_actually_found(self):
+        assert presenter.transcript_meta("42:15", 2) == "42:15 · 2 speakers"
+        assert presenter.transcript_meta("42:15", 1) == "42:15 · 1 speaker"
+
+    def test_a_file_whose_length_is_unknown_still_counts_them(self):
+        assert presenter.transcript_meta("", 3) == "3 speakers"
+
+    def test_nothing_to_say_says_nothing(self):
+        assert presenter.transcript_meta("", 0) == ""
+
+
 class TestTheResultCard:
     """What the pane says once the run is over."""
 

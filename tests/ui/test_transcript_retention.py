@@ -46,6 +46,7 @@ class RetentionHarness:
     _append_preview = TranscriberApp._append_preview
     _update_copy_link = TranscriberApp._update_copy_link
     _remember_preview = TranscriberApp._remember_preview
+    _note_speaker = TranscriberApp._note_speaker
     _open_transcript = TranscriberApp._open_transcript
     _reset_preview = TranscriberApp._reset_preview
     _stop_reading = TranscriberApp._stop_reading

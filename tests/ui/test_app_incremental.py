@@ -931,6 +931,7 @@ _FileStartedHost._transcript_cell = TranscriberApp._transcript_cell
 _FileStartedHost._status_tag = staticmethod(TranscriberApp._status_tag)
 _FileStartedHost._paused_now = TranscriberApp._paused_now
 _FileStartedHost.run_total = TranscriberApp.run_total
+_FileStartedHost._show_transcript_header = lambda self, path=None: None
 _FileStartedHost._refresh_run_subtitle = lambda self: None
 
 

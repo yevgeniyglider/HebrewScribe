@@ -357,6 +357,19 @@ def queue_subtitle(has_transcripts: bool = False, added: int = 0) -> str:
     return "Add files or folders to transcribe"
 
 
+def transcript_meta(length: str, speakers: int = 0) -> str:
+    """What the text panel says about the file it is showing, beside its name.
+
+    The speaker count appears only when the run actually labelled speakers:
+    it is counted from the labels that came back, never from the number the
+    settings asked for.
+    """
+    if speakers > 0:
+        counted = "1 speaker" if speakers == 1 else f"{speakers} speakers"
+        return f"{length} · {counted}" if length else counted
+    return length
+
+
 # -- the result card -------------------------------------------------------
 
 def _transcripts(count: int) -> str:

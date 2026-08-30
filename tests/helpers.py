@@ -90,6 +90,9 @@ def install_file_queue(host, paths=(), statuses=None):
     # whose length the probe could not read. A row consults it for the word
     # it shows, so every harness that renders a row needs it to exist.
     host.file_unreadable = set()
+    # Display-only too: the speaker labels each file's run produced, which
+    # is what the text panel's header counts.
+    host.file_speakers = {}
     return q
 
 
