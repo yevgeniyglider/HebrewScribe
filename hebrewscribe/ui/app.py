@@ -681,7 +681,12 @@ class TranscriberApp(tk.Tk):
             font=font or self.FONT_BUTTON,
             relief="flat", borderwidth=0,
             padx=12, pady=5, cursor="hand2",
-            takefocus=0,
+            # Every button is reachable by Tab and pressed by Space. Without
+            # it there is no keyboard route to adding a file, removing one,
+            # pausing a run, or closing the settings window.
+            takefocus=1,
+            highlightthickness=1, highlightbackground=C.BG_PRIMARY,
+            highlightcolor=C.ACCENT,
         )
         defaults.update(kwargs)
         btn = tk.Button(parent, text=text, command=command, **defaults)

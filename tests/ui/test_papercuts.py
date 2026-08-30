@@ -1558,3 +1558,53 @@ class TestTheDeviceIsReadOffTheMainThread(unittest.TestCase):
         kinds = {node.value for node in ast.walk(handler)
                  if isinstance(node, ast.Constant) and isinstance(node.value, str)}
         self.assertIn("device_probe_ready", kinds)
+
+
+class TestEveryButtonAnswersToTheKeyboard(unittest.TestCase):
+    """A button nothing can focus is a button a keyboard cannot press.
+
+    Every functional control in this window is built by one factory, so the
+    keyboard route is decided in one place. It was switched off there, which
+    left no way to add a file, remove one, pause a run or close the settings
+    window without a mouse.
+    """
+
+    @staticmethod
+    def _built(**kwargs):
+        """The keyword arguments _make_button hands to the real widget."""
+        import hebrewscribe.ui.app as app_mod
+
+        recorded = {}
+
+        class _Recorder:
+            def __init__(self, parent, **kw):
+                recorded.update(kw)
+
+            def bind(self, *_a, **_k):
+                pass
+
+            def configure(self, **_k):
+                pass
+
+        host = types.SimpleNamespace(
+            _BTN_STYLES=TranscriberApp._BTN_STYLES,
+            FONT_BUTTON=("Segoe UI", 10),
+            _dpi_scale=1.0,
+        )
+        with patch.object(app_mod.tk, "Button", _Recorder):
+            TranscriberApp._make_button(host, None, "Add files",
+                                        lambda: None, **kwargs)
+        return recorded
+
+    def test_a_button_takes_focus(self):
+        self.assertEqual(self._built().get("takefocus"), 1)
+
+    def test_a_focused_button_can_be_seen_to_be_focused(self):
+        """Reachable and invisible is not reachable. The ring is drawn in the
+        accent colour against the window's own ground."""
+        built = self._built()
+        self.assertGreaterEqual(built.get("highlightthickness", 0), 1)
+        self.assertTrue(built.get("highlightcolor"))
+
+    def test_a_caller_can_still_decide_otherwise(self):
+        self.assertEqual(self._built(takefocus=0).get("takefocus"), 0)
