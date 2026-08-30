@@ -122,6 +122,42 @@ def time_left_line(remaining: Optional[str], paused: bool = False) -> str:
     return "working out how long this will take"
 
 
+# -- the state banner ------------------------------------------------------
+
+# The strip across the top of the window says which state the run is in, and
+# nothing else: the run card states the file's progress, the result card the
+# outcome, and the queue its own counts. A state with no word here shows no
+# banner at all — a queue merely sitting there is not a state worth naming.
+_BANNER_WORDS = {
+    "running": "Transcribing",
+    "paused": "Paused",
+    "complete": "Finished",
+    "stopped": "Stopped",
+    "failed": "Run failed",
+}
+
+
+def banner_word(state: str) -> str:
+    """The one word the banner carries for *state*, or "" for no banner."""
+    return _BANNER_WORDS.get(state, "")
+
+
+def download_banner(percent: Optional[float], done_mb: Optional[float],
+                    total_mb: Optional[float]) -> str:
+    """The banner while the language model downloads.
+
+    The exception to the one-word rule, and the reason for it: a first-use
+    download runs to gigabytes, it is on screen for the whole of it, and no
+    other surface reports it — the run card's percentage belongs to a file.
+    """
+    if percent is None:
+        return "Downloading the language model…"
+    if done_mb is None or total_mb is None:
+        return f"Downloading the language model — {percent:.0f}%"
+    return (f"Downloading the language model — {percent:.0f}% "
+            f"({done_mb:.0f} of {total_mb:.0f} MB)")
+
+
 # -- run status ------------------------------------------------------------
 
 _JOB_STATUS_LINES = {

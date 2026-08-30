@@ -64,6 +64,47 @@ class TestJobStatus:
         assert presenter.job_status_line("file") == "file"
 
 
+class TestTheStateBanner:
+    """The strip across the top says which state the run is in, and nothing
+    else — no file, no percentage, no counts."""
+
+    def test_each_state_is_one_word(self):
+        assert presenter.banner_word("running") == "Transcribing"
+        assert presenter.banner_word("paused") == "Paused"
+        assert presenter.banner_word("stopped") == "Stopped"
+        assert presenter.banner_word("complete") == "Finished"
+
+    def test_a_run_that_died_says_so(self):
+        assert presenter.banner_word("failed") == "Run failed"
+
+    def test_a_queue_merely_waiting_carries_no_banner(self):
+        assert presenter.banner_word("idle") == ""
+        assert presenter.banner_word("ready") == ""
+
+    def test_no_word_names_a_file_or_a_figure(self):
+        for word in ("running", "paused", "stopped", "complete", "failed"):
+            rendered = presenter.banner_word(word)
+            assert "%" not in rendered and "/" not in rendered
+            assert not any(ch.isdigit() for ch in rendered)
+
+
+class TestTheDownloadBanner:
+    """The one banner that carries a figure: nothing else on screen reports
+    a first-use model download, which runs to gigabytes."""
+
+    def test_it_states_how_far_it_has_got(self):
+        assert presenter.download_banner(43.0, 712.0, 1650.0) == (
+            "Downloading the language model — 43% (712 of 1650 MB)")
+
+    def test_before_the_first_figure_arrives(self):
+        assert presenter.download_banner(None, None, None) == (
+            "Downloading the language model…")
+
+    def test_a_percentage_with_no_sizes_still_reads(self):
+        assert presenter.download_banner(7.0, None, None) == (
+            "Downloading the language model — 7%")
+
+
 class TestQueueStatus:
     """The words a queue row shows, one per engine status code."""
 

@@ -761,14 +761,21 @@ class TranscriberApp(tk.Tk):
         self._build_advanced_dialog()
 
         # --- State banner: colored strip below settings, changes with app state ---
-        self._banner_frame = tk.Frame(self._header_frame, background=self.CLR_IDLE_BG, height=0)
-        # Hidden initially — shown by _update_banner()
+        self._banner_frame = tk.Frame(self._header_frame,
+                                      background=C.BG_PRIMARY, height=0)
+        # Centred, and one line tall whether or not it carries a word: the
+        # strip appears and goes as the run starts and ends, and a label that
+        # collapsed when empty moved the whole window with it.
         self._banner_label = tk.Label(
             self._banner_frame, text="", font=self.FONT_VALUE,
             background=self.CLR_IDLE_BG, foreground=self.CLR_IDLE_FG,
-            anchor="w", padx=12, pady=4,
+            anchor="center", height=1, padx=12, pady=4,
         )
         self._banner_label.pack(fill="x")
+        # Packed here and never unpacked, carrying the window's own colour
+        # until it has a state to name: the strip's height is reserved from
+        # launch, so a run beginning does not push the panes down a row.
+        self._banner_frame.pack(fill="x", pady=(4, 0))
 
         # --- Middle: file queue + run details ---
         self._paned = ttk.Panedwindow(root, orient="horizontal")
@@ -3830,24 +3837,23 @@ class TranscriberApp(tk.Tk):
         # 4. For 'auto' or no match, keep current selection
 
     def _update_banner(self, state: str, text: str = "") -> None:
-        """Update the state banner: color + text based on app state.
+        """Put *state* on the banner, or take the banner off with no *text*.
 
-        Uses a brief fade animation when transitioning between states.
+        The strip is always packed; without a word it takes the window's own
+        colour and disappears into it. Colour changes fade over four frames.
         """
         color_map = {
             "idle":     (self.CLR_IDLE_BG,    self.CLR_IDLE_FG),
             "ready":    (self.CLR_IDLE_BG,    self.CLR_IDLE_FG),
             "running":  (self.CLR_RUNNING_BG, self.CLR_RUNNING_FG),
             "paused":   (self.CLR_PAUSED_BG,  self.CLR_PAUSED_FG),
+            # A run the user ended is neither a success nor a fault.
+            "stopped":  (self.CLR_IDLE_BG,    self.CLR_IDLE_FG),
             "complete": (self.CLR_SUCCESS_BG,  self.CLR_SUCCESS_FG),
             "error":    (self.CLR_ERROR_BG,    self.CLR_ERROR_FG),
         }
         target_bg, fg = color_map.get(state, color_map["idle"])
-        if not self._banner_frame.winfo_manager():
-            # Always packed (invisible strip when idle) so the banner's
-            # appearance never shifts the whole layout down by a row.
-            self._banner_frame.pack(fill="x", pady=(4, 0), in_=self._header_frame)
-        if state == "idle" and not text:
+        if not text:
             self._banner_last_state = "idle"
             self._banner_frame.configure(background=C.BG_PRIMARY)
             self._banner_label.configure(text="", background=C.BG_PRIMARY)
@@ -3932,22 +3938,16 @@ class TranscriberApp(tk.Tk):
         failed = counts[FAILED]
         has_history = done > 0 or failed > 0
 
+        # A queue waiting to be started is not a run state, so it carries no
+        # banner. What it holds is said by the plan card and by the button
+        # below, which is what this method still owns.
         if queued > 0 and has_history:
-            parts = []
-            if done > 0:
-                parts.append(f"{done} done")
-            if failed > 0:
-                parts.append(f"{failed} failed")
-            if counts[CANCELLED] > 0:
-                parts.append(f"{counts[CANCELLED]} cancelled")
-            if counts[QUEUED] > 0:
-                parts.append(f"{counts[QUEUED]} queued")
-            self._update_banner("ready", " \u00b7 ".join(parts) + " \u2014 ready to continue")
+            self._update_banner("idle")
             self.title(APP_TITLE)
             self._taskbar.clear()
             self.start_button.config(text=f"  Continue ({plural(queued, 'file')})  ")
         elif queued > 0:
-            self._update_banner("idle", f"{plural(queued, 'file')} queued \u2014 ready to start")
+            self._update_banner("idle")
             self.title(APP_TITLE)
             self._taskbar.clear()
             self.start_button.config(text="  Start transcription  ")
@@ -3982,7 +3982,9 @@ class TranscriberApp(tk.Tk):
                 # stall, so name the phase instead.
                 self.title(f"Loading model\u2026 \u2014 {APP_TITLE}")
                 self._taskbar.set_state(TaskbarProgress.TBPF_NORMAL)
-                self._update_banner("running", "Loading model\u2026")
+                # The run has begun as far as the window is concerned. Which
+                # phase it is in is the run card's to say, and the title's.
+                self._update_banner("running", presenter.banner_word("running"))
                 self._hide_plan_card()
                 self._apply_panel_ratio(0.40)
                 return
@@ -4001,10 +4003,9 @@ class TranscriberApp(tk.Tk):
                 self._taskbar.set_progress(
                     int(min(done_frac, float(shown_total)) * 1000),
                     shown_total * 1000)
-            # Banner: show running state with file info
-            banner_text = f"Transcribing {idx}/{total}: {filename}" + (f" ({file_pct:.0f}%)" if file_pct >= 0 else "")
-            self._update_banner("running", banner_text)
-            # Hide idle panel if visible; shift panels to favor run details
+            # The banner names the state. The file and its percentage are the
+            # run card's, and the title carries them for a minimised window.
+            self._update_banner("running", presenter.banner_word("running"))
             self._hide_plan_card()
             self._apply_panel_ratio(0.40)
         elif state == "complete":
@@ -4021,10 +4022,9 @@ class TranscriberApp(tk.Tk):
                     title_tag += f" ({wall_str})"
                 self.title(f"{title_tag} — {APP_TITLE}")
                 self._taskbar.clear()
-                banner_text = f"{word}: {plural(done, 'file')} done"
-                if failed > 0:
-                    banner_text += f", {failed} failed"
-                self._update_banner("paused", banner_text)
+                # One word for both routes out. What was produced and what is
+                # left are the result card's, which is on screen beneath it.
+                self._update_banner("stopped", presenter.banner_word("stopped"))
                 self._notify_completion(kwargs.get("message", "Transcription complete."))
                 self._apply_panel_ratio(0.50)
                 return
@@ -4035,20 +4035,17 @@ class TranscriberApp(tk.Tk):
             if wall_str:
                 title_tag += f" ({wall_str})"
             self.title(f"{title_tag} \u2014 {APP_TITLE}")
+            # The run finished either way. A file that did not work is named
+            # on the amber strip in the pane, with the way to try it again
+            # beside it; painting the top of the window red as well would
+            # call a run that produced most of its transcripts a failure.
             if failed > 0:
                 self._taskbar.set_state(TaskbarProgress.TBPF_ERROR)
                 self._taskbar.set_progress(done * 1000, (done + failed) * 1000)
-                banner_text = f"Completed: {done} done, {failed} failed"
-                if wall_str:
-                    banner_text += f" ({wall_str})"
-                self._update_banner("error", banner_text)
             else:
                 self._taskbar.set_progress(1000, 1000)
                 self._taskbar.clear()
-                banner_text = f"Completed: {plural(done, 'file')} transcribed"
-                if wall_str:
-                    banner_text += f" in {wall_str}"
-                self._update_banner("complete", banner_text)
+            self._update_banner("complete", presenter.banner_word("complete"))
             self._notify_completion(kwargs.get("message", "Transcription complete."))
             self._apply_panel_ratio(0.50)  # balanced on completion
         elif state == "failed":
@@ -4061,10 +4058,9 @@ class TranscriberApp(tk.Tk):
             title_tag = "[Failed]" + (f" ({wall_str})" if wall_str else "")
             self.title(f"{title_tag} — {APP_TITLE}")
             self._taskbar.set_state(TaskbarProgress.TBPF_ERROR)
-            banner_text = "Run failed — see the log for details"
-            if wall_str:
-                banner_text += f" ({wall_str})"
-            self._update_banner("error", banner_text)
+            # The one state that keeps the red: the run itself died, and
+            # there is no result card under it to explain what happened.
+            self._update_banner("error", presenter.banner_word("failed"))
             # First line only: the message may carry a full traceback (already
             # in the log file), which must not be pushed into an OS notification.
             self._notify_completion(message.split("\n", 1)[0].strip() or "Run failed.")
@@ -6608,7 +6604,8 @@ class TranscriberApp(tk.Tk):
             self._show_stats()
             self.current_progress.config(mode="indeterminate")
             self.current_progress.start(20)
-            self._update_banner("running", f"Downloading {repo}\u2026")
+            self._update_banner("running",
+                                presenter.download_banner(None, None, None))
         elif kind == "download_progress":
             downloaded = payload.get("downloaded", 0)
             total = payload.get("total", 0)
@@ -6624,18 +6621,17 @@ class TranscriberApp(tk.Tk):
                     f"{phase_desc}  ({mb_done:.0f} / {mb_total:.0f} MB)")
                 # The banner is where the download is stated: it is on screen
                 # for the whole of it, and a first-use download runs to
-                # gigabytes, so how far it has got has to be readable.
-                self._update_banner(
-                    "running",
-                    f"Downloading the language model — {pct:.0f}% "
-                    f"({mb_done:.0f} of {mb_total:.0f} MB)")
+                # gigabytes, so how far it has got has to be readable. It is
+                # the one banner that carries a figure.
+                self._update_banner("running", presenter.download_banner(
+                    pct, mb_done, mb_total))
         elif kind == "download_done":
             self._ensure_determinate_progress()
             self._cancel_progress_anim(self.current_progress)
             self.current_progress["value"] = 100
             self.current_phase_var.set("Download complete. Loading model\u2026")
             self.job_status_var.set("Loading model\u2026")
-            self._update_banner("running", "Loading model\u2026")
+            self._update_banner("running", presenter.banner_word("running"))
         elif kind == "current_file":
             self.current_file_var.set(bidi_name(payload.get("name", "--")))
             phase = payload.get("phase", "")
@@ -6784,13 +6780,13 @@ class TranscriberApp(tk.Tk):
             self.current_phase_var.set("Paused")
             self._show_run_paused(True)
             self._taskbar.set_state(TaskbarProgress.TBPF_PAUSED)
-            self._update_banner("paused", "Paused \u2014 waiting to resume\u2026")
+            self._update_banner("paused", presenter.banner_word("paused"))
         elif kind == "resumed":
             if self.pause_event.is_set() and self.current_phase_var.get() == "Paused":
                 self.current_phase_var.set("Running")
                 self._show_run_paused(False)
                 self._taskbar.set_state(TaskbarProgress.TBPF_NORMAL)
-                self._update_banner("running", "Resumed")
+                self._update_banner("running", presenter.banner_word("running"))
         elif kind == "done":
             self._ensure_determinate_progress()
             self._stop_elapsed_ticker()

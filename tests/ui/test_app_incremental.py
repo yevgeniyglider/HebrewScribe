@@ -266,11 +266,13 @@ class TestCountByStatus:
 # ---------------------------------------------------------------------------
 
 class TestUpdateContextualBanner:
-    def test_queued_only_shows_ready_to_start(self):
+    def test_a_queue_waiting_to_start_carries_no_banner(self):
         h = IncrementalHarness(["a.wav", "b.wav"])
         _update_contextual_banner(h)
+        # A queue waiting to be started is not a run state: the plan card
+        # states what it holds, and the button states what a press does.
         assert h._last_banner_state == "idle"
-        assert "ready to start" in h._last_banner_text
+        assert h._last_banner_text == ""
         assert "Start transcription" in h.start_button.text
 
     def test_done_plus_queued_shows_continue(self):
@@ -279,10 +281,8 @@ class TestUpdateContextualBanner:
             {"a.wav": "done", "b.wav": "queued", "c.wav": "queued"}
         )
         _update_contextual_banner(h)
-        assert h._last_banner_state == "ready"
-        assert "ready to continue" in h._last_banner_text
-        assert "1 done" in h._last_banner_text
-        assert "2 queued" in h._last_banner_text
+        assert h._last_banner_state == "idle"
+        assert h._last_banner_text == ""
         assert "Continue" in h.start_button.text
         assert "2" in h.start_button.text
 
@@ -292,8 +292,8 @@ class TestUpdateContextualBanner:
             {"a.wav": "done", "b.wav": "cancelled", "c.wav": "queued"}
         )
         _update_contextual_banner(h)
-        assert h._last_banner_state == "ready"
-        assert "1 cancelled" in h._last_banner_text
+        assert h._last_banner_state == "idle"
+        assert h._last_banner_text == ""
         assert "Continue" in h.start_button.text
         assert "2" in h.start_button.text
 
@@ -315,9 +315,9 @@ class TestUpdateContextualBanner:
             {"a.wav": "failed", "b.wav": "queued", "c.wav": "queued"}
         )
         _update_contextual_banner(h)
-        assert h._last_banner_state == "ready"
-        assert "1 failed" in h._last_banner_text
-        assert "2 queued" in h._last_banner_text
+        assert h._last_banner_state == "idle"
+        assert h._last_banner_text == ""
+        assert "Continue" in h.start_button.text
 
     def test_empty_queue_goes_idle(self):
         h = IncrementalHarness([])
