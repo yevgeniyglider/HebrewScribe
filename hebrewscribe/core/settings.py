@@ -215,19 +215,78 @@ def _labels_to_specs(config_data: dict) -> int:
     return len(_stored_label_keys(config_data))
 
 
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"0", "false", "no", "off"}
+
+
+def _as_type_of(value: object, default: object) -> object:
+    """*value* read as the type *default* is, or *default* if it cannot be.
+
+    Settings reach tk variables, and Tk parses what it is given rather than
+    accepting anything: a value it cannot interpret raises where there is no
+    window yet to report it. Reading every value against the type its default
+    declares keeps that failure out of the launch, and costs the user at most
+    the one setting that could not be read.
+    """
+    # bool before int: in Python a bool *is* an int, and "1" is a boolean the
+    # user can plausibly have in the file.
+    if isinstance(default, bool):
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, int):
+            return bool(value)
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            if lowered in _TRUE:
+                return True
+            if lowered in _FALSE:
+                return False
+        return default
+    if isinstance(default, int):
+        try:
+            return int(value)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return default
+    if isinstance(default, str):
+        return value if isinstance(value, str) else default
+    if isinstance(default, list):
+        return list(value) if isinstance(value, list) else list(default)
+    return value
+
+
+def _readable_config(config_data: dict) -> dict:
+    """Bring every key the defaults table names back to that key's type.
+
+    Only those keys: a per-language model pick, or anything a later version
+    of the app writes, is not this table's business and passes through as it
+    was found.
+    """
+    for key, default in CONFIG_DEFAULTS.items():
+        if key not in config_data:
+            continue
+        original = config_data[key]
+        readable = _as_type_of(original, default)
+        if readable != original or type(readable) is not type(original):
+            logger.warning("Setting %r could not be read as stored (%r); "
+                           "using %r", key, original, readable)
+        config_data[key] = readable
+    return config_data
+
+
 def load_config() -> dict:
     """Load the user configuration, migrated and ready to use.
 
     A fresh install gets a copy of :data:`CONFIG_DEFAULTS` (a copy, so the
     caller's mutations never alias the table — its lists would be shared).
-    An existing file is returned as it is on disk, unknown keys included;
-    per-key fallbacks are the reader's job.
+    An existing file keeps its unknown keys; the keys the table names are
+    read back as the type it declares, so a file the app cannot interpret
+    costs a setting rather than the launch.
     """
     _migrate_old_filename()
-    config_data = load_json(CONFIG_PATH, {
+    config_data = _readable_config(load_json(CONFIG_PATH, {
         k: (list(v) if isinstance(v, list) else v)
         for k, v in CONFIG_DEFAULTS.items()
-    })
+    }))
     # Persist immediately: the re-resolved model must survive a launch that
     # never reaches a save.
     if migrate_model_policy(config_data):

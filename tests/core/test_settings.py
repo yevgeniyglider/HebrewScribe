@@ -64,6 +64,82 @@ class TestUnknownKeysRoundTrip:
         assert reloaded["last_language"] == "ru"
 
 
+class TestAValueTheAppCannotUse:
+    """A setting the app cannot read must not be able to stop it starting.
+
+    The window builds tk variables straight from these values, and Tk parses
+    them itself — so a value it cannot interpret raises before there is a
+    window to say anything in. Every key the defaults table names is brought
+    back to that key's type on the way in; the recorded value is only ever
+    replaced by the default it belongs to.
+    """
+
+    @pytest.mark.parametrize("stored", ["", "maybe", "not-a-boolean-at-all",
+                                        None, [], {}, 2.5])
+    def test_an_unreadable_boolean_falls_back_to_its_default(
+            self, config_home, stored):
+        new, _old = config_home
+        new.write_text(json.dumps({"last_vad_filter": stored}),
+                       encoding="utf-8")
+        assert load_config()["last_vad_filter"] == \
+            CONFIG_DEFAULTS["last_vad_filter"]
+
+    @pytest.mark.parametrize("stored,expected", [
+        (True, True), (False, False), ("true", True), ("false", False),
+        (1, True), (0, False),
+    ])
+    def test_a_boolean_the_app_can_read_is_kept(self, config_home,
+                                                stored, expected):
+        new, _old = config_home
+        new.write_text(json.dumps({"last_vad_filter": stored}),
+                       encoding="utf-8")
+        assert load_config()["last_vad_filter"] is expected
+
+    def test_an_unreadable_number_falls_back_to_its_default(self, config_home):
+        new, _old = config_home
+        new.write_text(json.dumps({"last_beam_size": "not-a-number",
+                                   "last_num_speakers": []}),
+                       encoding="utf-8")
+        config = load_config()
+        assert config["last_beam_size"] == CONFIG_DEFAULTS["last_beam_size"]
+        assert config["last_num_speakers"] == \
+            CONFIG_DEFAULTS["last_num_speakers"]
+
+    def test_a_number_written_as_text_is_read_as_a_number(self, config_home):
+        new, _old = config_home
+        new.write_text(json.dumps({"last_beam_size": "3"}), encoding="utf-8")
+        assert load_config()["last_beam_size"] == 3
+
+    def test_an_unreadable_list_or_string_falls_back(self, config_home):
+        new, _old = config_home
+        new.write_text(json.dumps({"last_formats": "txt",
+                                   "last_language": 7}), encoding="utf-8")
+        config = load_config()
+        assert config["last_formats"] == CONFIG_DEFAULTS["last_formats"]
+        assert config["last_language"] == CONFIG_DEFAULTS["last_language"]
+
+    def test_a_key_the_table_does_not_name_is_left_alone(self, config_home):
+        """Only the keys with a default are coerced. A per-language model
+        pick, or anything a later version writes, passes through untouched."""
+        new, _old = config_home
+        new.write_text(json.dumps({"last_model_he": "some/spec",
+                                   "model_policy_version": 999,
+                                   "something_later": {"a": 1}}),
+                       encoding="utf-8")
+        config = load_config()
+        assert config["last_model_he"] == "some/spec"
+        assert config["something_later"] == {"a": 1}
+
+    def test_the_defaults_list_is_still_never_aliased(self, config_home):
+        """A coerced list must be a copy, like a fresh install's is."""
+        new, _old = config_home
+        new.write_text(json.dumps({"last_formats": "not a list"}),
+                       encoding="utf-8")
+        config = load_config()
+        config["last_formats"].append("json")
+        assert CONFIG_DEFAULTS["last_formats"] == ["txt", "srt"]
+
+
 class TestOldFilenameMigration:
     def test_the_previous_name_is_copied_forward(self, config_home):
         new, old = config_home
