@@ -113,9 +113,7 @@ class Colors:
 
     STATUS_WARNING_FG = "#996600"
 
-    # --- Activity tree / log ---
-    LOG_GROUP_FG = "#4a5568"       # group headers in activity tree
-    LOG_ERROR_FG = "#cc0000"       # error in activity tree and raw log
+    # --- The self-test's report ---
     LOG_PASS_FG = "#22883a"        # selftest pass
     LOG_FAIL_FG = "#cc3333"        # selftest fail
 

@@ -244,7 +244,7 @@ class TranscriptionSession:
                 self.post_event(
                     "fatal_error",
                     message="Unexpected internal error. "
-                            "Check the raw log for details.")
+                            "The details are in the log file.")
 
         self.thread = threading.Thread(target=_guarded_worker, daemon=True)
         self.thread.start()

@@ -17,7 +17,7 @@ means extending the registry in the same change.
 from typing import Dict, FrozenSet
 
 # --- Batch worker ----------------------------------------------------------
-LOG = "log"                            # a line for the activity log
+LOG = "log"                            # a line for the log file
 JOB_STATUS = "job_status"              # one-line run status for the banner
 CURRENT_FILE = "current_file"          # the file now being worked on
 CURRENT_PROGRESS = "current_progress"  # per-file progress figures

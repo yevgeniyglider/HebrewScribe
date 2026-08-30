@@ -10,6 +10,7 @@ name what must no longer appear.
 import ast
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from hebrewscribe.ui import app as app_mod
 from hebrewscribe.ui.app import TranscriberApp
@@ -53,6 +54,93 @@ class TestTheBottomActionBarIsGone(unittest.TestCase):
 
     def test_the_folder_can_still_be_opened(self):
         self.assertTrue(hasattr(TranscriberApp, "open_output_folder"))
+
+
+class TestTheTextPanelHasNoTabs(unittest.TestCase):
+    """One panel, holding the transcript. What went wrong is offered on the
+    row it happened to, and the run writes its own log to disk."""
+
+    def setUp(self):
+        self.attrs = _self_attributes()
+
+    def test_the_tabs_are_gone(self):
+        self.assertTrue("_detail_notebook" not in self.attrs,
+                        "the panel holds the transcript and nothing else")
+
+    def test_the_log_view_is_gone(self):
+        for gone in ("_activity_tree", "_activity_menu", "log_text",
+                     "_log_raw_frame", "_log_activity_frame",
+                     "_log_raw_btn", "_log_activity_btn",
+                     "_activity_log_view", "_log_entries"):
+            self.assertTrue(gone not in self.attrs,
+                            f"{gone} outlived the Log tab")
+
+    def test_no_method_switches_between_log_views(self):
+        for gone in ("_switch_log_view", "_record_log", "_activity_insert",
+                     "_activity_begin_run", "_activity_expand_all"):
+            self.assertFalse(hasattr(TranscriberApp, gone),
+                             f"{gone} outlived the Log tab")
+
+    def test_the_transcript_panel_stays(self):
+        self.assertIn("preview_text", self.attrs)
+
+    def test_a_file_that_did_not_work_still_says_why(self):
+        self.assertTrue(hasattr(TranscriberApp, "_show_file_error"))
+
+
+class _LogHarness:
+    """The app, reduced to the one method that narrates a run."""
+
+    log = TranscriberApp.log
+
+
+class TestTheRunIsNarratedToTheLogFile(unittest.TestCase):
+    """With no Log tab, the rotating file log is where a run's account of
+    itself goes — and the level it goes at still reads only the head of the
+    message, so a file name can never colour a line."""
+
+    def _level(self, message, level="info"):
+        with patch.object(app_mod, "logger") as recorded:
+            _LogHarness().log(message, level=level)
+        calls = [name for name in ("info", "warning", "error")
+                 if getattr(recorded, name).called]
+        self.assertEqual(len(calls), 1, f"wrote {calls}")
+        getattr(recorded, calls[0]).assert_called_once()
+        return calls[0]
+
+    def test_an_ordinary_line_is_information(self):
+        self.assertEqual(self._level("Added 3 files."), "info")
+
+    def test_an_error_head_is_an_error(self):
+        self.assertEqual(self._level("ERROR in a.mp3: boom"), "error")
+
+    def test_a_failure_is_an_error(self):
+        self.assertEqual(self._level("Transcription failed: something broke"),
+                         "error")
+
+    def test_a_traceback_is_an_error(self):
+        self.assertEqual(self._level("Traceback (most recent call last):"),
+                         "error")
+
+    def test_a_warning_head_is_a_warning(self):
+        self.assertEqual(self._level("Warning: ffmpeg not found"), "warning")
+
+    def test_a_file_named_after_the_colon_cannot_raise_the_level(self):
+        self.assertEqual(self._level("Transcribing: error_analysis.wav"),
+                         "info")
+        self.assertEqual(self._level("Done: interview_failed_mic.mp3"),
+                         "info")
+
+    def test_a_quoted_name_carrying_a_colon_cannot_either(self):
+        self.assertEqual(self._level(
+            "Output renamed to 'failed interview: part 2.*' to avoid "
+            "collision"), "info")
+
+    def test_an_explicit_level_is_kept(self):
+        self.assertEqual(self._level("Transcribing: x.wav", level="error"),
+                         "error")
+        self.assertEqual(self._level("speaker labels lost", level="warning"),
+                         "warning")
 
 
 if __name__ == "__main__":

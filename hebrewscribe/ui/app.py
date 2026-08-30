@@ -6,7 +6,6 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -170,69 +169,6 @@ def sync_queue_scrollbar(bar, first: float, last: float, viewport_px: int,
     else:
         bar.grid_remove()
     return shown
-
-
-# ---------------------------------------------------------------------------
-# Structured log data model
-# ---------------------------------------------------------------------------
-
-@dataclass
-class LogEntry:
-    """A single log event with semantic metadata for structured display."""
-    timestamp: float
-    time_str: str
-    message: str
-    level: str = "info"          # "debug" | "info" | "warning" | "error"
-    phase: str = "user"          # "setup" | "file" | "results" | "user" | "system"
-    run_id: int = 0              # which run (1-based)
-    file_path: Optional[str] = None  # associated file, if any
-    raw_only: bool = False       # True = show only in Raw view
-
-
-# Messages matching these patterns are suppressed from Activity view
-_SYSTEM_NOISE_PATTERNS = (
-    "Model list refreshed for backend:",
-)
-
-
-def _classify_log_phase(message: str, current_phase: str) -> tuple:
-    """Classify a log message into (phase, raw_only) based on content.
-
-    Returns a tuple of (phase_str, raw_only_bool).
-    """
-    low = message.lower()
-
-    # System noise — suppress from Activity
-    for pattern in _SYSTEM_NOISE_PATTERNS:
-        if pattern.lower() in low:
-            return "system", True
-
-    # Tracebacks — raw-only (too verbose for Activity view)
-    if low.startswith("traceback (most recent"):
-        return current_phase, True
-
-    # Setup-phase messages
-    if (low.startswith("loading ") or low.startswith("device:") or
-            low.startswith("model loaded") or low.startswith("model already cached") or
-            low.startswith("downloading model") or low.startswith("download complete")):
-        return "setup", False
-
-    # File-phase messages (including recovery sub-events)
-    if (low.startswith("transcribing:") or low.startswith("pre-converted") or
-            low.startswith("output renamed") or low.startswith("done:") or
-            low.startswith("done (after recovery)") or
-            low.startswith("error in ") or low.startswith("retrying:") or
-            low.startswith("detected model corruption") or
-            low.startswith("model cache appears corrupt") or
-            low.startswith("model reloaded") or
-            low.startswith("recovery failed")):
-        return "file", False
-
-    # Results-phase messages
-    if low.startswith("finished.") or low.startswith("cancelled.") or low.startswith("stopped"):
-        return "results", False
-
-    return current_phase, False
 
 
 class TranscriberApp(tk.Tk):
@@ -448,20 +384,10 @@ class TranscriberApp(tk.Tk):
         # GPU / device info
         self.device_info_var = tk.StringVar(value="")
 
-        # Structured log state
-        self._log_entries: List[LogEntry] = []
-        self._log_run_id: int = 0           # incremented each start_transcription
-        self._log_current_phase: str = "user"  # tracks phase context for ambiguous messages
-        self._log_current_file: Optional[str] = None  # file_path of file being transcribed
-        # Activity tree node tracking (populated by the _activity_* handlers)
-        self._activity_setup_node: str = ""
-        self._activity_files_node: str = ""
-        self._activity_file_nodes: Dict[str, str] = {}
-        self._activity_results_node: str = ""
-        self._activity_files_done: int = 0
-        self._activity_files_failed: int = 0
-        self._activity_files_total: int = 0
-        self._activity_log_view: str = "activity"  # "activity" or "raw"
+        # What the run has got through, for the lines that state it.
+        self._run_files_done: int = 0
+        self._run_files_failed: int = 0
+        self._run_files_total: int = 0
 
         self._build_ui()
         self._apply_speed_preset()  # set initial preset description
@@ -1369,12 +1295,11 @@ class TranscriberApp(tk.Tk):
             variant="destructive")
         # NOT packed initially — shown alongside _run_controls when running
 
-        # Tabbed panel: Preview / Log (inside run details, shown on first run)
-        self._detail_notebook = ttk.Notebook(self._run_details_frame)
-        self._detail_notebook.pack(fill="both", expand=True)
+        # The text panel: one panel, holding the transcript.
+        self._text_panel = ttk.Frame(self._run_details_frame, padding=4)
+        self._text_panel.pack(fill="both", expand=True)
 
-        preview_tab = ttk.Frame(self._detail_notebook, padding=4)
-        self._detail_notebook.add(preview_tab, text="Live preview")
+        preview_tab = self._text_panel
         # Preview toolbar with copy button
         preview_toolbar = ttk.Frame(preview_tab)
         preview_toolbar.pack(fill="x", pady=(0, 4))
@@ -1408,92 +1333,6 @@ class TranscriberApp(tk.Tk):
         self.preview_text.configure(yscrollcommand=preview_vsb.set)
         self.preview_text.pack(side="left", fill="both", expand=True)
         preview_vsb.pack(side="right", fill="y")
-
-        log_tab = ttk.Frame(self._detail_notebook, padding=4)
-        self._detail_notebook.add(log_tab, text="Log")
-
-        # --- Log view toggle toolbar ---
-        log_toolbar = ttk.Frame(log_tab)
-        log_toolbar.pack(fill="x", pady=(0, 4))
-        self._log_activity_btn = self._make_button(
-            log_toolbar, text="Activity",
-            command=lambda: self._switch_log_view("activity"))
-        self._log_activity_btn.pack(side="left", padx=(0, 2))
-        self._log_raw_btn = self._make_button(
-            log_toolbar, text="Raw",
-            command=lambda: self._switch_log_view("raw"))
-        self._log_raw_btn.pack(side="left")
-
-        # --- Activity view (structured Treeview) ---
-        self._log_activity_frame = ttk.Frame(log_tab)
-        self._activity_tree = ttk.Treeview(
-            self._log_activity_frame,
-            columns=("wall_time", "timestamp"),
-            show="tree",  # show tree column only (no headings)
-            selectmode="browse",
-        )
-        self._activity_tree.column("#0", width=self._s(520), stretch=True)
-        self._activity_tree.column("wall_time", width=self._s(60), anchor="e", stretch=False)
-        self._activity_tree.column("timestamp", width=self._s(60), anchor="e", stretch=False)
-
-        # Tag styles for activity tree nodes
-        self._activity_tree.tag_configure("group_setup", foreground=C.LOG_GROUP_FG,
-                                          font=(SYSTEM_FONT, _fs(10), "bold"))
-        self._activity_tree.tag_configure("group_files", foreground=C.TEXT_PRIMARY,
-                                          font=(SYSTEM_FONT, _fs(10), "bold"))
-        self._activity_tree.tag_configure("file_ok", foreground=C.STATUS_SUCCESS_FG)
-        self._activity_tree.tag_configure("file_fail", foreground=C.LOG_ERROR_FG)
-        self._activity_tree.tag_configure("file_warn", foreground=C.STATUS_WARNING_FG)
-        self._activity_tree.tag_configure("file_running", foreground=C.STATUS_RUNNING_FG)
-        self._activity_tree.tag_configure("results", foreground=C.LOG_GROUP_FG,
-                                          font=(SYSTEM_FONT, _fs(10), "italic"))
-        self._activity_tree.tag_configure("detail", foreground=C.TEXT_TERTIARY)
-        self._activity_tree.tag_configure("error_detail", foreground=C.LOG_ERROR_FG)
-        self._activity_tree.tag_configure("user_action", foreground=C.TEXT_TERTIARY)
-
-        activity_vsb = ttk.Scrollbar(self._log_activity_frame, orient="vertical",
-                                     command=self._activity_tree.yview)
-        self._activity_tree.configure(yscrollcommand=activity_vsb.set)
-        self._activity_tree.pack(side="left", fill="both", expand=True)
-        activity_vsb.pack(side="right", fill="y")
-
-        # --- Raw view (existing tk.Text) ---
-        self._log_raw_frame = ttk.Frame(log_tab)
-        # Deliberate monospace for the raw log (matches the crash dialog);
-        # the defect was the implicit TkFixedFont fallback and zero padding.
-        self.log_text = tk.Text(
-            self._log_raw_frame, height=14, wrap="word",
-            font=("Consolas" if sys.platform == "win32" else "Menlo", _fs(9)),
-            background=C.BG_ELEVATED, foreground=C.TEXT_PRIMARY,
-            relief="flat", borderwidth=0,
-            highlightthickness=1, highlightbackground=C.BORDER_CARD,
-            highlightcolor=C.BORDER_CARD,
-            padx=self._s(10), pady=self._s(8),
-        )
-        # Color-coded log tags
-        self.log_text.tag_configure("info", foreground=C.TEXT_PRIMARY)
-        self.log_text.tag_configure("warning", foreground=C.STATUS_WARNING_FG)
-        self.log_text.tag_configure("error", foreground=C.LOG_ERROR_FG)
-        log_vsb = ttk.Scrollbar(self._log_raw_frame, orient="vertical",
-                                command=self.log_text.yview)
-        self.log_text.configure(yscrollcommand=log_vsb.set)
-        self.log_text.pack(side="left", fill="both", expand=True)
-        log_vsb.pack(side="right", fill="y")
-
-        # Activity tree context menu
-        self._activity_menu = tk.Menu(self._activity_tree, tearoff=0)
-        self._activity_menu.add_command(label="Expand all",
-                                        command=self._activity_expand_all)
-        self._activity_menu.add_command(label="Collapse all",
-                                        command=self._activity_collapse_all)
-        self._activity_menu.add_separator()
-        self._activity_menu.add_command(label="Copy all to clipboard",
-                                        command=self._activity_copy_all)
-        self._activity_tree.bind("<Button-3>" if sys.platform != "darwin" else "<Button-2>",
-                                 self._activity_show_context_menu)
-
-        # Default to Activity view
-        self._switch_log_view("activity")
 
         self._apply_tooltips()
 
@@ -2116,7 +1955,7 @@ class TranscriberApp(tk.Tk):
                 "Recommended for long batches that run unattended.")
         ToolTip(self._adv_btn, "Open settings: speed, output files,\ntranslation, speakers, troubleshooting")
         ToolTip(self._btn_clear,
-                "Clear the file list and reset this session's\nactivity log and statistics")
+                "Clear the file list and this session's statistics")
         ToolTip(self.start_button, "Start transcription  (Ctrl+Enter)")
         ToolTip(self.pause_button, "Pause at the next safe point")
         ToolTip(self.resume_button, "Resume transcription")
@@ -3362,7 +3201,7 @@ class TranscriberApp(tk.Tk):
         """Put the running file's card back above the transcript."""
         if not self._run_card_edge.winfo_manager():
             self._run_card_edge.pack(fill="x", pady=(0, self._s(8)),
-                                     before=self._detail_notebook)
+                                     before=self._text_panel)
 
     def _pane_position(self, before) -> dict:
         """Pack *before* that widget when it is on screen, else at the end."""
@@ -4132,7 +3971,7 @@ class TranscriberApp(tk.Tk):
                 banner_text += f" ({wall_str})"
             self._update_banner("error", banner_text)
             # First line only: the message may carry a full traceback (already
-            # in the raw log), which must not be pushed into an OS notification.
+            # in the log file), which must not be pushed into an OS notification.
             self._notify_completion(message.split("\n", 1)[0].strip() or "Run failed.")
             self._apply_panel_ratio(0.50)
         else:  # idle
@@ -5264,9 +5103,8 @@ class TranscriberApp(tk.Tk):
         if self._run_active():
             self.log("Cannot add files while transcription is running.")
             self.bell()
-            # The activity log is not the visible tab during a run, so the log
-            # line alone was invisible; the self-test refuses with a modal for
-            # the same situation.
+            # The log line goes to a file nobody is watching, so the
+            # refusal has to be said on screen, as the self-test says its own.
             self._notify_run_busy("files can't be added.", defer=True)
             return None
         was_empty = len(self.file_paths) == 0
@@ -5525,16 +5363,15 @@ class TranscriberApp(tk.Tk):
         # but guard against programmatic calls.
         if self._run_active():
             return
-        # Clearing is a full session reset (queue + activity log + stats), which
-        # is broader than the button label implies — confirm when run history
-        # would be lost. Not gated on _log_entries: adding files already logs,
-        # so that would make the confirm fire on every click.
+        # Clearing is a full session reset (queue + stats), which is broader
+        # than the button label implies — confirm when the record of what ran
+        # would be lost.
         counts = self._count_by_status()
         if (self._session_run_count > 0 or counts[DONE] > 0
                 or counts[FAILED] > 0 or counts[CANCELLED] > 0):
             if not messagebox.askyesno(
                     "Clear session",
-                    "Clear the file list and this session's activity log and statistics?",
+                    "Clear the file list and this session's statistics?",
                     parent=self):
                 return
         self._queue.clear()
@@ -5550,12 +5387,6 @@ class TranscriberApp(tk.Tk):
         self._session_done_count = 0
         self._session_failed_count = 0
         self._session_run_count = 0
-        # Clear structured log
-        self._log_entries.clear()
-        self._log_run_id = 0
-        if hasattr(self, "_activity_tree"):
-            self._activity_tree.delete(*self._activity_tree.get_children())
-        self.log_text.delete("1.0", "end")
         # Revert the right pane to the onboarding idle panel — the run details
         # describe a session that no longer exists. Leave the recording
         # panel alone if it is the one currently shown.
@@ -5566,7 +5397,7 @@ class TranscriberApp(tk.Tk):
         self.update_overall_summary()
         self._update_contextual_banner()
         self._update_queue_button_state()
-        self.log("Cleared the session: file list, activity log and statistics.")
+        self.log("Cleared the session: file list and statistics.")
 
     def update_overall_summary(self, done: int = -1, failed: int = -1, running: int = -1) -> None:
         total = len(self.file_paths)
@@ -5880,22 +5711,9 @@ class TranscriberApp(tk.Tk):
             self._current_file_path = None
             self._refresh_breathing_lines()
             self._reset_preview()
-            # Auto-switch to preview tab when transcription starts
-            self._detail_notebook.select(0)
-            # Structured log: new run
-            self._log_run_id += 1
-            self._log_current_phase = "setup"
-            self._log_current_file = None
-            self._activity_files_done = 0
-            self._activity_files_failed = 0
-            self._activity_files_total = queued_count
-            self._activity_setup_node = ""
-            self._activity_files_node = ""
-            self._activity_file_nodes = {}
-            self._activity_results_node = ""
-            # Create activity tree groups for this run
-            if hasattr(self, "_activity_tree"):
-                self._activity_begin_run(queued_count)
+            self._run_files_done = 0
+            self._run_files_failed = 0
+            self._run_files_total = queued_count
             # Log run info for multi-run sessions
             run_num = self._session_run_count + 1
             lang = self.language_var.get()
@@ -6424,9 +6242,9 @@ class TranscriberApp(tk.Tk):
     def _compose_batch_identity(self) -> str:
         """Return text for the batch card identity label."""
         phase = self.current_phase_var.get()
-        done = self._activity_files_done
-        failed = self._activity_files_failed
-        total = self._activity_files_total
+        done = self._run_files_done
+        failed = self._run_files_failed
+        total = self._run_files_total
         audio_str = format_hms(self._batch_audio_done) if self._batch_audio_done > 0 else ""
 
         if phase in ("Finished", "Cancelled", "Stopped", "Failed"):
@@ -6464,7 +6282,7 @@ class TranscriberApp(tk.Tk):
             if speed and speed > 0:
                 parts.append(f"{speed:.1f}x speed")
             color = self.CLR_SUCCESS_FG if phase == "Finished" else self.CLR_ERROR_FG
-            if self._activity_files_failed > 0 and phase == "Finished":
+            if self._run_files_failed > 0 and phase == "Finished":
                 color = self.CLR_ERROR_FG
             return (" \u00b7 ".join(parts), color)
         if phase in ("Cancelled", "Stopped"):
@@ -6529,9 +6347,9 @@ class TranscriberApp(tk.Tk):
         Field order: files, audio, real time, speed. Consistent with
         file tooltip (context first, time, speed).
         """
-        done = self._activity_files_done
-        failed = self._activity_files_failed
-        total = self._activity_files_total
+        done = self._run_files_done
+        failed = self._run_files_failed
+        total = self._run_files_total
         lines = []
 
         phase = self.current_phase_var.get()
@@ -6792,9 +6610,6 @@ class TranscriberApp(tk.Tk):
             self._ensure_determinate_progress()
             path_str = payload["path"]
             self._current_file_path = path_str
-            self._log_current_file = path_str
-            self._log_current_phase = "file"
-            self._activity_on_file_started(path_str, payload["name"])
             self._file_wall_starts[path_str] = time.time()
             self._file_paused_starts[path_str] = self._paused_now()
             self._queue.mark_started(path_str)
@@ -6851,8 +6666,7 @@ class TranscriberApp(tk.Tk):
         elif kind == "file_finished":
             path_str = payload["path"]
             self._last_finished_file_path = path_str
-            self._activity_on_file_finished(path_str)
-            self._log_current_file = None
+            self._run_files_done += 1
             # The transcripts this file produced, so its row can show them.
             self.file_outputs[path_str] = list(payload.get("outputs") or [])
             self.set_tree_row(path_str, status=DONE)
@@ -6870,9 +6684,7 @@ class TranscriberApp(tk.Tk):
                 self._update_batch_eta()
         elif kind == "file_failed":
             path_str = payload["path"]
-            self._activity_on_file_failed(path_str, payload.get("error_message", ""),
-                                          status=payload.get("status", FAILED))
-            self._log_current_file = None
+            self._run_files_failed += 1
             error_msg = payload.get("error_message", "")
             if error_msg:
                 self.file_errors[path_str] = error_msg
@@ -6893,8 +6705,6 @@ class TranscriberApp(tk.Tk):
                 self._update_banner("running", "Resumed")
                 self._refresh_breathing_lines()
         elif kind == "done":
-            self._log_current_phase = "results"
-            self._log_current_file = None
             self._ensure_determinate_progress()
             # Restore the status-bar device line in case a download_progress
             # overwrote it and the run ended before download_done (e.g. a
@@ -6943,15 +6753,7 @@ class TranscriberApp(tk.Tk):
                                   wall_seconds=wall_seconds,
                                   cancelled=payload.get("cancelled", False),
                                   stopped=payload.get("stopped", False))
-            # Activity tree: results node (summary already in the tree label)
-            self._activity_on_results(
-                wall_seconds, done_n, failed_n,
-                cancelled=payload.get("cancelled", False),
-                stopped=payload.get("stopped", False))
-            # Log completion to raw view only (activity tree already has the Results summary)
-            self.log(msg, phase="results", raw_only=True)
-            # Reset phase context so subsequent user actions don't nest under Results
-            self._log_current_phase = "user"
+            self.log(msg)
         elif kind == "failed":
             self._ensure_determinate_progress()
             self._stop_elapsed_ticker()
@@ -6970,9 +6772,6 @@ class TranscriberApp(tk.Tk):
             self._apply_app_state("failed",
                                   message=f"Transcription failed: {payload['message']}",
                                   wall_seconds=wall_seconds)
-            # Auto-switch to log tab on fatal failure, show raw view for traceback
-            self._detail_notebook.select(1)
-            self._switch_log_view("raw")
             self.log(f"Transcription failed: {payload['message']}")
         elif kind == "fatal_error":
             # The worker thread crashed with an unhandled exception. Without this
@@ -6993,8 +6792,6 @@ class TranscriberApp(tk.Tk):
             self._detect_device_info()
             msg = payload.get("message", "Unexpected internal error.")
             self._apply_app_state("failed", message=msg, wall_seconds=wall_seconds)
-            self._detail_notebook.select(1)
-            self._switch_log_view("raw")
             self.log(f"Fatal error: {msg}")
 
         # --- Recording events ---
@@ -7110,407 +6907,21 @@ class TranscriberApp(tk.Tk):
                 f"{p}",
                 parent=self)
 
-    def _record_log(self, message: str, level: str = "info",
-                    phase: Optional[str] = None, file_path: Optional[str] = None,
-                    raw_only: bool = False) -> LogEntry:
-        """Create a LogEntry and append it to the structured log.
+    def log(self, message: str, level: str = "info") -> None:
+        """Write one line of the run's account of itself to the log file.
 
-        If phase is None, auto-classify from message content.
-        Returns the created entry.
+        The level reads only the head of the message — the text before the
+        first colon, quoted spans removed. Worker templates put file names
+        after a colon ("Transcribing: <name>"), and a file whose name happens
+        to contain "error" or "failed" must not be reported as one.
         """
-        now = time.time()
-        time_str = time.strftime("%H:%M:%S")
-
-        # Auto-detect level from content if not explicitly set. Match only the
-        # message head (text before the first colon, quoted spans removed):
-        # worker templates put filenames after a colon ("Transcribing: <name>"),
-        # and a filename that happens to contain "error"/"failed" must not turn
-        # the line red or force-expand its activity node.
         if level == "info":
             head = re.sub(r"'[^']*'", "", message).split(":", 1)[0].lower()
             if "error" in head or "failed" in head or "traceback" in head:
                 level = "error"
             elif "warning" in head or "warn" in head:
                 level = "warning"
-
-        # Auto-classify phase if not provided
-        if phase is None:
-            phase, auto_raw = _classify_log_phase(message, self._log_current_phase)
-            if auto_raw:
-                raw_only = True
-
-        entry = LogEntry(
-            timestamp=now,
-            time_str=time_str,
-            message=message.rstrip(),
-            level=level,
-            phase=phase,
-            run_id=self._log_run_id,
-            file_path=file_path or self._log_current_file,
-            raw_only=raw_only,
-        )
-        self._log_entries.append(entry)
-
-        # Update activity tree (if widget exists and entry is visible)
-        if hasattr(self, "_activity_tree") and not raw_only:
-            self._activity_insert(entry)
-
-        return entry
-
-    def log(self, message: str, level: str = "info",
-            phase: Optional[str] = None, file_path: Optional[str] = None,
-            raw_only: bool = False) -> None:
-        """Write a message to both the raw log text and the structured log."""
-        entry = self._record_log(message, level=level, phase=phase,
-                                 file_path=file_path, raw_only=raw_only)
-        # Always write to raw log
-        self.log_text.insert("end", f"[{entry.time_str}] {entry.message}\n", entry.level)
-        self.log_text.see("end")
-
-    # --- Log view switching ---
-
-    def _switch_log_view(self, view: str) -> None:
-        """Toggle between 'activity' (structured) and 'raw' (flat text) log views."""
-        self._activity_log_view = view
-        if view == "activity":
-            self._log_raw_frame.pack_forget()
-            self._log_activity_frame.pack(fill="both", expand=True)
-            # Visual toggle state
-            self._log_activity_btn.configure(state="disabled")
-            self._log_raw_btn.configure(state="normal")
-        else:
-            self._log_activity_frame.pack_forget()
-            self._log_raw_frame.pack(fill="both", expand=True)
-            self._log_raw_btn.configure(state="disabled")
-            self._log_activity_btn.configure(state="normal")
-
-    # --- Activity tree management ---
-
-    def _activity_begin_run(self, file_count: int) -> None:
-        """Create the Setup and Files group nodes for a new transcription run."""
-        tree = self._activity_tree
-        run_label = f"Run {self._log_run_id}" if self._log_run_id > 1 else ""
-
-        # Setup group (collapsed by default)
-        setup_text = "Setup" + (f" ({run_label})" if run_label else "")
-        self._activity_setup_node = tree.insert(
-            "", "end", text=setup_text,
-            values=("", ""),
-            tags=("group_setup",), open=False)
-
-        # Files group (expanded)
-        files_text = f"Files \u2014 0/{file_count}"
-        self._activity_files_node = tree.insert(
-            "", "end", text=files_text,
-            values=("", ""),
-            tags=("group_files",), open=True)
-
-    def _activity_insert(self, entry: LogEntry) -> None:
-        """Insert a LogEntry into the activity tree at the appropriate location."""
-        tree = self._activity_tree
-        if not tree.winfo_exists():
-            return
-
-        msg = entry.message
-        ts = entry.time_str
-
-        if entry.phase == "setup":
-            # Nest under Setup group
-            if self._activity_setup_node:
-                # Shorten model paths for display
-                display_msg = self._shorten_log_message(msg)
-                tree.insert(self._activity_setup_node, "end",
-                            text=f"  {display_msg}",
-                            values=("", ts),
-                            tags=("detail",))
-                # Update Setup summary from key messages
-                self._activity_update_setup_summary(msg)
-            return
-
-        if entry.phase == "file":
-            # If this is a "Transcribing:" message, the file node was already
-            # created by _activity_on_file_started. Nest detail under it.
-            if entry.file_path and entry.file_path in self._activity_file_nodes:
-                display_msg = self._shorten_log_message(msg)
-                tag = "error_detail" if entry.level == "error" else "detail"
-                tree.insert(self._activity_file_nodes[entry.file_path], "end",
-                            text=f"  {display_msg}",
-                            values=("", ts),
-                            tags=(tag,))
-                # Auto-expand file node on error
-                if entry.level == "error":
-                    tree.item(self._activity_file_nodes[entry.file_path], open=True)
-            return
-
-        if entry.phase == "results":
-            # Create or update results node
-            if not self._activity_results_node:
-                self._activity_results_node = tree.insert(
-                    "", "end", text=msg,
-                    values=("", ts),
-                    tags=("results",))
-            else:
-                # Append additional result lines (e.g., stats)
-                tree.insert(self._activity_results_node, "end",
-                            text=f"  {msg}",
-                            values=("", ts),
-                            tags=("detail",))
-            tree.see(self._activity_results_node)
-            return
-
-        if entry.phase == "user":
-            # Standalone user action (Added files, Pause, etc.)
-            tree.insert("", "end",
-                        text=msg,
-                        values=("", ts),
-                        tags=("user_action",))
-            return
-
-    @staticmethod
-    def _activity_file_label(marker: str, name: str) -> str:
-        """Render a file node's text.
-
-        The one place the activity tree gives a name its bidi base, so every
-        status shares one definition.
-        """
-        return f"  {marker} {bidi_name(name)}"
-
-    def _activity_on_file_started(self, path_str: str, name: str) -> None:
-        """Create a file node in the activity tree when a file starts processing."""
-        if not hasattr(self, "_activity_tree") or not self._activity_files_node:
-            return
-        tree = self._activity_tree
-
-        # Auto-collapse older file nodes (keep last 5 expanded)
-        visible_file_nodes = list(self._activity_file_nodes.values())
-        if len(visible_file_nodes) >= 5:
-            for old_node in visible_file_nodes[:-4]:
-                try:
-                    tree.item(old_node, open=False)
-                except tk.TclError:
-                    pass
-
-        node_id = tree.insert(
-            self._activity_files_node, "end",
-            text=self._activity_file_label("\u2022", name),
-            values=("…", ""),
-            tags=("file_running",), open=False)
-        self._activity_file_nodes[path_str] = node_id
-        tree.see(node_id)
-
-    def _activity_on_file_finished(self, path_str: str) -> None:
-        """Update a file node to show success with wall time."""
-        if path_str not in self._activity_file_nodes:
-            return
-        tree = self._activity_tree
-        node_id = self._activity_file_nodes[path_str]
-        name = Path(path_str).name
-        file_wall = self._file_elapsed(path_str)
-        wall_str = format_hms(file_wall) if file_wall > 0 else "Done"
-
-        tree.item(node_id, text=self._activity_file_label("\u2713", name),
-                  values=(wall_str, ""),
-                  tags=("file_ok",))
-
-        self._activity_files_done += 1
-        self._activity_update_files_summary()
-
-    def _activity_on_file_failed(self, path_str: str, error_msg: str,
-                                status: str = FAILED) -> None:
-        """Update a file node to show failure/cancellation and expand on error."""
-        if path_str not in self._activity_file_nodes:
-            return
-        tree = self._activity_tree
-        node_id = self._activity_file_nodes[path_str]
-        name = Path(path_str).name
-
-        if status == CANCELLED:
-            # Cancelled files get a neutral dash, not a failure X
-            tree.item(node_id, text=self._activity_file_label("\u2014", name),
-                      values=("\u2014", ""),
-                      tags=("user_action",))
-        else:
-            # Show first line of error
-            first_line = ""
-            if error_msg:
-                first_line = shorten(error_msg.split("\n")[0], 80)
-            tree.item(node_id, text=self._activity_file_label("\u2717", name),
-                      values=("", ""),
-                      tags=("file_fail",))
-            if first_line:
-                tree.insert(node_id, "end",
-                            text=f"    {first_line}",
-                            values=("", ""),
-                            tags=("error_detail",))
-                tree.item(node_id, open=True)
-
-        self._activity_files_failed += 1
-        self._activity_update_files_summary()
-
-    def _activity_update_files_summary(self) -> None:
-        """Update the 'Files' group node summary text."""
-        if not self._activity_files_node:
-            return
-        done = self._activity_files_done
-        failed = self._activity_files_failed
-        total = self._activity_files_total
-        parts = []
-        if done > 0:
-            parts.append(f"{done} done")
-        if failed > 0:
-            parts.append(f"{failed} failed")
-        in_progress = total - done - failed
-        if in_progress > 0 and (done > 0 or failed > 0):
-            parts.append(f"{in_progress} queued")
-        summary = ", ".join(parts) if parts else f"0/{total}"
-        if not parts:
-            summary = f"0/{total}"
-        else:
-            summary = f"{done + failed}/{total} \u2014 " + ", ".join(parts)
-        self._activity_tree.item(self._activity_files_node,
-                                 text=f"Files \u2014 {summary}")
-
-    def _activity_update_setup_summary(self, msg: str) -> None:
-        """Update the Setup group summary from model load messages."""
-        if not self._activity_setup_node:
-            return
-        low = msg.lower()
-        # Extract model + device info for summary
-        if low.startswith("model loaded on device:"):
-            device = msg.split(":", 1)[1].strip()
-            # Try to get model name from earlier entries
-            model_name = ""
-            for e in reversed(self._log_entries):
-                if e.run_id == self._log_run_id and e.phase == "setup":
-                    if "loading faster-whisper" in e.message.lower():
-                        # Extract short model name
-                        model_name = self._shorten_model_name(e.message)
-                        break
-                    elif "loading openai-whisper" in e.message.lower():
-                        model_name = e.message.split(":", 1)[1].strip() if ":" in e.message else ""
-                        break
-            summary = f"Setup \u2014 {model_name} \u00b7 {device}" if model_name else f"Setup \u2014 {device}"
-            self._activity_tree.item(self._activity_setup_node, text=summary)
-
-    def _activity_on_results(self, wall_seconds: float, done_n: int, failed_n: int,
-                             cancelled: bool = False, stopped: bool = False) -> None:
-        """Create the Results node at the end of a run."""
-        if not hasattr(self, "_activity_tree"):
-            return
-        tree = self._activity_tree
-
-        if cancelled:
-            label = f"Results \u2014 Cancelled ({done_n} done, {failed_n} failed)"
-        elif stopped:
-            label = f"Results \u2014 Stopped ({done_n} done, {failed_n} failed)"
-        else:
-            # Build a short summary for the tree label
-            parts = [f"{done_n} done"]
-            if failed_n > 0:
-                parts.append(f"{failed_n} failed")
-            if wall_seconds > 0:
-                parts.append(f"{format_hms(wall_seconds)} real time")
-                speed = self._batch_audio_done / wall_seconds if self._batch_audio_done > 0 else 0
-                if speed > 0:
-                    parts.append(f"{speed:.1f}x speed")
-            summary = " \u00b7 ".join(parts)
-            label = f"Results \u2014 {summary}"
-
-        self._activity_results_node = tree.insert(
-            "", "end", text=label,
-            values=(format_hms(wall_seconds) if wall_seconds > 0 else "", time.strftime("%H:%M:%S")),
-            tags=("results",))
-        tree.see(self._activity_results_node)
-
-    @staticmethod
-    def _shorten_model_name(msg: str) -> str:
-        """Extract a short model name from a 'Loading ...' log message."""
-        # "Loading faster-whisper model: C:\Users\...\models--Systran--faster-distil-whisper-large-v3\..."
-        # or "Loading faster-whisper model: Systran/faster-distil-whisper-large-v3"
-        if ":" not in msg:
-            return ""
-        spec = msg.split(":", 1)[1].strip()
-        # Hub IDs are short: "org/name" (1 slash, not absolute, no backslash)
-        if spec.count("/") == 1 and not Path(spec).is_absolute() and "\\" not in spec and len(spec) < 80:
-            return spec
-        # Long path — extract the model directory name
-        if len(spec) > 60 or os.sep in spec or "\\" in spec:
-            p = Path(spec)
-            for part in p.parts:
-                if part.startswith("models--"):
-                    return part.replace("models--", "").replace("--", "/", 1)
-            return p.name
-        return spec
-
-    @staticmethod
-    def _shorten_log_message(msg: str) -> str:
-        """Shorten filesystem paths in a log message for display."""
-        # Replace any path-like string (>40 chars with path separators) with filename
-        # Common patterns: "Transcribing: C:\long\path\file.wav" -> "Transcribing: file.wav"
-        #                  "Loading faster-whisper model: C:\long\..." -> "Loading model: distil-large-v3"
-        if ":" in msg:
-            prefix, rest = msg.split(":", 1)
-            rest = rest.strip()
-            # Only shorten if it looks like an actual filesystem path (long, with separators)
-            # Hub IDs like "Systran/name" are short and should NOT be shortened
-            is_long_path = len(rest) > 40 and (
-                ("\\" in rest and rest.count("\\") > 1)
-                or ("/" in rest and rest.count("/") > 1)
-            )
-            if is_long_path:
-                p = Path(rest)
-                # For model paths, try to extract friendly name
-                if "models--" in rest:
-                    for part in p.parts:
-                        if part.startswith("models--"):
-                            short = part.replace("models--", "").replace("--", "/", 1)
-                            return f"{prefix}: {short}"
-                return f"{prefix}: {bidi_name(p.name)}"
-        return msg
-
-    def _activity_show_context_menu(self, event) -> None:
-        """Show the activity tree context menu."""
-        try:
-            self._activity_menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            self._activity_menu.grab_release()
-
-    def _activity_expand_all(self) -> None:
-        """Expand all nodes in the activity tree."""
-        for item in self._activity_tree.get_children():
-            self._activity_tree.item(item, open=True)
-            for child in self._activity_tree.get_children(item):
-                self._activity_tree.item(child, open=True)
-
-    def _activity_collapse_all(self) -> None:
-        """Collapse all nodes in the activity tree."""
-        for item in self._activity_tree.get_children():
-            self._activity_tree.item(item, open=False)
-            for child in self._activity_tree.get_children(item):
-                self._activity_tree.item(child, open=False)
-
-    def _activity_copy_all(self) -> None:
-        """Copy the entire activity tree content to clipboard as indented text."""
-        lines = []
-        def _walk(node, depth=0):
-            text = self._activity_tree.item(node, "text").strip()
-            vals = self._activity_tree.item(node, "values")
-            wall = vals[0] if vals and vals[0] else ""
-            ts = vals[1] if vals and len(vals) > 1 and vals[1] else ""
-            indent = "  " * depth
-            parts = [f"{indent}{text}"]
-            if wall:
-                parts.append(f"  {wall}")
-            if ts:
-                parts.append(f"  [{ts}]")
-            lines.append("".join(parts))
-            for child in self._activity_tree.get_children(node):
-                _walk(child, depth + 1)
-        for top in self._activity_tree.get_children():
-            _walk(top)
-        if lines:
-            self.clipboard_clear()
-            self.clipboard_append("\n".join(lines))
+        getattr(logger, level, logger.info)("%s", message.rstrip())
 
     def _show_about_dialog(self) -> None:
         """Show a simple About dialog with app name, version, and author."""
