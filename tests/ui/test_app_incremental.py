@@ -645,17 +645,6 @@ class TestRemoveSuperseded:
 # Re-picking a model whose label stopped existing
 # ---------------------------------------------------------------------------
 
-class _FakeCombo:
-    def __init__(self):
-        self.values = {}
-
-    def __setitem__(self, key, value):
-        self.values[key] = value
-
-    def __getitem__(self, key):
-        return self.values[key]
-
-
 class _RefreshHost:
     """The subset of TranscriberApp that refresh_models reads."""
 
@@ -663,7 +652,7 @@ class _RefreshHost:
         self.language_var = _FakeVar(language)
         self.backend_var = _FakeVar(backend)
         self.model_var = _FakeVar(selected)
-        self.model_combo = _FakeCombo()
+        self.model_labels = []
         self.model_map = {}
         self.config_data = {}
 
@@ -696,7 +685,7 @@ class TestRefreshModelsReselection:
         """
         host = _RefreshHost()
         self._refresh(host, [_OLD_LOCAL, _TURBO_LOCAL])
-        assert host.model_combo["values"][0] == _OLD_LOCAL_LABEL
+        assert host.model_labels[0] == _OLD_LOCAL_LABEL
 
     def test_a_finished_download_keeps_the_recommended_model(self):
         """The selection held a "[hub]" label; the download makes it "[local]".
@@ -728,7 +717,7 @@ class TestRefreshModelsReselection:
     def test_a_language_with_no_recommendation_falls_back_to_the_first(self):
         host = _RefreshHost(language="fr", selected="gone")
         picked = self._refresh(host, [_OLD_LOCAL, _TURBO_LOCAL])
-        assert picked == host.model_combo["values"][0]
+        assert picked == host.model_labels[0]
 
 
 # A cached copy of a curated multilingual model, as detection reports it.

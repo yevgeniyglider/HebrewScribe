@@ -88,6 +88,29 @@ class TestTheTextPanelHasNoTabs(unittest.TestCase):
         self.assertTrue(hasattr(TranscriberApp, "_show_file_error"))
 
 
+class TestTheWindowFoot(unittest.TestCase):
+    """A thin row under everything: the way into the settings on the left,
+    what this is and which version on the right."""
+
+    def setUp(self):
+        self.attrs = _self_attributes()
+
+    def test_the_foot_offers_every_setting(self):
+        self.assertIn("_all_settings_link", self.attrs)
+
+    def test_the_foot_names_the_app_and_its_version(self):
+        self.assertIn("_version_link", self.attrs)
+
+    def test_keep_awake_is_a_setting_now(self):
+        """It moves into the dialog rather than going away."""
+        self.assertIn("_keep_awake_check", self.attrs)
+        self.assertIn("prevent_sleep_var", self.attrs)
+
+    def test_the_device_line_is_still_written(self):
+        self.assertIn("device_info_var", self.attrs)
+        self.assertTrue(hasattr(TranscriberApp, "_detect_device_info"))
+
+
 class _LogHarness:
     """The app, reduced to the one method that narrates a run."""
 

@@ -285,6 +285,11 @@ class TranscriberApp(tk.Tk):
         if _saved_lang not in LANGUAGE_OPTIONS:
             _saved_lang = "he"
         self.language_var = tk.StringVar(value=_saved_lang)
+        # The same language by its display name. One route sets the language
+        # — the plan card's chip — and it goes through here, so the name and
+        # the code cannot drift apart.
+        self._lang_display_var = tk.StringVar(
+            value=LANGUAGE_DISPLAY.get(_saved_lang, _saved_lang))
         self.task_var = tk.StringVar(value=self.config_data.get("last_task", "transcribe"))
         self.device_var = tk.StringVar(value=self.config_data.get("last_device", "auto"))
         self.compute_type_var = tk.StringVar(value=self.config_data.get("last_compute_type", "auto"))
@@ -653,129 +658,37 @@ class TranscriberApp(tk.Tk):
             btn.configure(state="disabled", background=colors["disabled_bg"],
                          foreground=colors["disabled_fg"])
 
+    def _foot_link(self, parent, text: str, command, side: str) -> tk.Label:
+        """One of the two quiet links along the foot of the window."""
+        link = ttk.Label(parent, text=text, font=self.FONT_SMALL,
+                         foreground=C.TEXT_TERTIARY, cursor="hand2")
+        link.pack(side=side)
+        link.bind("<Button-1>", lambda _e: command())
+        link.bind("<Enter>",
+                  lambda _e: link.configure(foreground=C.ACCENT))
+        link.bind("<Leave>",
+                  lambda _e: link.configure(foreground=C.TEXT_TERTIARY))
+        return link
+
     def _build_ui(self) -> None:
-        # === STATUS BAR: thin bar at the very bottom ===
-        status_border = ttk.Frame(self)
-        status_border.pack(side="bottom", fill="x")
-        ttk.Separator(status_border, orient="horizontal").pack(fill="x")
-        self._status_bar = ttk.Frame(status_border, padding=(10, 4))
-        self._status_bar.pack(fill="x")
-        # RIGHT: About — always rightmost, packed first to claim the edge
-        about_label = ttk.Label(self._status_bar, text="About", font=self.FONT_LABEL,
-                                foreground=C.TEXT_TERTIARY, cursor="hand2")
-        about_label.pack(side="right")
-        about_label.bind("<Button-1>", lambda e: self._show_about_dialog())
-        about_label.bind("<Enter>", lambda e: about_label.configure(foreground=C.ACCENT))
-        about_label.bind("<Leave>", lambda e: about_label.configure(foreground=C.TEXT_TERTIARY))
-        # LEFT: device info, readiness issues, file count — all left-anchored
-        self._statusbar_left = ttk.Label(self._status_bar, textvariable=self.device_info_var,
-                                          font=self.FONT_LABEL, foreground=C.TEXT_SECONDARY)
-        self._statusbar_left.pack(side="left")
-        # Neutral by default: pre-flight hints ("No audio files added") are
-        # not errors; _check_readiness switches to error red only for
-        # genuinely invalid input.
-        self.readiness_label = ttk.Label(self._status_bar, textvariable=self.readiness_var,
-                                          foreground=C.TEXT_TERTIARY, font=self.FONT_LABEL)
-        self.readiness_label.pack(side="left", padx=(16, 0))
-        self._statusbar_right = ttk.Label(self._status_bar, text="",
-                                           font=self.FONT_LABEL, foreground=C.TEXT_SECONDARY)
-        self._statusbar_right.pack(side="left", padx=(16, 0))
+        # === THE FOOT: every setting on the left, what this is on the right
+        from hebrewscribe import __version__
+        foot = ttk.Frame(self, padding=(16, 7, 16, 9))
+        foot.pack(side="bottom", fill="x")
+        self._all_settings_link = self._foot_link(
+            foot, "All settings", self._open_advanced_dialog, "left")
+        self._version_link = self._foot_link(
+            foot, f"{APP_TITLE} {__version__}", self._show_about_dialog,
+            "right")
 
         # === MAIN CONTENT ===
         self._root_frame = ttk.Frame(self, padding=(16, 12, 16, 0))
         self._root_frame.pack(fill="both", expand=True)
         root = self._root_frame
 
-        # --- Footer: settings bar pinned to the bottom of the content area ---
-        # Packed first (side="bottom") so the PanedWindow can expand to fill
-        # everything above it.  Settings are secondary to the queue/run panels.
-        self._footer_frame = ttk.Frame(root)
-        self._footer_frame.pack(side="bottom", fill="x")
-
         # --- Header: banner only (state indicator, shown during transcription) ---
         self._header_frame = ttk.Frame(root)
         self._header_frame.pack(fill="x")
-
-        # --- Settings: single compact bar, lives inside the footer ---
-        self._settings_container = ttk.Frame(self._footer_frame)
-        self._settings_container.pack(fill="x")
-
-        _CARD_BG = C.BG_CARD
-        self._CARD_BG = _CARD_BG
-        settings_card = tk.Frame(self._settings_container, background=_CARD_BG,
-                                 highlightbackground=C.BORDER_CARD, highlightthickness=1)
-        settings_card.pack(fill="x", pady=(6, 0))
-        settings_inner = tk.Frame(settings_card, background=_CARD_BG, padx=4, pady=8)
-        settings_inner.pack(fill="x")
-
-        # Single row: Language | model info | Output folder + Browse | Advanced
-        settings_row = tk.Frame(settings_inner, background=_CARD_BG)
-        settings_row.pack(fill="x")
-
-        # -- Language --
-        tk.Label(settings_row, text="Language", font=self.FONT_LABEL,
-                 background=_CARD_BG, foreground=C.TEXT_PRIMARY).grid(row=0, column=0, sticky="w", padx=(0, 6))
-        self._lang_display_var = tk.StringVar(
-            value=LANGUAGE_DISPLAY.get(self.language_var.get(), self.language_var.get()))
-        lang_display_values = [LANGUAGE_DISPLAY.get(c, c) for c in LANGUAGE_OPTIONS]
-        self.language_combo = ttk.Combobox(
-            settings_row, textvariable=self._lang_display_var, state="readonly",
-            values=lang_display_values, width=14)
-        # ipady lifts entry/combobox to the icon buttons' ~35px height so the
-        # options row sits on a single control height.
-        self.language_combo.grid(row=0, column=1, sticky="w", ipady=self._s(4))
-        self.language_combo.bind("<<ComboboxSelected>>", lambda e: self._on_language_display_changed())
-
-        # The model follows from the language, so this is a static line and not
-        # a picker: the model stays an implementation detail. It is named here
-        # rather than only in a tooltip because a first-use download runs to
-        # gigabytes, which the user is entitled to see before starting a run.
-        self._model_info_var = tk.StringVar(value="")
-        tk.Label(settings_row, textvariable=self._model_info_var,
-                 font=self.FONT_SMALL, background=_CARD_BG,
-                 foreground=C.TEXT_TERTIARY, anchor="w").grid(
-            row=1, column=0, columnspan=2, sticky="w", pady=(2, 0))
-        self.model_var.trace_add("write", lambda *_: self._update_model_info_line())
-
-        # -- Separator --
-        sep = tk.Frame(settings_row, background=C.BORDER_SEPARATOR, width=1, height=20)
-        sep.grid(row=0, column=2, padx=(12, 12), sticky="ns")
-
-        # -- Output folder --
-        tk.Label(settings_row, text="Output", font=self.FONT_LABEL,
-                 background=_CARD_BG, foreground=C.TEXT_PRIMARY).grid(row=0, column=3, sticky="w", padx=(0, 6))
-        ttk.Entry(settings_row, textvariable=self.output_dir_var).grid(row=0, column=4, sticky="we", ipady=self._s(4))
-        self._browse_btn = self._make_button(settings_row, text="Browse", command=self.choose_output_dir, icon_name="browse")
-        self._browse_btn.grid(row=0, column=5, padx=(6, 0))
-
-        # -- Identify speakers (only when the diarization engine is present) --
-        if _HAS_PYANNOTE:
-            self.diarize_check = ttk.Checkbutton(
-                settings_row, text="Identify speakers",
-                variable=self.diarize_var,
-            )
-            self.diarize_check.grid(row=0, column=6, padx=(12, 0))
-        else:
-            self.diarize_check = None
-
-        # -- Keep awake --
-        self._keep_awake_check = ttk.Checkbutton(
-            settings_row, text="Keep awake",
-            variable=self.prevent_sleep_var,
-        )
-        self._keep_awake_check.grid(row=0, column=7, padx=(12, 0))
-
-        # -- Advanced gear --
-        self._adv_btn = self._make_button(settings_row, text="Settings\u2026", command=self._open_advanced_dialog, icon_name="gear")
-        self._adv_btn.grid(row=0, column=8, padx=(12, 0))
-
-        # Output entry stretches to fill available space
-        settings_row.columnconfigure(4, weight=1)
-
-        # Hidden combobox keeps model_combo["values"] in sync for any code reading it
-        self.model_combo = ttk.Combobox(settings_inner, textvariable=self.model_var, state="readonly")
-        # cfg_frame alias kept for compatibility with any code referencing it
-        self.cfg_frame = settings_inner
 
         # --- Settings dialog (hidden at startup) ---
         self._build_advanced_dialog()
@@ -1516,21 +1429,6 @@ class TranscriberApp(tk.Tk):
                 audio += "+"
         return presenter.plan_subtitle(len(self.file_paths), audio)
 
-    def _update_model_info_line(self) -> None:
-        """Keep the main-window model line in step with the resolved model."""
-        if not hasattr(self, "_model_info_var"):
-            return
-        label = self.model_var.get()
-        if not label:
-            self._model_info_var.set("Model: none available for this language")
-            return
-        friendly, _lang_tag, size_str = parse_model_label(label)
-        parts = [f"Model: {friendly}"]
-        if size_str:
-            parts.append(size_str)
-        parts.append("downloads on first use" if "[hub]" in label else "ready")
-        self._model_info_var.set(" \u00b7 ".join(parts))
-
     def _confirm_first_download(self, model_spec: str = "") -> bool:
         """Ask once per model before a multi-GB first-use download.
 
@@ -1702,49 +1600,6 @@ class TranscriberApp(tk.Tk):
         if outcome["action"] == "download_and_remove":
             self._remove_superseded(superseded)
         return True
-
-    def _language_tooltip_text(self) -> str:
-        """Build dynamic tooltip text for the language combobox.
-
-        Shows the auto-selected model, its size, download status,
-        language optimization info, and the transcription engine.
-        """
-        label = self.model_var.get()
-        if not label:
-            return "No model available for this language."
-        friendly, lang_tag, size_str = parse_model_label(label)
-
-        # Line 1: model name + size
-        model_line = friendly
-        if size_str:
-            model_line += f" ({size_str}"
-            if "[hub]" in label:
-                model_line += ", downloads on first use"
-            else:
-                model_line += ", cached"
-            model_line += ")"
-        elif "[hub]" in label:
-            model_line += " (downloads on first use)"
-
-        # Line 2: language affinity
-        if lang_tag == "Hebrew":
-            affinity = "Hebrew-optimized model"
-        elif lang_tag == "English":
-            affinity = "English-optimized model"
-        elif lang_tag == "Multilingual":
-            lang_display = self._lang_display_var.get()
-            affinity = f"Multilingual model (supports {lang_display})"
-        else:
-            affinity = lang_tag
-
-        # Line 3: engine
-        backend = self.backend_var.get() if hasattr(self, "backend_var") else ""
-        engine = "faster-whisper" if "faster" in backend else backend if backend else ""
-
-        parts = [f"Model: {model_line}", affinity]
-        if engine:
-            parts.append(f"Engine: {engine}")
-        return "\n".join(parts)
 
     def _copy_preview_text(self) -> None:
         """Copy the preview text content to the system clipboard."""
@@ -1940,20 +1795,10 @@ class TranscriberApp(tk.Tk):
         main-window controls and the dialog widgets whose labels stay short
         carry tooltips.
         """
-        ToolTip(self.language_combo, self._language_tooltip_text)
-        if self.diarize_check is not None:
-            ToolTip(self.diarize_check,
-                    "Label each line with the speaker. Labels follow the\n"
-                    "transcript language (\u05d3\u05d5\u05d1\u05e8 1 for Hebrew, Speaker 1 otherwise).\n"
-                    "Runs before transcription, so each file takes longer.")
         if getattr(self, "diarize_device_combo", None) is not None:
             ToolTip(self.diarize_device_combo,
                     "Auto uses Apple Silicon GPU acceleration (MPS) when\n"
                     "available. Choose CPU on machines with 8 GB RAM.")
-        ToolTip(self._keep_awake_check,
-                "Prevent the computer from sleeping during transcription.\n"
-                "Recommended for long batches that run unattended.")
-        ToolTip(self._adv_btn, "Open settings: speed, output files,\ntranslation, speakers, troubleshooting")
         ToolTip(self._btn_clear,
                 "Clear the file list and this session's statistics")
         ToolTip(self.start_button, "Start transcription  (Ctrl+Enter)")
@@ -2107,6 +1952,14 @@ class TranscriberApp(tk.Tk):
         self._sentence2_frame = tk.Frame(body, background=C.BG_PRIMARY)
         self._sentence2_frame.pack(anchor="w", fill="x", pady=(_s(6), 0))
 
+        # ── Keep the computer awake ──
+        self._keep_awake_check = ttk.Checkbutton(
+            body, text="Prevent the computer from sleeping during the run",
+            variable=self.prevent_sleep_var)
+        self._keep_awake_check.pack(anchor="w", pady=(_s(14), 0))
+        hint(body, "A batch left running overnight finishes.",
+             indent=_s(20), pady=(0, _s(6)))
+
         # ── Fine-tune (collapsed) ──
         self._adv_sections = {}
         ft_panel = collapsed_header(
@@ -2173,6 +2026,17 @@ class TranscriberApp(tk.Tk):
         hint(ts_inner, "Only needed when something isn’t working. Every "
                        "setting here has a safe automatic choice.",
              pady=(0, _s(6)))
+
+        # What this computer transcribes with, as the app detected it.
+        dev_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
+        dev_row.pack(fill="x", pady=(0, _s(10)))
+        tk.Label(dev_row, text="This computer", font=self.FONT_LABEL,
+                 background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
+                 width=18, anchor="w", borderwidth=0, padx=0).pack(side="left")
+        tk.Label(dev_row, textvariable=self.device_info_var,
+                 font=self.FONT_SMALL, background=C.BG_PRIMARY,
+                 foreground=C.TEXT_SECONDARY, anchor="w",
+                 borderwidth=0, padx=0).pack(side="left")
 
         st_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
         st_row.pack(fill="x")
@@ -2468,6 +2332,11 @@ class TranscriberApp(tk.Tk):
         self._close_chip_menu()
         # A run has the plan's settings in hand, so its chips do not open.
         if getattr(self, "_run_locked", False) and key in PLAN_CHIPS.values():
+            return
+        # Dictation clears "Identify speakers" and puts it back when it ends,
+        # so while it holds that choice the chip that writes it stays shut.
+        if key == PLAN_CHIPS["Speakers"] and getattr(
+                self, "_recording_locked", False):
             return
         anchor = self._chip_widgets.get(key)
         if anchor is None:
@@ -3407,18 +3276,6 @@ class TranscriberApp(tk.Tk):
                 self._user_panel_ratio = self._paned.sashpos(0) / total
         except Exception:
             pass
-
-    def _update_statusbar_file_info(self) -> None:
-        """Update the right side of the status bar with file count + total duration."""
-        n = len(self.file_paths)
-        if n == 0:
-            self._statusbar_right.config(text="")
-            return
-        dur_str = self._batch_duration_str()
-        text = plural(n, "file")
-        if dur_str:
-            text += f"  \u00b7  {dur_str}"
-        self._statusbar_right.config(text=text)
 
     # --- Speed presets ---------------------------------------------------
 
@@ -4803,8 +4660,9 @@ class TranscriberApp(tk.Tk):
         self._update_add_button_state()
         if getattr(self, "_empty_add_btn", None) is not None:
             self._set_button_enabled(self._empty_add_btn, not locked)
-        if getattr(self, "_adv_btn", None) is not None:
-            self._set_button_enabled(self._adv_btn, not locked)
+        if getattr(self, "_all_settings_link", None) is not None:
+            self._all_settings_link.configure(
+                foreground=C.TEXT_DISABLED if locked else C.TEXT_TERTIARY)
 
     def _update_queue_button_state(self) -> None:
         """Enable/disable Remove and Clear based on selection and queue state."""
@@ -4917,13 +4775,6 @@ class TranscriberApp(tk.Tk):
 
         if issues:
             self.readiness_var.set(" · ".join(issues))
-            # Missing prerequisites are neutral guidance; only genuinely
-            # invalid input (unparseable/out-of-range values) earns red.
-            neutral = {"No audio files added", "No model selected",
-                       "No output folder", "No output format selected"}
-            invalid = [i for i in issues if i not in neutral]
-            self.readiness_label.configure(
-                foreground=C.STATUS_ERROR_FG if invalid else C.TEXT_TERTIARY)
             self._set_button_enabled(self.start_button, False)
         else:
             self.readiness_var.set("")
@@ -5037,9 +4888,8 @@ class TranscriberApp(tk.Tk):
 
         entries.sort(key=_lang_sort_key)
 
-        # Keep hidden combobox in sync for any code reading model_combo["values"]
         all_labels = [e[0] for e in entries]
-        self.model_combo["values"] = all_labels
+        self.model_labels = all_labels
 
         # A selection can stop existing under the user: finishing a download
         # turns a "[hub]" label into a "[local]" one, so the label held here is
@@ -5423,7 +5273,6 @@ class TranscriberApp(tk.Tk):
     def update_overall_summary(self, done: int = -1, failed: int = -1, running: int = -1) -> None:
         total = len(self.file_paths)
         self._check_readiness()
-        self._update_statusbar_file_info()
         if total == 0:
             self.overall_summary_var.set("0 files queued")
             return
@@ -5621,9 +5470,6 @@ class TranscriberApp(tk.Tk):
             self._hide_run_controls()
             self._stop_pause_blink()
             self._sleep_inhibitor.release()
-            # Restore settings panel in the footer area
-            if not self._settings_container.winfo_manager():
-                self._settings_container.pack(fill="x", in_=self._footer_frame)
             self._set_run_locked(False)
             # worker_finished: like the banner call below, this branch runs
             # from the terminal-event handlers, where the thread may still be
@@ -5706,9 +5552,6 @@ class TranscriberApp(tk.Tk):
         # lock would latch on with no worker to release it and every
         # locked control would stay dead until restart.
         try:
-            # Hide entire settings panel during transcription
-            if self._settings_container.winfo_manager():
-                self._settings_container.pack_forget()
             self._apply_app_state("running", idx=0, total=queued_count, filename="loading model…")
             # Indeterminate progress during model loading
             self.current_progress.config(mode="indeterminate")
@@ -6086,30 +5929,26 @@ class TranscriberApp(tk.Tk):
         The one owner of that question, so a control added later has somewhere
         to join instead of deciding for itself.
 
-        "Identify speakers" is cleared as well as disabled: dictation
+        Speaker identification is cleared as well as held: dictation
         transcribes the microphone directly and carries no speaker pass, so a
-        ticked box there promises something the feature cannot do. The user's
-        own setting is put back when dictation ends, and save_config_from_ui
-        persists the held value, so quitting mid-dictation keeps the preference.
+        plan that claims otherwise promises something the feature cannot do.
+        The user's own setting is put back when dictation ends, and
+        save_config_from_ui persists the held value, so quitting mid-dictation
+        keeps the preference.
 
-        The flag is raised before the box is cleared: that write fires the
+        The flag is raised before the choice is cleared: that write fires the
         readiness trace, and _check_readiness would otherwise re-enable the
         Start button this call had just frozen.
         """
         self._recording_locked = locked
         if locked:
             self._set_button_enabled(self.start_button, False)
-        if self.diarize_check is not None:
-            if locked:
-                if self._diarize_before_recording is None:
-                    self._diarize_before_recording = self.diarize_var.get()
-                self.diarize_var.set(False)
-                self.diarize_check.configure(state="disabled")
-            else:
-                if self._diarize_before_recording is not None:
-                    self.diarize_var.set(self._diarize_before_recording)
-                    self._diarize_before_recording = None
-                self.diarize_check.configure(state="normal")
+            if self._diarize_before_recording is None:
+                self._diarize_before_recording = self.diarize_var.get()
+            self.diarize_var.set(False)
+        elif self._diarize_before_recording is not None:
+            self.diarize_var.set(self._diarize_before_recording)
+            self._diarize_before_recording = None
         if not locked:
             # Readiness has the only say on Start once dictation releases it:
             # it may still be legitimately disabled, e.g. with an empty queue.
@@ -6557,11 +6396,13 @@ class TranscriberApp(tk.Tk):
                 phase_desc = desc if desc.lower().startswith("download") else f"Downloading {desc}"
                 self.current_phase_var.set(
                     f"{phase_desc}  ({mb_done:.0f} / {mb_total:.0f} MB)")
-                # Show download progress in status bar. The label is bound to
-                # device_info_var via textvariable, which overrides any direct
-                # .config(text=...); drive the var so the line actually appears.
-                self.device_info_var.set(
-                    f"Downloading model: {pct:.0f}% ({mb_done:.0f}/{mb_total:.0f} MB)")
+                # The banner is where the download is stated: it is on screen
+                # for the whole of it, and a first-use download runs to
+                # gigabytes, so how far it has got has to be readable.
+                self._update_banner(
+                    "running",
+                    f"Downloading the language model — {pct:.0f}% "
+                    f"({mb_done:.0f} of {mb_total:.0f} MB)")
             self._refresh_breathing_lines()
         elif kind == "download_done":
             self._ensure_determinate_progress()
@@ -6569,8 +6410,7 @@ class TranscriberApp(tk.Tk):
             self.current_progress["value"] = 100
             self.current_phase_var.set("Download complete. Loading model\u2026")
             self.job_status_var.set("Loading model\u2026")
-            # Restore status bar device info
-            self._detect_device_info()
+            self._update_banner("running", "Loading model\u2026")
             self._refresh_breathing_lines()
         elif kind == "current_file":
             self.current_file_var.set(bidi_name(payload.get("name", "--")))
@@ -6727,10 +6567,6 @@ class TranscriberApp(tk.Tk):
                 self._refresh_breathing_lines()
         elif kind == "done":
             self._ensure_determinate_progress()
-            # Restore the status-bar device line in case a download_progress
-            # overwrote it and the run ended before download_done (e.g. a
-            # cancelled weights download) — mirrors the failed/fatal handlers.
-            self._detect_device_info()
             self._stop_elapsed_ticker()
             self._stop_vram_ticker()
             self._current_file_path = None
@@ -6787,9 +6623,6 @@ class TranscriberApp(tk.Tk):
             self._last_job_wall = wall_seconds
             self._refresh_breathing_lines()
             self.update_overall_summary()
-            # A failure mid-download leaves "Downloading model: N%" in the
-            # status bar (only download_done restores it) — re-detect now.
-            self._detect_device_info()
             self._apply_app_state("failed",
                                   message=f"Transcription failed: {payload['message']}",
                                   wall_seconds=wall_seconds)
@@ -6810,7 +6643,6 @@ class TranscriberApp(tk.Tk):
             self._last_job_wall = wall_seconds
             self._refresh_breathing_lines()
             self.update_overall_summary()
-            self._detect_device_info()
             msg = payload.get("message", "Unexpected internal error.")
             self._apply_app_state("failed", message=msg, wall_seconds=wall_seconds)
             self.log(f"Fatal error: {msg}")
@@ -6910,7 +6742,8 @@ class TranscriberApp(tk.Tk):
             messagebox.showinfo(
                 "No output folder yet",
                 "No output folder is set. Add a file — the folder defaults to "
-                "the first file's location — or choose one in the settings row.",
+                "the first file's location — or choose one from the \"Save "
+                "to\" row of the plan.",
                 parent=self)
             return
         p = Path(path)

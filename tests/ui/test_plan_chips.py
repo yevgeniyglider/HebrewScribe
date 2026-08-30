@@ -333,9 +333,10 @@ class _MenuHarness(ChipHarness):
 
     _new_chip_menu = TranscriberApp._new_chip_menu
 
-    def __init__(self, locked=False):
+    def __init__(self, locked=False, recording=False):
         super().__init__()
         self._run_locked = locked
+        self._recording_locked = recording
         self._chip_widgets = {}
         self.built = []
 
@@ -367,6 +368,20 @@ class TestOpeningAChipMenu(unittest.TestCase):
         h._chip_widgets["plan_accuracy"] = _Anchor(object())
         h._open_chip_menu("plan_accuracy")
         self.assertEqual(h.built, [])
+
+    def test_dictation_holds_the_speakers_chip(self):
+        """Dictation clears "Identify speakers" and puts it back when it
+        ends, so the chip must not write over what it is holding."""
+        h = _MenuHarness(recording=True)
+        h._chip_widgets["plan_speakers"] = _Anchor(object())
+        h._open_chip_menu("plan_speakers")
+        self.assertEqual(h.built, [])
+
+    def test_dictation_leaves_the_other_chips_alone(self):
+        h = _MenuHarness(recording=True)
+        h._chip_widgets["plan_accuracy"] = _Anchor(object())
+        h._open_chip_menu("plan_accuracy")
+        self.assertEqual(h.built, ["plan_accuracy"])
 
     def test_opening_one_dismisses_the_menu_already_open(self):
         h = _MenuHarness()

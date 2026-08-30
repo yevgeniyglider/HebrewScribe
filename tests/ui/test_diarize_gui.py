@@ -214,16 +214,6 @@ _ConfigHarness.save_config_from_ui = TranscriberApp.save_config_from_ui
 _ConfigHarness._set_recording_locked = TranscriberApp._set_recording_locked
 
 
-class _FakeCheck:
-    """A ttk.Checkbutton stand-in that only remembers its state."""
-
-    def __init__(self):
-        self.state = "normal"
-
-    def configure(self, **kwargs):
-        self.state = kwargs.get("state", self.state)
-
-
 class TestConfigPersistence:
     def test_round_trip_values(self):
         h = _ConfigHarness()
@@ -254,12 +244,11 @@ class TestConfigPersistence:
 
 
 class TestDictationHoldsSpeakerIdentificationOff:
-    """Live dictation has no speaker pass, so the checkbox must not invite one."""
+    """Live dictation has no speaker pass, so the plan must not claim one."""
 
     def _harness(self, ticked):
         h = _ConfigHarness()
         h.diarize_var = _FakeVar(ticked)
-        h.diarize_check = _FakeCheck()
         h.start_button = object()
         h.start_enabled = []
         h._recording_locked = False
@@ -270,14 +259,13 @@ class TestDictationHoldsSpeakerIdentificationOff:
         h._check_readiness = lambda: h.start_enabled.append(True)
         return h
 
-    def test_recording_clears_and_disables_the_box(self):
+    def test_recording_clears_the_choice(self):
         h = self._harness(True)
         h._set_recording_locked(True)
         assert h.diarize_var.get() is False
-        assert h.diarize_check.state == "disabled"
 
-    def test_one_owner_freezes_start_with_the_box(self):
-        """Both controls dictation holds move together, through one call."""
+    def test_one_owner_freezes_start_with_the_choice(self):
+        """Both things dictation holds move together, through one call."""
         h = self._harness(True)
         h._set_recording_locked(True)
         assert h.start_enabled == [False]
@@ -289,10 +277,9 @@ class TestDictationHoldsSpeakerIdentificationOff:
         h._set_recording_locked(True)
         h._set_recording_locked(False)
         assert h.diarize_var.get() is True
-        assert h.diarize_check.state == "normal"
 
-    def test_the_cleared_box_is_never_persisted(self):
-        """Quitting mid-dictation must not save the box the app itself cleared."""
+    def test_the_cleared_choice_is_never_persisted(self):
+        """Quitting mid-dictation must not save what the app itself cleared."""
         h = self._harness(True)
         h._set_recording_locked(True)
         h.save_config_from_ui()
@@ -305,10 +292,8 @@ class TestDictationHoldsSpeakerIdentificationOff:
         h._set_recording_locked(False)
         assert h.diarize_var.get() is True
 
-    def test_no_checkbox_means_nothing_to_hold(self):
-        """The control is absent when the diarization engine is not installed."""
+    def test_a_choice_already_off_comes_back_off(self):
         h = self._harness(False)
-        h.diarize_check = None
         h._set_recording_locked(True)
         h._set_recording_locked(False)
         assert h.diarize_var.get() is False
