@@ -31,6 +31,8 @@ class PlanHarness:
     _model_is_ready = TranscriberApp._model_is_ready
     _plan_subtitle = TranscriberApp._plan_subtitle
     _known_audio_total = TranscriberApp._known_audio_total
+    _batch_duration_str = TranscriberApp._batch_duration_str
+    _estimate_output_size_str = TranscriberApp._estimate_output_size_str
     _output_is_beside_audio = TranscriberApp._output_is_beside_audio
 
     def __init__(self, paths=(), durations=None, language="he",
@@ -160,6 +162,37 @@ class TestTheSubtitle(unittest.TestCase):
     def test_a_queue_with_no_lengths_yet_just_counts(self):
         h = PlanHarness(paths=["a.wav"])
         self.assertEqual(h._plan_subtitle(), "1 file")
+
+
+class TestTheQueueSummaryFigures(unittest.TestCase):
+    """The duration and size the summary line states.
+
+    Both read the same partly-probed total as the subtitle and mark it the
+    same way, so all three lines on screen agree about how much is known.
+    """
+
+    def test_a_measured_queue_states_its_audio_and_size(self):
+        h = PlanHarness(paths=["a.wav", "b.wav"],
+                        durations={"a.wav": 60.0, "b.wav": 90.0},
+                        formats=("txt",))
+        self.assertEqual(h._batch_duration_str(), "02:30 audio")
+        self.assertEqual(h._estimate_output_size_str(), "~2 KB")
+
+    def test_a_part_measured_queue_marks_both_figures(self):
+        h = PlanHarness(paths=["a.wav", "b.wav"],
+                        durations={"a.wav": 60.0}, formats=("txt",))
+        self.assertEqual(h._batch_duration_str(), "01:00+ audio")
+        self.assertEqual(h._estimate_output_size_str(), "~720+ B")
+
+    def test_a_queue_with_no_lengths_yet_states_neither(self):
+        h = PlanHarness(paths=["a.wav"], formats=("txt",))
+        self.assertEqual(h._batch_duration_str(), "")
+        self.assertEqual(h._estimate_output_size_str(), "")
+
+    def test_no_chosen_format_states_no_size(self):
+        h = PlanHarness(paths=["a.wav"], durations={"a.wav": 60.0},
+                        formats=())
+        self.assertEqual(h._estimate_output_size_str(), "")
 
 
 if __name__ == "__main__":

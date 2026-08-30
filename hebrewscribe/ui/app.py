@@ -5675,7 +5675,7 @@ class TranscriberApp(tk.Tk):
         These are rough estimates -- actual size depends on speech density.
         """
         BYTES_PER_SEC = {"txt": 12, "srt": 30, "json": 80}
-        total_sec, _complete = self._known_audio_total()
+        total_sec, complete = self._known_audio_total()
         if not total_sec:
             return ""
         selected_formats = [fmt for fmt, var in self.format_vars.items() if var.get()]
@@ -5684,7 +5684,7 @@ class TranscriberApp(tk.Tk):
         bytes_total = sum(BYTES_PER_SEC.get(f, 20) * total_sec for f in selected_formats)
         # Built from the same partially-probed durations as _batch_duration_str,
         # so it carries the same "+" marker rather than looking authoritative.
-        suffix = "" if len(known) == len(self.file_paths) else "+"
+        suffix = "" if complete else "+"
         if bytes_total < 1024:
             return f"~{bytes_total:.0f}{suffix} B"
         elif bytes_total < 1024 * 1024:
