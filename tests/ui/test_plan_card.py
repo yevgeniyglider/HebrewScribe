@@ -195,5 +195,50 @@ class TestTheQueueSummaryFigures(unittest.TestCase):
         self.assertEqual(h._estimate_output_size_str(), "")
 
 
+class SummaryHarness:
+    """What the queue summary reads, and the card it hands on to."""
+
+    update_overall_summary = TranscriberApp.update_overall_summary
+    _count_by_status = TranscriberApp._count_by_status
+    _known_audio_total = TranscriberApp._known_audio_total
+    _batch_duration_str = TranscriberApp._batch_duration_str
+    _estimate_output_size_str = TranscriberApp._estimate_output_size_str
+
+    def __init__(self, paths=(), durations=None, formats=("txt",)):
+        install_file_queue(self, paths, {p: "queued" for p in paths})
+        self.file_durations = dict(durations or {})
+        self.format_vars = {f: _Var(f in formats)
+                            for f in ("txt", "srt", "json")}
+        self.overall_summary_var = _Var("")
+        self.refreshes = 0
+
+    def _check_readiness(self):
+        pass
+
+    def _refresh_plan_card(self):
+        self.refreshes += 1
+
+
+class TestTheCardFollowsTheQueue(unittest.TestCase):
+    """The card states what a Start would take on, so it is re-read every
+    time the queue summary is — an emptied queue included, which is the one
+    the card would otherwise go on describing.
+    """
+
+    def test_a_queue_with_files_refreshes_the_card(self):
+        h = SummaryHarness(paths=["a.wav"], durations={"a.wav": 11.0})
+        h.update_overall_summary()
+        self.assertEqual(h.refreshes, 1)
+
+    def test_an_emptied_queue_refreshes_the_card(self):
+        h = SummaryHarness(paths=["a.wav"], durations={"a.wav": 11.0})
+        h.update_overall_summary()
+        h._queue.clear()
+        h.file_durations.clear()
+        h.update_overall_summary()
+        self.assertEqual(h.refreshes, 2)
+        self.assertEqual(h.overall_summary_var.get(), "0 files queued")
+
+
 if __name__ == "__main__":
     unittest.main()

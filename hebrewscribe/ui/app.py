@@ -5626,25 +5626,27 @@ class TranscriberApp(tk.Tk):
         self._check_readiness()
         if total == 0:
             self.overall_summary_var.set("0 files queued")
-            return
-        # If caller didn't provide counts, scan the tree for truth
-        cancelled = 0
-        if done < 0 or failed < 0 or running < 0:
-            counts = self._count_by_status()
-            done = counts[DONE]
-            failed = counts[FAILED]
-            running = counts[RUNNING]
-            cancelled = counts[CANCELLED]
-        queued = max(0, total - done - failed - running - cancelled)
-        dur_str = self._batch_duration_str()
-        size_str = self._estimate_output_size_str()
-        extra_parts = [x for x in (dur_str, size_str) if x]
-        extra = f"  ({', '.join(extra_parts)})" if extra_parts else ""
-        summary = f"Queued: {queued} | Done: {done} | Failed: {failed} | Running: {running}"
-        if cancelled > 0:
-            summary += f" | Cancelled: {cancelled}"
-        self.overall_summary_var.set(summary + extra)
-        # The plan card counts the same files and their audio.
+        else:
+            # If caller didn't provide counts, scan the tree for truth
+            cancelled = 0
+            if done < 0 or failed < 0 or running < 0:
+                counts = self._count_by_status()
+                done = counts[DONE]
+                failed = counts[FAILED]
+                running = counts[RUNNING]
+                cancelled = counts[CANCELLED]
+            queued = max(0, total - done - failed - running - cancelled)
+            dur_str = self._batch_duration_str()
+            size_str = self._estimate_output_size_str()
+            extra_parts = [x for x in (dur_str, size_str) if x]
+            extra = f"  ({', '.join(extra_parts)})" if extra_parts else ""
+            summary = f"Queued: {queued} | Done: {done} | Failed: {failed} | Running: {running}"
+            if cancelled > 0:
+                summary += f" | Cancelled: {cancelled}"
+            self.overall_summary_var.set(summary + extra)
+        # The plan card counts the same files and their audio, so it is
+        # re-read on both paths — an emptied queue is the one the card
+        # would otherwise go on describing.
         self._refresh_plan_card()
 
     def _known_audio_total(self) -> tuple:
