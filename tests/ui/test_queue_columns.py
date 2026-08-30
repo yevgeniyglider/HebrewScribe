@@ -37,6 +37,7 @@ class ColumnHarness:
     _on_tree_click = TranscriberApp._on_tree_click
     _show_transcripts = TranscriberApp._show_transcripts
     _open_transcript = TranscriberApp._open_transcript
+    _update_copy_link = TranscriberApp._update_copy_link
     set_tree_row = TranscriberApp.set_tree_row
     refresh_file_tree = TranscriberApp.refresh_file_tree
 

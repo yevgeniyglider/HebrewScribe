@@ -44,6 +44,7 @@ class RetentionHarness:
     """The parts of TranscriberApp that keep and replay a transcript."""
 
     _append_preview = TranscriberApp._append_preview
+    _update_copy_link = TranscriberApp._update_copy_link
     _remember_preview = TranscriberApp._remember_preview
     _open_transcript = TranscriberApp._open_transcript
     _reset_preview = TranscriberApp._reset_preview
@@ -67,6 +68,8 @@ class RetentionHarness:
         self._current_file_path = None
         self._reading_path = None
         self._transcript_header_var = _Var()
+        self._copy_row = _Row()
+        self._preview_container = object()
         for idx, path in enumerate(self.file_paths):
             self.file_items[path] = self.file_tree.insert(
                 "", "end", text=path, values=("", "", ""))
@@ -87,6 +90,22 @@ class RetentionHarness:
 
     def cell_status(self, path):
         return self.file_tree.item(self.file_items[path], "values")[1]
+
+
+class _Row:
+    """The strip along the panel's bottom edge, on screen or not."""
+
+    def __init__(self):
+        self.shown = False
+
+    def pack(self, **_kw):
+        self.shown = True
+
+    def pack_forget(self):
+        self.shown = False
+
+    def winfo_manager(self):
+        return "pack" if self.shown else ""
 
 
 class _Var:
@@ -159,6 +178,35 @@ class TestOpeningAFilesTranscript(unittest.TestCase):
         before = list(h.preview_text.inserts)
         h._open_transcript("b.wav")
         self.assertEqual(h.preview_text.inserts, before)
+
+
+class TestCopyingWhatThePanelHolds(unittest.TestCase):
+    """"Copy to clipboard" lives along the panel's bottom edge and appears
+    once there is something to copy."""
+
+    def test_an_empty_panel_offers_nothing(self):
+        h = RetentionHarness()
+        h._reset_preview()
+        self.assertFalse(h._copy_row.shown)
+
+    def test_text_arriving_offers_it(self):
+        h = RetentionHarness()
+        h.stream("a.wav", ["one"])
+        self.assertTrue(h._copy_row.shown)
+
+    def test_opening_a_transcript_offers_it(self):
+        h = RetentionHarness()
+        h.stream("a.wav", ["one"])
+        h._reset_preview()
+        h._open_transcript("a.wav")
+        self.assertTrue(h._copy_row.shown)
+
+    def test_starting_the_next_file_takes_it_away_again(self):
+        h = RetentionHarness()
+        h.stream("a.wav", ["one"])
+        h._current_file_path = "b.wav"
+        h._reset_preview()
+        self.assertFalse(h._copy_row.shown)
 
 
 class TestTheRowBeingReadSaysSo(unittest.TestCase):

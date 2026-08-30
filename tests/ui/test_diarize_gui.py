@@ -370,6 +370,7 @@ class TestStreamedPreviewHandler:
         _get_preview_text_tag = TranscriberApp._get_preview_text_tag
         _bidi_display = staticmethod(TranscriberApp._bidi_display)
         _append_preview = TranscriberApp._append_preview
+        _update_copy_link = TranscriberApp._update_copy_link
         _remember_preview = TranscriberApp._remember_preview
         _set_preview_placeholder = TranscriberApp._set_preview_placeholder
 

@@ -1197,12 +1197,6 @@ class TranscriberApp(tk.Tk):
         self._text_panel.pack(fill="both", expand=True)
 
         preview_tab = self._text_panel
-        # Preview toolbar with copy button
-        preview_toolbar = ttk.Frame(preview_tab)
-        preview_toolbar.pack(fill="x", pady=(0, 4))
-        self._copy_preview_btn = self._make_button(
-            preview_toolbar, text="Copy to clipboard", command=self._copy_preview_text)
-        self._copy_preview_btn.pack(side="right")
         self._transcript_header_var = tk.StringVar(value="")
         self._transcript_header = tk.Label(
             preview_tab, textvariable=self._transcript_header_var,
@@ -1210,7 +1204,29 @@ class TranscriberApp(tk.Tk):
             foreground=C.TEXT_PRIMARY, anchor="w",
             padx=self._s(12), pady=self._s(7))
         # NOT packed — shown while the panel holds one file's transcript
-        preview_container = ttk.Frame(preview_tab)
+
+        # The panel's bottom edge, on screen once there is text to copy.
+        self._copy_row = tk.Frame(preview_tab, background=C.BG_CARD_ALT,
+                                  highlightbackground=C.BORDER_LIGHT,
+                                  highlightthickness=1)
+        self._copy_preview_btn = tk.Label(
+            self._copy_row, text="Copy to clipboard", font=self.FONT_SMALL,
+            background=C.BG_CARD_ALT, foreground=C.ACCENT_PRESS,
+            cursor="hand2", borderwidth=0,
+            padx=self._s(12), pady=self._s(5))
+        self._copy_preview_btn.pack(side="right")
+        self._copy_preview_btn.bind("<Button-1>",
+                                    lambda _e: self._copy_preview_text())
+        self._copy_preview_btn.bind(
+            "<Enter>",
+            lambda _e: self._copy_preview_btn.configure(foreground=C.ACCENT))
+        self._copy_preview_btn.bind(
+            "<Leave>",
+            lambda _e: self._copy_preview_btn.configure(
+                foreground=C.ACCENT_PRESS))
+
+        self._preview_container = ttk.Frame(preview_tab)
+        preview_container = self._preview_container
         preview_container.pack(fill="both", expand=True)
         self.preview_text = tk.Text(
             preview_container, height=14, wrap="word",
@@ -1664,6 +1680,20 @@ class TranscriberApp(tk.Tk):
         self._preview_labeled = False
         self._reading_path = None
         self._show_transcript_header(None)
+        self._update_copy_link()
+
+    def _update_copy_link(self) -> None:
+        """Offer the copy only while the panel holds something to copy."""
+        row = getattr(self, "_copy_row", None)
+        if row is None:
+            return
+        if self._preview_has_content and not row.winfo_manager():
+            # Before the text in the packing order, or the text — which
+            # expands — takes the height the strip needs.
+            row.pack(fill="x", side="bottom",
+                     before=self._preview_container)
+        elif not self._preview_has_content and row.winfo_manager():
+            row.pack_forget()
 
     def _set_preview_placeholder(self, message: str) -> None:
         """Show a status line in the preview pane while it holds no transcript.
@@ -1719,6 +1749,7 @@ class TranscriberApp(tk.Tk):
             self.preview_text.insert("end", line, tag)
         self.preview_text.see("end")
         self._preview_has_content = True
+        self._update_copy_link()
         self._remember_preview(lines, tag)
 
     def _remember_preview(self, lines: List[str], tag: str) -> None:
@@ -1767,6 +1798,7 @@ class TranscriberApp(tk.Tk):
             self.preview_text.insert("end", line, tag)
         self.preview_text.see("1.0")
         self._preview_has_content = True
+        self._update_copy_link()
         self._show_transcript_header(path_str)
         for row in {previous, path_str}:
             if row:
