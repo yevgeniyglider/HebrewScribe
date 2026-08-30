@@ -19,7 +19,8 @@ from pathlib import Path
 
 from hebrewscribe.core.session import CANCELLED, DONE, FAILED, QUEUED, RUNNING
 from hebrewscribe.ui import presenter
-from hebrewscribe.ui.app import PAUSED, UNREADABLE, TranscriberApp
+from hebrewscribe.ui.app import (PAUSED, TRANSCRIPT_COLUMN,
+                                 UNREADABLE, TranscriberApp)
 from tests.helpers import install_file_queue
 from tests.ui.test_app_reorder import MockTreeview
 
@@ -68,6 +69,14 @@ class StatusHarness:
 
     def _tree_file_display(self, name):
         return name
+
+    _transcript_cell_offer = TranscriberApp._transcript_cell_offer
+
+    def _path_for_item(self, item_id):
+        for path, iid in self.file_items.items():
+            if iid == item_id:
+                return path
+        return ""
 
     def _update_empty_state(self):
         pass
@@ -264,6 +273,48 @@ class TestAPausedRunSaysSoOnTheRow(unittest.TestCase):
         h.refresh_file_tree()
         self.assertEqual(h.cell_status("a.wav"),
                          presenter.status_text(DONE))
+
+
+class _Pointer:
+    """Where the pointer is, as the tree reports it."""
+
+    def __init__(self, x, y):
+        self.x, self.y = x, y
+
+
+class TestTheTranscriptCellShowsItIsAControl(unittest.TestCase):
+    """A Treeview cannot colour one cell, so the cursor is what tells the
+    cell apart from the rest of the row — which does something else."""
+
+    def _harness(self):
+        h = StatusHarness(["a.wav", "b.wav"],
+                          statuses={"a.wav": DONE, "b.wav": QUEUED})
+        h.file_outputs["a.wav"] = ["a.txt"]
+        h.refresh_file_tree()
+        h.file_tree.region = "cell"
+        h.file_tree.column_at = None
+        return h
+
+    def test_a_finished_row_offers_the_folder(self):
+        h = self._harness()
+        h.file_tree.column_at = TRANSCRIPT_COLUMN
+        assert h._transcript_cell_offer(_Pointer(400, 0)) == "In folder"
+
+    def test_the_rest_of_the_row_offers_nothing(self):
+        h = self._harness()
+        h.file_tree.column_at = "#1"
+        assert h._transcript_cell_offer(_Pointer(40, 0)) == ""
+
+    def test_a_waiting_row_offers_nothing(self):
+        h = self._harness()
+        h.file_tree.column_at = TRANSCRIPT_COLUMN
+        assert h._transcript_cell_offer(_Pointer(400, 28)) == ""
+
+    def test_the_headings_are_not_a_cell(self):
+        h = self._harness()
+        h.file_tree.column_at = TRANSCRIPT_COLUMN
+        h.file_tree.region = "heading"
+        assert h._transcript_cell_offer(_Pointer(400, 0)) == ""
 
 
 if __name__ == "__main__":

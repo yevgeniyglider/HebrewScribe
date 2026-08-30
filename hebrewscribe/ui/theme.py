@@ -97,6 +97,7 @@ class Colors:
     STATUS_PAUSED_ROW_BG = "#fdf6e3"  # queue row of the file a pause holds
     STATUS_PAUSED_RAIL = "#d9a441"    # the run card's edge while paused
     STATUS_PAUSED_BAR = "#c8a253"     # the run card's bars while paused
+    STATUS_STOPPED_RAIL = "#b9c2d0"   # result card edge of a run the user ended
 
     STATUS_SUCCESS_BG = "#dcfce7"
     STATUS_SUCCESS_FG = "#166534"

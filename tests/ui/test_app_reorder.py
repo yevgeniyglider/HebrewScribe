@@ -41,8 +41,19 @@ class MockTreeview:
 
     def identify_column(self, x):
         """The column at *x*, on a grid of COLUMN_WIDTH-wide columns —
-        "#0" is the tree column, "#1" onwards the value columns."""
+        "#0" is the tree column, "#1" onwards the value columns.
+
+        A test that cares which column it is in can set ``column_at`` and
+        say so directly rather than working out an x.
+        """
+        if getattr(self, "column_at", None) is not None:
+            return self.column_at
         return f"#{int(x) // self.COLUMN_WIDTH}"
+
+    def identify_region(self, x, y):
+        """Which part of the tree *x*, *y* is over. "cell" unless a test
+        says otherwise."""
+        return getattr(self, "region", "cell")
 
     def item(self, item_id, key=None, **kwargs):
         if key is not None:

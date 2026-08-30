@@ -339,7 +339,7 @@ class TranscriberApp(tk.Tk):
         self.file_items: Dict[str, str] = {}
         self.file_errors: Dict[str, str] = {}  # path -> error message for failed files
         # path -> the transcripts the run wrote for it, in the order they
-        # were written; what the row's "Show" reveals.
+        # were written; what the row's "In folder" reveals.
         self.file_outputs: Dict[str, List[str]] = {}
         self.file_durations: Dict[str, Optional[float]] = {}  # path -> audio seconds
         self._file_wall_starts: Dict[str, float] = {}  # path -> wall-clock start of transcription
@@ -536,6 +536,8 @@ class TranscriberApp(tk.Tk):
     FONT_SMALL = (SYSTEM_FONT, _fs(9))
     FONT_BUTTON = (SYSTEM_FONT, _fs(10))
     FONT_START = (SYSTEM_FONT, _fs(11), "bold")
+    # The sentence a card exists for: the result's headline.
+    FONT_HEADLINE = (SYSTEM_FONT, _fs(11), "bold")
     FONT_SENTENCE = (SYSTEM_FONT, _fs(11))
     FONT_SENTENCE_CHIP = (SYSTEM_FONT, _fs(11), "bold")
 
@@ -897,7 +899,7 @@ class TranscriberApp(tk.Tk):
                                      background=C.HIGHLIGHT_HOVER)
         self.file_tree.tag_configure("done", foreground=self.CLR_SUCCESS_FG)
         self.file_tree.tag_configure("failed", foreground=self.CLR_ERROR_FG)
-        self.file_tree.tag_configure("cancelled", foreground=self.CLR_WARNING_FG)
+        self.file_tree.tag_configure("cancelled", foreground=self.CLR_IDLE_FG)
         self.file_tree.tag_configure("unreadable", foreground=self.CLR_WARNING_FG)
         # The file a pause holds, in the amber the rest of the paused state
         # already uses.
@@ -1066,7 +1068,7 @@ class TranscriberApp(tk.Tk):
         self._result_headline_var = tk.StringVar(value="")
         self._result_headline_label = tk.Label(
             result_inner, textvariable=self._result_headline_var,
-            font=self.FONT_VALUE, background=C.BG_CARD,
+            font=self.FONT_HEADLINE, background=C.BG_CARD,
             foreground=C.TEXT_PRIMARY, anchor="w", borderwidth=0, padx=0)
         self._result_headline_label.grid(row=0, column=0, sticky="w")
         self._result_detail_var = tk.StringVar(value="")
@@ -1100,7 +1102,8 @@ class TranscriberApp(tk.Tk):
                  foreground=C.STATUS_PAUSED_FG, anchor="w",
                  borderwidth=0, padx=0).pack(side="left")
         self._retry_link = tk.Label(
-            strip_inner, text="Try it again", font=self.FONT_SMALL,
+            strip_inner, text="Try it again",
+            font=(SYSTEM_FONT, _fs(9), "bold"),
             background=C.STATUS_PAUSED_BG, foreground=C.STATUS_PAUSED_FG,
             cursor="hand2", borderwidth=0, padx=0)
         self._retry_link.pack(side="right")
@@ -3295,7 +3298,10 @@ class TranscriberApp(tk.Tk):
         self._result_show_btn.config(
             text=f"  {presenter.result_show_button(done)}  ")
         self._set_button_enabled(self._result_show_btn, done > 0)
-        edge = self.CLR_SUCCESS_FG if done and not ended_early             else C.TEXT_SECONDARY
+        # A run the user ended is not a fault, so its edge is quieter than
+        # the text grey the rest of the window uses for words.
+        edge = (self.CLR_SUCCESS_FG if done and not ended_early
+                else C.STATUS_STOPPED_RAIL)
         self._result_card_edge.configure(background=edge)
         self._hide_run_card()
         if not self._result_card_edge.winfo_manager():
@@ -4434,8 +4440,32 @@ class TranscriberApp(tk.Tk):
         return (self._path_for_item(self._hover_row_id)
                 if self._hover_row_id else "")
 
+    def _transcript_cell_offer(self, event) -> str:
+        """What the Transcript cell under the pointer offers, if anything.
+
+        A Treeview cannot colour one cell, so the only way to show that this
+        cell is a control and the rest of the row is another is the cursor.
+        """
+        if self.file_tree.identify_region(event.x, event.y) != "cell":
+            return ""
+        if self.file_tree.identify_column(event.x) != TRANSCRIPT_COLUMN:
+            return ""
+        row_id = self.file_tree.identify_row(event.y)
+        path_str = self._path_for_item(row_id) if row_id else ""
+        if not path_str:
+            return ""
+        return self._transcript_cell(
+            path_str, self.file_status.get(path_str, QUEUED))
+
     def _on_tree_hover(self, event) -> None:
         """Highlight the row under cursor with a subtle tint."""
+        # A drag owns the pointer; leave the cursor to it.
+        if self._drag_path is None:
+            offered = self._transcript_cell_offer(event)
+            wanted = "hand2" if offered else ""
+            if wanted != getattr(self, "_tree_cursor", ""):
+                self._tree_cursor = wanted
+                self.file_tree.configure(cursor=wanted)
         row_id = self.file_tree.identify_row(event.y)
         if row_id == self._hover_row_id:
             return
@@ -4455,6 +4485,9 @@ class TranscriberApp(tk.Tk):
 
     def _on_tree_leave(self, event) -> None:
         """Remove hover highlight when cursor leaves the tree."""
+        if getattr(self, "_tree_cursor", ""):
+            self._tree_cursor = ""
+            self.file_tree.configure(cursor="")
         if self._hover_row_id and self.file_tree.exists(self._hover_row_id):
             tags = self.file_tree.item(self._hover_row_id, "tags")
             new_tags = tuple(t for t in tags if t != "hover")

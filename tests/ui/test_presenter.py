@@ -128,8 +128,10 @@ class TestQueueStatus:
 class TestTranscriptAction:
     """What a row's Transcript column offers."""
 
-    def test_a_finished_file_offers_show(self):
-        assert presenter.transcript_action("done", has_outputs=True) == "Show"
+    def test_a_finished_file_offers_the_way_to_the_folder(self):
+        """Not "Show": clicking the rest of the row shows the transcript in
+        the pane, so one row would offer the same word for two things."""
+        assert presenter.transcript_action("done", has_outputs=True) ==             "In folder"
 
     def test_a_finished_file_with_nothing_written_offers_nothing(self):
         assert presenter.transcript_action("done", has_outputs=False) == ""

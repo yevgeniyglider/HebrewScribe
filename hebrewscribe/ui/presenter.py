@@ -251,7 +251,9 @@ def transcript_action(code: str, has_outputs: bool = False) -> str:
     nothing to offer.
     """
     if code == "done" and has_outputs:
-        return "Show"
+        # Not "Show": clicking the rest of the row shows the transcript in
+        # the pane, and one row cannot offer the same word for two things.
+        return "In folder"
     if code == "failed":
         return "See why"
     return ""
