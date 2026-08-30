@@ -363,11 +363,16 @@ class TestOpeningAChipMenu(unittest.TestCase):
         h._open_chip_menu("plan_accuracy")
         self.assertEqual(h.built, ["plan_accuracy"])
 
-    def test_a_run_freezes_the_plan_chips(self):
-        h = _MenuHarness(locked=True)
-        h._chip_widgets["plan_accuracy"] = _Anchor(object())
-        h._open_chip_menu("plan_accuracy")
-        self.assertEqual(h.built, [])
+    def test_a_run_freezes_every_chip(self):
+        """The settings window opens during a run and shows what the run
+        fixed, so the chips inside it must not accept an edit either."""
+        for key in list(PLAN_CHIPS.values()) + ["accuracy", "formats",
+                                                "translation", "speakers",
+                                                "overwrite"]:
+            h = _MenuHarness(locked=True)
+            h._chip_widgets[key] = _Anchor(object())
+            h._open_chip_menu(key)
+            self.assertEqual(h.built, [], f"{key} opened during a run")
 
     def test_dictation_holds_the_speakers_chip(self):
         """Dictation clears "Identify speakers" and puts it back when it

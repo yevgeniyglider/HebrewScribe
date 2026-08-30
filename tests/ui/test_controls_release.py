@@ -57,8 +57,9 @@ class _ReleaseHarness:
         self.start_button = object()
         self._btn_add_files = object()
         self._empty_add_btn = None
-        self._adv_btn = None
+        self._all_settings_link = None
         self.record_button = None
+        self.dialog_locked = []
         self.file_errors = {}
         self._sleep_inhibitor = self
         self.enabled = {}  # id(btn) -> last enabled value
@@ -80,8 +81,8 @@ class _ReleaseHarness:
     def _stop_pause_blink(self):
         pass
 
-    def _show_done_controls(self, has_failures):
-        pass
+    def _set_dialog_locked(self, locked):
+        self.dialog_locked.append(locked)
 
     def _update_queue_button_state(self):
         pass
@@ -94,13 +95,6 @@ class _ReleaseHarness:
 
     def _update_contextual_banner(self, worker_finished=False):
         pass
-
-    def winfo_manager(self):  # _settings_container: already packed
-        return "pack"
-
-    @property
-    def _settings_container(self):
-        return self
 
 
 _ReleaseHarness.set_controls_running = TranscriberApp.set_controls_running
@@ -133,3 +127,18 @@ class TestRunEndRelease:
         h._recording_locked = True
         h.set_controls_running(False)
         assert h.start_enabled() is None
+
+
+class TestTheSettingsWindowFollowsTheRun:
+    """It opens during a run and shows the run's values as fixed, so the
+    lock that freezes the rest of the window reaches inside it too."""
+
+    def test_the_run_end_release_unlocks_it(self):
+        h = _ReleaseHarness()
+        h.set_controls_running(False)
+        assert h.dialog_locked[-1] is False
+
+    def test_locking_reaches_it(self):
+        h = _ReleaseHarness()
+        h._set_run_locked(True)
+        assert h.dialog_locked[-1] is True

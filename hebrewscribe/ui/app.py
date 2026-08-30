@@ -258,6 +258,9 @@ class TranscriberApp(tk.Tk):
         # here, so neither depends on the other having been built first.
         self._chip_widgets: Dict[str, tk.Frame] = {}
         self._chip_labels: Dict[str, tk.Label] = {}
+        # The three pieces each chip is drawn from, so a run can show them
+        # all as fixed rather than only the words.
+        self._chip_parts: Dict[str, tuple] = {}
         self._chip_menu = None
 
         self.model_map: Dict[str, str] = {}
@@ -1832,13 +1835,25 @@ class TranscriberApp(tk.Tk):
         self._adv_dialog.configure(background=C.BG_PRIMARY)
 
         # --- Header ---
-        header = tk.Frame(self._adv_dialog, background=C.BG_PRIMARY)
-        header.pack(fill="x", padx=_s(20), pady=(_s(14), 0))
-        ttk.Label(header, text="Settings", font=self.FONT_SECTION).pack(anchor="w")
-        ttk.Label(header,
-                  text="Click any underlined phrase to change it.",
-                  font=self.FONT_SMALL, foreground=C.TEXT_TERTIARY).pack(
-            anchor="w", pady=(0, _s(4)))
+        self._adv_header = tk.Frame(self._adv_dialog, background=C.BG_PRIMARY)
+        self._adv_header.pack(fill="x", padx=_s(20), pady=(_s(14), 0))
+        ttk.Label(self._adv_header, text="Settings",
+                  font=self.FONT_SECTION).pack(anchor="w")
+        self._adv_subtitle = ttk.Label(
+            self._adv_header, text="Click any underlined phrase to change it.",
+            font=self.FONT_SMALL, foreground=C.TEXT_TERTIARY)
+        self._adv_subtitle.pack(anchor="w", pady=(0, _s(4)))
+
+        # Shown only while a run is going: what it took, it keeps.
+        self._adv_locked_note = tk.Frame(
+            self._adv_dialog, background=C.STATUS_PAUSED_BG,
+            highlightbackground=C.STATUS_PAUSED_FG, highlightthickness=1)
+        tk.Label(self._adv_locked_note,
+                 text="A run is going. These are the settings it started "
+                      "with, and they stay as they are until it finishes.",
+                 font=self.FONT_SMALL, background=C.STATUS_PAUSED_BG,
+                 foreground=C.STATUS_PAUSED_FG, anchor="w", justify="left",
+                 wraplength=_s(470), padx=_s(10), pady=_s(7)).pack(fill="x")
 
         # --- Footer, packed before the body so OK and Reset keep their row
         # however tall the column grows ---
@@ -2183,6 +2198,14 @@ class TranscriberApp(tk.Tk):
                           lambda *_: self._update_sentence_settings())
         self._update_sentence_settings()
 
+        # Everything a run reads its options from. A run fixes them, so
+        # while one is going they are shown rather than offered.
+        self._adv_inputs = [
+            self._keep_awake_check, self.beam_entry, self.batch_size_entry,
+            self.vad_check, self.cond_prev_check, self.backend_combo,
+            self.device_combo, self.compute_combo,
+            self.diarize_device_combo, self._reset_btn,
+        ]
 
     def _update_model_dir_button_state(self) -> None:
         """Own the "Open model folder" button's enabled state.
@@ -2311,8 +2334,13 @@ class TranscriberApp(tk.Tk):
         underline.grid(row=1, column=0, columnspan=2, sticky="ew")
         self._chip_widgets[key] = tok
         self._chip_labels[key] = phrase
+        self._chip_parts[key] = (phrase, chevron, chev_id, underline)
 
         def hover(on: bool) -> None:
+            # A run holds these values; a chip that cannot be pressed must
+            # not light up under the cursor as though it could.
+            if getattr(self, "_run_locked", False):
+                return
             fg = C.ACCENT if on else C.ACCENT_PRESS
             phrase.configure(foreground=fg)
             chevron.itemconfigure(chev_id, fill=fg)
@@ -2330,8 +2358,9 @@ class TranscriberApp(tk.Tk):
     def _open_chip_menu(self, key: str) -> None:
         """Open the small menu of alternatives under a chip."""
         self._close_chip_menu()
-        # A run has the plan's settings in hand, so its chips do not open.
-        if getattr(self, "_run_locked", False) and key in PLAN_CHIPS.values():
+        # A run has these settings in hand, wherever the chip is: the
+        # settings window opens during one and shows them as fixed.
+        if getattr(self, "_run_locked", False):
             return
         # Dictation clears "Identify speakers" and puts it back when it ends,
         # so while it holds that choice the chip that writes it stays shut.
@@ -2758,15 +2787,12 @@ class TranscriberApp(tk.Tk):
             parent=self)
 
     def _open_advanced_dialog(self) -> None:
-        """Show the Settings dialog sized to its content, centered on parent."""
-        # Settings are snapshotted into RunOptions when a run starts, so edits
-        # made during one are silently discarded. Say so instead of accepting
-        # them; the same rule the queue controls follow.
-        if self._run_active():
-            self._notify_run_busy(
-                "the settings can't be changed — this run already "
-                "has its settings.")
-            return
+        """Show the Settings dialog sized to its content, centered on parent.
+
+        It opens during a run: a user who wants to see what is running
+        should not be turned away. What the run took, it keeps — the window
+        says so and shows those values rather than offering them.
+        """
         # Dictation holds the microphone and a loaded model of its own, and
         # the engine and device choices in here are read when it starts.
         if self._recording_active():
@@ -4660,9 +4686,45 @@ class TranscriberApp(tk.Tk):
         self._update_add_button_state()
         if getattr(self, "_empty_add_btn", None) is not None:
             self._set_button_enabled(self._empty_add_btn, not locked)
-        if getattr(self, "_all_settings_link", None) is not None:
-            self._all_settings_link.configure(
-                foreground=C.TEXT_DISABLED if locked else C.TEXT_TERTIARY)
+        self._set_dialog_locked(locked)
+
+    def _set_dialog_locked(self, locked: bool) -> None:
+        """Show the settings as the run has fixed them, or free them again.
+
+        The window opens during a run — a user checking what is running
+        should not be turned away — so the values the run took are shown
+        and cannot be edited until it finishes.
+        """
+        note = getattr(self, "_adv_locked_note", None)
+        if note is None:
+            return
+        if locked and not note.winfo_manager():
+            note.pack(fill="x", padx=self._s(20), pady=(self._s(8), 0),
+                      after=self._adv_header)
+            # Nothing here can be clicked to change it while the run holds it.
+            self._adv_subtitle.pack_forget()
+        elif not locked and note.winfo_manager():
+            note.pack_forget()
+            self._adv_subtitle.pack(anchor="w", pady=(0, self._s(4)))
+        fg = C.TEXT_DISABLED if locked else C.ACCENT_PRESS
+        rule = C.BORDER_LIGHT if locked else C.CHIP_UNDERLINE
+        cursor = "" if locked else "hand2"
+        for phrase, chevron, chev_id, underline in self._chip_parts.values():
+            try:
+                phrase.configure(foreground=fg, cursor=cursor)
+                chevron.itemconfigure(chev_id, fill=fg)
+                chevron.configure(cursor=cursor)
+                underline.configure(background=rule, cursor=cursor)
+            except tk.TclError:
+                pass
+        state = "disabled" if locked else "normal"
+        for widget in self._adv_inputs:
+            if widget is None:
+                continue
+            try:
+                widget.configure(state=state)
+            except tk.TclError:
+                pass
 
     def _update_queue_button_state(self) -> None:
         """Enable/disable Remove and Clear based on selection and queue state."""
@@ -5462,10 +5524,6 @@ class TranscriberApp(tk.Tk):
             # One call owns every control that must freeze; _run_active() is
             # true from here even though the worker thread has not started yet.
             self._set_run_locked(True)
-            # An already-open settings window would keep accepting edits that
-            # this run has no way to honour.
-            if self._adv_dialog.winfo_viewable():
-                self._adv_dialog.withdraw()
         else:
             self._hide_run_controls()
             self._stop_pause_blink()
