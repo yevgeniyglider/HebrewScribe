@@ -10,6 +10,7 @@ from unittest.mock import patch
 from tests.helpers import NEEDS_SYMLINKS, SYMLINKS_AVAILABLE
 
 from hebrewscribe.core.models import (
+    MIN_MODEL_BIN_BYTES,
     _looks_like_ct2_model_dir, detect_openai_cached_models,
     detect_faster_whisper_local_models, dir_size_bytes, dir_size_gb,
     format_gb, get_cache_dirs, model_lang, superseded_by,
@@ -158,11 +159,25 @@ class TestSizeFormatting(unittest.TestCase):
 
 
 class TestLooksLikeCt2ModelDir(unittest.TestCase):
+    """A directory counts as a model when it could actually be loaded.
+
+    The weight file's size is part of that. An interrupted download leaves
+    a short model.bin beside a complete config, and calling that a model
+    offered it in the list — starred, marked ready, and stating the full
+    catalogue size — for a load that could only fail.
+    """
+
+    @staticmethod
+    def _weights(directory):
+        """A model.bin big enough to be a model."""
+        (directory / "model.bin").write_bytes(
+            b"\x00" * (MIN_MODEL_BIN_BYTES + 1))
+
     def test_valid_model_dir_with_config(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             d = Path(tmpdir) / "model"
             d.mkdir()
-            (d / "model.bin").write_bytes(b"fake")
+            self._weights(d)
             (d / "config.json").write_text("{}")
             self.assertTrue(_looks_like_ct2_model_dir(d))
 
@@ -170,9 +185,25 @@ class TestLooksLikeCt2ModelDir(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             d = Path(tmpdir) / "model"
             d.mkdir()
-            (d / "model.bin").write_bytes(b"fake")
+            self._weights(d)
             (d / "tokenizer.json").write_text("{}")
             self.assertTrue(_looks_like_ct2_model_dir(d))
+
+    def test_a_half_written_weight_file_is_not_a_model(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            d = Path(tmpdir) / "model"
+            d.mkdir()
+            (d / "model.bin").write_bytes(b"\x00" * 100)
+            (d / "config.json").write_text("{}")
+            self.assertFalse(_looks_like_ct2_model_dir(d))
+
+    def test_an_empty_weight_file_is_not_a_model(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            d = Path(tmpdir) / "model"
+            d.mkdir()
+            (d / "model.bin").write_bytes(b"")
+            (d / "config.json").write_text("{}")
+            self.assertFalse(_looks_like_ct2_model_dir(d))
 
     def test_missing_model_bin(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -185,7 +216,7 @@ class TestLooksLikeCt2ModelDir(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             d = Path(tmpdir) / "model"
             d.mkdir()
-            (d / "model.bin").write_bytes(b"fake")
+            self._weights(d)
             self.assertFalse(_looks_like_ct2_model_dir(d))
 
     def test_file_not_dir(self):
@@ -238,7 +269,8 @@ class TestDetectFasterWhisperLocalModels(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             model_dir = Path(tmpdir) / "my-model"
             model_dir.mkdir()
-            (model_dir / "model.bin").write_bytes(b"fake")
+            (model_dir / "model.bin").write_bytes(
+                b"0" * (MIN_MODEL_BIN_BYTES + 1))
             (model_dir / "config.json").write_text("{}")
             result = detect_faster_whisper_local_models([str(model_dir)])
             names = [r[0] for r in result]
@@ -249,7 +281,8 @@ class TestDetectFasterWhisperLocalModels(unittest.TestCase):
             root = Path(tmpdir)
             model_dir = root / "whisper-large-v3"
             model_dir.mkdir()
-            (model_dir / "model.bin").write_bytes(b"fake")
+            (model_dir / "model.bin").write_bytes(
+                b"0" * (MIN_MODEL_BIN_BYTES + 1))
             (model_dir / "config.json").write_text("{}")
             result = detect_faster_whisper_local_models([str(root)])
             names = [r[0] for r in result]
@@ -260,7 +293,8 @@ class TestDetectFasterWhisperLocalModels(unittest.TestCase):
             root = Path(tmpdir)
             model_dir = root / "models--Systran--faster-whisper-large-v3" / "snapshots" / "abc123"
             model_dir.mkdir(parents=True)
-            (model_dir / "model.bin").write_bytes(b"fake")
+            (model_dir / "model.bin").write_bytes(
+                b"0" * (MIN_MODEL_BIN_BYTES + 1))
             (model_dir / "config.json").write_text("{}")
             result = detect_faster_whisper_local_models([str(root)])
             names = [r[0] for r in result]
@@ -282,7 +316,8 @@ class TestDetectFasterWhisperLocalModels(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             model_dir = Path(tmpdir) / "model"
             model_dir.mkdir()
-            (model_dir / "model.bin").write_bytes(b"fake")
+            (model_dir / "model.bin").write_bytes(
+                b"0" * (MIN_MODEL_BIN_BYTES + 1))
             (model_dir / "config.json").write_text("{}")
             result = detect_faster_whisper_local_models([str(model_dir), str(model_dir)])
             paths = [r[1] for r in result]

@@ -338,8 +338,9 @@ def _is_ct2_corruption_error(exc: Exception) -> bool:
     )
 
 
-# Minimum size for a usable CT2 Whisper weight file (tiny is ~75 MB).
-_MIN_MODEL_BIN_BYTES = 10 * 1024 * 1024
+# What counts as a usable weight file is model detection's rule; the
+# recovery path here holds the same line rather than a second copy of it.
+from hebrewscribe.core.models import MIN_MODEL_BIN_BYTES as _MIN_MODEL_BIN_BYTES
 
 # Files required in a CTranslate2 Whisper model directory.
 _CT2_REQUIRED_FILES = (

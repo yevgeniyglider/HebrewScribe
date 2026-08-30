@@ -5,6 +5,7 @@ import json
 import pytest
 
 from hebrewscribe.core import settings
+from hebrewscribe.core.models import MIN_MODEL_BIN_BYTES
 from hebrewscribe.core.settings import (
     CONFIG_DEFAULTS, load_config, migrate_model_policy, save_config,
 )
@@ -269,14 +270,14 @@ class TestLabelToSpecMigration:
         checks the layout, not the name."""
         model_dir = tmp_path / "my-custom-model"
         model_dir.mkdir()
-        (model_dir / "model.bin").write_bytes(b"x" * 1024)
+        (model_dir / "model.bin").write_bytes(b"x" * (MIN_MODEL_BIN_BYTES + 1))
         (model_dir / "config.json").write_text("{}", encoding="utf-8")
         from hebrewscribe.core.models import detect_faster_whisper_local_models
         detected = dict(detect_faster_whisper_local_models([str(tmp_path)]))
         assert "my-custom-model" in detected
         config = {"model_policy_version": 1,
                   "extra_model_roots": [str(tmp_path)],
-                  "last_model_he": "my-custom-model [local] — Multilingual"}
+                  "last_model_he": "my-custom-model [local] — Multilingual · 0.0 GB"}
         assert self._migrate(config) is True
         assert config["last_model_he"] == detected["my-custom-model"]
 
@@ -287,7 +288,7 @@ class TestLabelToSpecMigration:
         convert to the folder's path — not collide with the curated entry."""
         model_dir = tmp_path / "distil-large-v3"
         model_dir.mkdir()
-        (model_dir / "model.bin").write_bytes(b"x" * 1024)
+        (model_dir / "model.bin").write_bytes(b"x" * (MIN_MODEL_BIN_BYTES + 1))
         (model_dir / "config.json").write_text("{}", encoding="utf-8")
         from hebrewscribe.core.models import detect_faster_whisper_local_models
         detected = dict(detect_faster_whisper_local_models([str(tmp_path)]))
@@ -308,7 +309,7 @@ class TestLabelToSpecMigration:
         second = tmp_path / "b" / "whisper-large-v3-ct2"
         for d in (first, second):
             d.mkdir(parents=True)
-            (d / "model.bin").write_bytes(b"x" * 1024)
+            (d / "model.bin").write_bytes(b"x" * (MIN_MODEL_BIN_BYTES + 1))
             (d / "config.json").write_text("{}", encoding="utf-8")
         config = {"model_policy_version": 1,
                   "extra_model_roots": [str(tmp_path / "a"),
@@ -334,10 +335,10 @@ class TestLabelToSpecMigration:
         root = tmp_path / "drive"
         config = {"model_policy_version": 1,
                   "extra_model_roots": [str(root)],
-                  "last_model_he": "my-custom-model [local] — Multilingual"}
+                  "last_model_he": "my-custom-model [local] — Multilingual · 0.0 GB"}
         assert self._migrate(config) is False
         assert config["last_model_he"] == \
-            "my-custom-model [local] — Multilingual"
+            "my-custom-model [local] — Multilingual · 0.0 GB"
         assert config["model_policy_version"] == 1
 
     def test_a_later_launch_that_sees_the_model_finishes_the_job(self,
@@ -345,11 +346,11 @@ class TestLabelToSpecMigration:
         root = tmp_path / "drive"
         config = {"model_policy_version": 1,
                   "extra_model_roots": [str(root)],
-                  "last_model_he": "my-custom-model [local] — Multilingual"}
+                  "last_model_he": "my-custom-model [local] — Multilingual · 0.0 GB"}
         assert self._migrate(config) is False
         model_dir = root / "my-custom-model"
         model_dir.mkdir(parents=True)
-        (model_dir / "model.bin").write_bytes(b"x" * 1024)
+        (model_dir / "model.bin").write_bytes(b"x" * (MIN_MODEL_BIN_BYTES + 1))
         (model_dir / "config.json").write_text("{}", encoding="utf-8")
         assert self._migrate(config) is True
         from hebrewscribe.core.models import detect_faster_whisper_local_models

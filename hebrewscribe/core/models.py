@@ -288,12 +288,25 @@ def detect_openai_cached_models() -> List[str]:
     return sorted(found, key=lambda x: OPENAI_MODELS.index(x) if x in OPENAI_MODELS else 999)
 
 
+# The smallest weight file that can be a usable CT2 Whisper model — the
+# tiny model is about 75 MB. A file below this is an interrupted download or
+# a placeholder, never a model, and offering it as one sends the user into a
+# load that fails with nothing to explain it.
+MIN_MODEL_BIN_BYTES = 10 * 1024 * 1024
+
+
 def _looks_like_ct2_model_dir(path: Path) -> bool:
+    """Whether *path* holds a model that could actually be loaded."""
     if not path.is_dir():
         return False
-    has_model = (path / "model.bin").exists()
-    has_config = (path / "config.json").exists() or (path / "tokenizer.json").exists()
-    return has_model and has_config
+    model_bin = path / "model.bin"
+    try:
+        if model_bin.stat().st_size < MIN_MODEL_BIN_BYTES:
+            return False
+    except OSError:
+        return False  # missing, or unreadable, which comes to the same thing
+    return ((path / "config.json").exists()
+            or (path / "tokenizer.json").exists())
 
 
 def dir_size_bytes(path: Path) -> Optional[int]:
