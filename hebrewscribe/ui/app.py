@@ -4349,7 +4349,11 @@ class TranscriberApp(tk.Tk):
             order[:] = remaining[:insert_at] + moving_paths + remaining[insert_at:]
         else:
             return
-        self._queue.reorder(order)
+        # The queue has the last word: it checks the order against what the
+        # run holds at this moment, which may have moved on since the list
+        # above was composed. A refusal still redraws, so what is on screen
+        # is what actually holds.
+        self._queue.reorder_queued(order)
 
         # Refresh and re-select
         moved_paths = moving_paths

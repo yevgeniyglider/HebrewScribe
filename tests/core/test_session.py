@@ -7,7 +7,7 @@ import time
 from unittest.mock import patch
 
 from hebrewscribe.core.session import (
-    FAILED, QUEUED, RUNNING, FileQueue, TranscriptionSession,
+    DONE, FAILED, QUEUED, RUNNING, FileQueue, TranscriptionSession,
 )
 
 
@@ -50,6 +50,65 @@ class TestMembership:
             q.reorder(["a", "b"])
         except ValueError:
             assert q.paths == ["a"]
+        else:
+            raise AssertionError("a non-permutation was accepted")
+
+
+class TestReorderingWhatIsStillQueued:
+    """Reordering works during a run, for the files it has not reached.
+    What the run has in hand keeps its place — and whether it has a file in
+    hand is decided here, under the lock, not by whoever asked."""
+
+    def _queue(self):
+        q = FileQueue()
+        for p in ("a", "b", "c", "d"):
+            q.add(p)
+        return q
+
+    def test_queued_files_take_the_order_they_are_given(self):
+        q = self._queue()
+        assert q.reorder_queued(["d", "c", "b", "a"]) is True
+        assert q.paths == ["d", "c", "b", "a"]
+
+    def test_a_running_file_keeps_its_place(self):
+        q = self._queue()
+        q.set_status("b", RUNNING)
+        assert q.reorder_queued(["b", "a", "c", "d"]) is False
+        assert q.paths == ["a", "b", "c", "d"]
+
+    def test_the_others_may_still_be_reordered_around_it(self):
+        q = self._queue()
+        q.set_status("b", RUNNING)
+        assert q.reorder_queued(["d", "b", "c", "a"]) is True
+        assert q.paths == ["d", "b", "c", "a"]
+
+    def test_a_finished_file_keeps_its_place_too(self):
+        q = self._queue()
+        q.set_status("a", DONE)
+        assert q.reorder_queued(["b", "a", "c", "d"]) is False
+
+    def test_a_file_claimed_mid_decision_is_refused(self):
+        """The worker takes a file while the drag is in flight. Its status
+        still reads Waiting until the display catches up, so only the claim
+        says it is no longer the caller's to move."""
+        q = self._queue()
+        assert q.next_file() == "a"          # claimed, status still queued
+        assert q.status["a"] == QUEUED
+        assert q.reorder_queued(["b", "a", "c", "d"]) is False
+        assert q.paths == ["a", "b", "c", "d"]
+
+    def test_a_released_claim_frees_the_file_again(self):
+        q = self._queue()
+        q.next_file()
+        q.release_claim("a")
+        assert q.reorder_queued(["b", "a", "c", "d"]) is True
+
+    def test_a_non_permutation_is_still_refused(self):
+        q = self._queue()
+        try:
+            q.reorder_queued(["a", "b", "c"])
+        except ValueError:
+            assert q.paths == ["a", "b", "c", "d"]
         else:
             raise AssertionError("a non-permutation was accepted")
 

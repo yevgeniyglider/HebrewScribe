@@ -89,6 +89,30 @@ class FileQueue:
                                  "the queued paths")
             self.paths[:] = list(new_order)
 
+    def reorder_queued(self, new_order: List[str]) -> bool:
+        """Adopt *new_order* if it leaves every file the run holds in place.
+
+        Reordering is allowed while a run is going, for the files it has not
+        reached. Which files those are is decided here, under the lock,
+        rather than by whoever composed the order: a file the worker took
+        while that was being decided still reads queued until the display
+        catches up, so the claim is consulted as well as the status.
+
+        Returns whether the order was adopted; a caller that is refused
+        should redraw from ``paths``, which is what actually holds.
+        """
+        with self.lock:
+            if sorted(new_order) != sorted(self.paths):
+                raise ValueError("reorder must be handed a permutation of "
+                                 "the queued paths")
+            for index, path in enumerate(self.paths):
+                held = (self.status.get(path, QUEUED) != QUEUED
+                        or path in self.claimed)
+                if held and new_order[index] != path:
+                    return False
+            self.paths[:] = list(new_order)
+            return True
+
     # -- status -------------------------------------------------------------
 
     def set_status(self, path: str, status: str) -> None:
