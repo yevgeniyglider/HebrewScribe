@@ -48,6 +48,7 @@ class RetentionHarness:
     _remember_preview = TranscriberApp._remember_preview
     _open_transcript = TranscriberApp._open_transcript
     _reset_preview = TranscriberApp._reset_preview
+    _stop_reading = TranscriberApp._stop_reading
     _bidi_display = staticmethod(TranscriberApp._bidi_display)
     _is_queued = TranscriberApp._is_queued
     _row_grip = TranscriberApp._row_grip
@@ -239,6 +240,48 @@ class TestTheRowBeingReadSaysSo(unittest.TestCase):
         h.set_tree_row("a.wav")
         self.assertEqual(h.cell_status("a.wav"),
                          presenter.status_text(QUEUED))
+
+
+class TestTheRunTakesThePanelBack(unittest.TestCase):
+    """A finished row can be opened while the next file is still being
+    transcribed. The two texts belong to different files, so the live one
+    arrives in a pane of its own rather than under the one on screen."""
+
+    def _reading_during_a_run(self):
+        h = RetentionHarness()
+        h.stream("a.wav", ["one"])
+        h._open_transcript("a.wav")
+        h._current_file_path = "b.wav"
+        h._append_preview("two")
+        return h
+
+    def test_the_live_segment_has_the_pane_to_itself(self):
+        self.assertEqual(self._reading_during_a_run().preview_text.get(),
+                         "two\n")
+
+    def test_the_row_stops_saying_its_text_is_on_screen(self):
+        h = self._reading_during_a_run()
+        self.assertIsNone(h._reading_path)
+        self.assertEqual(h.cell_status("a.wav"), presenter.status_text(DONE))
+
+    def test_each_file_still_keeps_its_own_lines(self):
+        h = self._reading_during_a_run()
+        self.assertEqual([t for t, _ in h.file_previews["a.wav"]], ["one\n"])
+        self.assertEqual([t for t, _ in h.file_previews["b.wav"]], ["two\n"])
+
+
+class TestClearingThePanelClearsTheRow(unittest.TestCase):
+    """The word on the row is what the panel is showing, so whatever
+    empties the panel has to reach the row that claimed it."""
+
+    def test_the_next_file_takes_the_word_off_the_row(self):
+        h = RetentionHarness()
+        h.stream("a.wav", ["one"])
+        h._open_transcript("a.wav")
+        h._current_file_path = "b.wav"
+        h._reset_preview()
+        self.assertIsNone(h._reading_path)
+        self.assertEqual(h.cell_status("a.wav"), presenter.status_text(DONE))
 
 
 if __name__ == "__main__":

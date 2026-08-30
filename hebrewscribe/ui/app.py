@@ -1738,9 +1738,19 @@ class TranscriberApp(tk.Tk):
         self.preview_text.delete("1.0", "end")
         self._preview_has_content = False
         self._preview_labeled = False
-        self._reading_path = None
+        self._stop_reading()
         self._show_transcript_header(None)
         self._update_copy_link()
+
+    def _stop_reading(self) -> None:
+        """Note that no row's transcript is on screen any more.
+
+        The word a row shows is what the panel is holding, so whatever
+        empties the panel has to reach the row that claimed it.
+        """
+        previous, self._reading_path = self._reading_path, None
+        if previous:
+            self.set_tree_row(previous)
 
     def _update_copy_link(self) -> None:
         """Offer the copy only while the panel holds something to copy."""
@@ -1787,6 +1797,12 @@ class TranscriberApp(tk.Tk):
         paragraph — so the separator is used only where a label is involved,
         which keeps that stream the running list of lines it reads as.
         """
+        if self._reading_path is not None:
+            # A finished file's transcript is on screen and this segment
+            # belongs to another file, so the pane goes back to the run.
+            self._stop_reading()
+            self._show_transcript_header(None)
+            self._preview_has_content = False
         if not self._preview_has_content:
             # The pane holds a status line or nothing; either way it is ours.
             self.preview_text.delete("1.0", "end")

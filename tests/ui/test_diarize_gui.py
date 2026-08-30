@@ -381,6 +381,7 @@ class TestStreamedPreviewHandler:
             self._preview_labeled = False
             self.file_previews = {}
             self._current_file_path = None
+            self._reading_path = None
             self._segments_done = 0
             self._words_transcribed = 0
 
