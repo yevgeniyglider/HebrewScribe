@@ -115,6 +115,48 @@ QUEUE_COLUMN_BUDGET_PX = 479
 # rounding when the sizes are scaled — without any content falling outside.
 QUEUE_OVERFLOW_SLACK_PX = 8
 
+# How far the pointer travels before a press on a row becomes a drag. Below
+# it the press is a click, which is what selects a row and what opens a
+# finished file's transcripts.
+DRAG_THRESHOLD_PX = 5
+
+
+def movable_span(movable: "list[bool]", index: int) -> "tuple[int, int]":
+    """The run of positions the row at *index* may move within, inclusive.
+
+    A row moves among the waiting rows around it, so a drop can never carry
+    a file the run has finished or begun out of the place it holds.
+    """
+    if not movable[index]:
+        return index, index
+    lo = hi = index
+    while lo - 1 >= 0 and movable[lo - 1]:
+        lo -= 1
+    while hi + 1 < len(movable) and movable[hi + 1]:
+        hi += 1
+    return lo, hi
+
+
+def drop_index(row: int, past_the_middle: bool,
+               span: "tuple[int, int]") -> int:
+    """Where the insertion line sits for a pointer over *row*.
+
+    Above that row, or below it once the pointer is past its middle, and
+    always inside *span* — the line does not offer a move that would be
+    refused.
+    """
+    lo, hi = span
+    return max(lo, min(row + 1 if past_the_middle else row, hi + 1))
+
+
+def order_after_drop(paths: List[str], source: int, target: int) -> List[str]:
+    """The order with the row at *source* lifted out and put back at the
+    insertion point *target*, counted in the original list."""
+    order = list(paths)
+    path = order.pop(source)
+    order.insert(target - 1 if target > source else target, path)
+    return order
+
 # The plan card's rows, and the chip key each one's value carries. The keys
 # are the card's own: the settings sentence rebuilds its chips whenever a
 # setting changes, so a key shared between the two surfaces would leave one
@@ -906,6 +948,23 @@ class TranscriberApp(tk.Tk):
         # The Transcript column's offer is text, so the click is placed by
         # column rather than delivered by a widget the row cannot host.
         self.file_tree.bind("<Button-1>", self._on_tree_click, add="+")
+
+        # Dragging a row to reorder it. The lifted row and the line that
+        # shows where it lands are frames placed over the tree, so they
+        # scroll with it; both are children of the tree for that reason.
+        self._drag_path: Optional[str] = None
+        self._drag_from: Optional[int] = None
+        self._drag_start_y = 0
+        self._drag_target: Optional[int] = None
+        self._drag_row = tk.Label(
+            self.file_tree, text="", font=(SYSTEM_FONT, _fs(10)),
+            background=C.BG_ELEVATED, foreground=self.CLR_RUNNING_ACCENT,
+            highlightbackground=C.CHIP_UNDERLINE, highlightthickness=1,
+            anchor="w", padx=self._s(10), pady=self._s(3))
+        self._drag_line = tk.Frame(self.file_tree, background=C.ACCENT)
+        self.file_tree.bind("<Button-1>", self._drag_press, add="+")
+        self.file_tree.bind("<B1-Motion>", self._drag_motion, add="+")
+        self.file_tree.bind("<ButtonRelease-1>", self._drag_release, add="+")
 
         # Keyboard shortcuts for reorder
         self.bind("<Alt-Home>", lambda e: self._move_selection_top())
@@ -4251,6 +4310,108 @@ class TranscriberApp(tk.Tk):
     def _is_movable_index(self, idx: int) -> bool:
         """Whether the file at index *idx* may still change places."""
         return self._is_queued(self.file_paths[idx])
+
+    def _movable_flags(self) -> List[bool]:
+        """Which rows may still change places, in queue order."""
+        return [self._is_queued(p) for p in self.file_paths]
+
+    # --- Dragging a row to reorder it -------------------------------------
+
+    def _drag_press(self, event) -> None:
+        """Remember where a press landed. A drag begins only if it moves."""
+        self._end_drag()
+        item_id = self.file_tree.identify_row(event.y)
+        if not item_id:
+            return
+        for path, row in self.file_items.items():
+            if row != item_id:
+                continue
+            try:
+                index = self.file_paths.index(path)
+            except ValueError:
+                return
+            if self._is_movable_index(index):
+                self._drag_path = path
+                self._drag_from = index
+                self._drag_start_y = event.y
+            return
+
+    def _drag_motion(self, event) -> None:
+        """Lift the row once the press has travelled, then aim the line."""
+        if self._drag_path is None:
+            return
+        if (self._drag_row.winfo_manager() == ""
+                and abs(event.y - self._drag_start_y) < DRAG_THRESHOLD_PX):
+            return
+        span = movable_span(self._movable_flags(), self._drag_from)
+        item_id = self.file_tree.identify_row(event.y)
+        row = next((i for i, p in enumerate(self.file_paths)
+                    if self.file_items.get(p) == item_id), None) \
+            if item_id else None
+        if row is None:
+            # Off the ends of the list: the far end of what the drag reaches.
+            target = span[1] + 1 if event.y > self._drag_start_y else span[0]
+        else:
+            box = self.file_tree.bbox(item_id)
+            past = bool(box) and event.y - box[1] > box[3] // 2
+            target = drop_index(row, past, span)
+        self._drag_target = target
+        self._place_drag_row(event.y)
+        self._place_drag_line(target, span)
+
+    def _drag_release(self, event=None) -> None:
+        """Put the row down where the line stood."""
+        path, source, target = (self._drag_path, self._drag_from,
+                                self._drag_target)
+        lifted = self._drag_row.winfo_manager() != ""
+        self._end_drag()
+        if not lifted or path is None or target is None:
+            return
+        if target in (source, source + 1):
+            return                     # put down where it already was
+        order = order_after_drop(self.file_paths, source, target)
+        self._queue.reorder_queued(order)
+        self.refresh_file_tree()
+        self.update_overall_summary()
+        item_id = self.file_items.get(path)
+        if item_id:
+            self.file_tree.selection_set(item_id)
+        self._flash_rows([path])
+
+    def _end_drag(self) -> None:
+        """Take the lifted row and the line off the list."""
+        for widget in (self._drag_row, self._drag_line):
+            if widget.winfo_manager():
+                widget.place_forget()
+        self._drag_path = None
+        self._drag_from = None
+        self._drag_target = None
+
+    def _place_drag_row(self, pointer_y: int) -> None:
+        """The lifted row, following the pointer over the list."""
+        self._drag_row.configure(text=self._tree_file_display(
+            Path(self._drag_path).name))
+        self._drag_row.place(x=0, y=max(0, pointer_y - self._s(11)),
+                             width=self.file_tree.winfo_width())
+        self._drag_row.lift()
+
+    def _place_drag_line(self, target: int, span) -> None:
+        """The line showing where the row would land."""
+        rows = [self.file_items.get(p) for p in self.file_paths]
+        if target < len(rows) and rows[target]:
+            box = self.file_tree.bbox(rows[target])
+            y = box[1] if box else None
+        else:
+            box = self.file_tree.bbox(rows[-1]) if rows and rows[-1] else None
+            y = box[1] + box[3] if box else None
+        if y is None:
+            if self._drag_line.winfo_manager():
+                self._drag_line.place_forget()
+            return
+        self._drag_line.place(x=0, y=max(0, y - 1),
+                              width=self.file_tree.winfo_width(),
+                              height=self._s(2))
+        self._drag_line.lift()
 
     def _move_selected(self, direction: str) -> None:
         """Move selected Queued rows in the given direction.
