@@ -73,9 +73,19 @@ class RunCardHarness:
         self._last_batch_speed = None
         self._last_batch_eta_s = None
         self.file_durations = {}
+        self.smoothed = []
         from tests.helpers import install_file_queue, install_session
         install_file_queue(self, [], {})
         install_session(self)
+
+    def _smooth_set_progress(self, bar, target):
+        """The animation collapsed to its endpoint: these tests are about
+        which figure each bar is asked for, not how it gets there."""
+        self.smoothed.append((bar, target))
+        bar["value"] = target
+
+    def _asked_of(self, bar):
+        return [target for drawn, target in self.smoothed if drawn is bar]
 
     def _progress(self, phase, percent, eta_seconds=None):
         self._last_file_eta_s = eta_seconds
@@ -164,6 +174,83 @@ class TestTheDetailsSentences(unittest.TestCase):
 
     def test_a_run_that_cannot_measure_itself_yet_says_nothing(self):
         self.assertEqual(RunCardHarness()._run_details_lines(), [])
+
+
+class _DispatchHarness(RunCardHarness):
+    """The card as the engine's progress event reaches it."""
+
+    _handle_event = TranscriberApp._handle_event
+
+    def __init__(self, diarize=False):
+        super().__init__(diarize=diarize)
+        self.title_pct = []
+        self.current_phase_var = _Var("")
+        self.current_file_var = _Var("a.wav")
+        self._current_file_idx = 1
+        self._current_file_total = 2
+        self._last_file_speed = None
+        self._last_file_eta = None
+        self._last_file_elapsed_s = 0.0
+
+    # -- recorded seam ----------------------------------------------------
+    def _apply_app_state(self, state, **kwargs):
+        self.title_pct.append(kwargs.get("file_pct"))
+
+    # -- inert collaborators ----------------------------------------------
+    def _ensure_determinate_progress(self):
+        pass
+
+    def _refresh_run_details(self):
+        pass
+
+    def _refresh_breathing_lines(self):
+        pass
+
+    def _update_batch_eta(self):
+        pass
+
+    def _report(self, phase, percent):
+        self._handle_event("current_progress", {
+            "path": "a.wav", "phase": phase, "percent": percent,
+            "elapsed": 10.0, "speed": 1.0, "eta": 60.0})
+
+
+class TestTheFilesBarIsDrawnOnce(unittest.TestCase):
+    """The card is the one writer on the transcription bar. A second
+    writer working from the raw per-pass figure lands after it, and the
+    bar swings between the two for the length of the pass."""
+
+    def test_the_speaker_pass_leaves_the_transcription_bar_empty(self):
+        h = _DispatchHarness(diarize=True)
+        h._report("identifying_speakers", 98.0)
+        self.assertEqual(h._asked_of(h.current_progress), [0.0])
+        self.assertEqual(h.current_progress["value"], 0.0)
+
+    def test_transcription_is_asked_for_its_own_figure(self):
+        h = _DispatchHarness(diarize=False)
+        h._report("transcribing", 42.0)
+        self.assertEqual(h._asked_of(h.current_progress), [42.0])
+
+
+class TestTheTitleStatesTheWholeFile(unittest.TestCase):
+    """The title and the taskbar take the same figure the card leads
+    with, so neither runs backwards as one pass hands over to the next."""
+
+    def test_the_speaker_pass_does_not_read_as_nearly_done(self):
+        h = _DispatchHarness(diarize=True)
+        h._report("identifying_speakers", 98.0)
+        self.assertEqual(h.title_pct, [49.0])
+
+    def test_the_title_and_the_card_agree(self):
+        h = _DispatchHarness(diarize=True)
+        h._report("transcribing", 20.0)
+        self.assertEqual(h._run_pct_var.get(), "60%")
+        self.assertEqual(h.title_pct, [60.0])
+
+    def test_the_speed_reading_measures_the_whole_file(self):
+        h = _DispatchHarness(diarize=True)
+        h._report("identifying_speakers", 98.0)
+        self.assertEqual(h._current_file_pct, 49.0)
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 from hebrewscribe.core.utils import unique_stem
 from hebrewscribe.core.models import get_cache_dirs
+from hebrewscribe.ui.app import TranscriberApp
 from hebrewscribe.ui.icons import _SCALES
 from tests.helpers import MockApp, fake_cuda_torch
 from tests.core.test_recorder import _make_recorder
@@ -526,6 +527,80 @@ class TestPauseEventsAlwaysPair(unittest.TestCase):
         host.pause_event.set()
         wait_if_paused(host)
         self.assertEqual(host.kinds, ["resumed"])
+
+
+RUN_TITLE = "[1/3 · 42%] a.wav — HebrewScribe"
+
+
+class _BlinkHarness:
+    """The window title, and the three methods that blink it."""
+
+    _start_pause_blink = TranscriberApp._start_pause_blink
+    _do_pause_blink = TranscriberApp._do_pause_blink
+    _stop_pause_blink = TranscriberApp._stop_pause_blink
+
+    def __init__(self):
+        self._title = RUN_TITLE
+        # Set means running; cleared is the paused state the blink runs in.
+        self.pause_event = threading.Event()
+        self.scheduled = []
+        self.cancelled = []
+
+    def title(self, text=None):
+        if text is None:
+            return self._title
+        self._title = text
+
+    def after(self, _ms, func):
+        self.scheduled.append(func)
+        return f"after#{len(self.scheduled)}"
+
+    def after_cancel(self, after_id):
+        self.cancelled.append(after_id)
+
+
+class TestAPauseNeverLeavesTheWindowUnnamed(unittest.TestCase):
+    """The blink alternates the title with a run of spaces. Resuming,
+    stopping after the current file and cancelling all end the blink, and
+    any of them can land on the blank frame — after which nothing renames
+    the window until the next progress report, which the openai-whisper
+    engine never sends."""
+
+    def _blinking_blank(self):
+        h = _BlinkHarness()
+        h._start_pause_blink()
+        h.scheduled.pop()()  # the frame after "[PAUSED]" is the blank one
+        self.assertTrue(h.title().startswith(" "), h.title())
+        return h
+
+    def test_the_run_gets_its_title_back(self):
+        h = self._blinking_blank()
+        h._stop_pause_blink()
+        self.assertEqual(h.title(), RUN_TITLE)
+
+    def test_the_pending_frame_is_cancelled(self):
+        h = self._blinking_blank()
+        h._stop_pause_blink()
+        self.assertEqual(len(h.cancelled), 1)
+
+    def test_a_second_pause_captures_nothing_new(self):
+        """It is already blinking, so the title to come back to is a
+        blink frame — the one it started from is the right one."""
+        h = self._blinking_blank()
+        h._start_pause_blink()
+        h._stop_pause_blink()
+        self.assertEqual(h.title(), RUN_TITLE)
+
+    def test_one_pause_runs_one_blink(self):
+        h = self._blinking_blank()
+        before = len(h.scheduled)
+        h._start_pause_blink()
+        self.assertEqual(len(h.scheduled), before)
+
+    def test_a_run_that_never_paused_keeps_its_title(self):
+        h = _BlinkHarness()
+        h._stop_pause_blink()
+        self.assertEqual(h.title(), RUN_TITLE)
 
 
 class TestQueueOverflowIsMeasuredInPixels(unittest.TestCase):

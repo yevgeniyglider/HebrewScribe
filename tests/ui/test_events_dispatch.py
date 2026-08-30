@@ -43,6 +43,57 @@ def _handled_kinds(func_name, class_name=None):
     return kinds
 
 
+def _branch_calls(kind):
+    """Every ``self.<name>(…)`` the dispatcher makes in *kind*'s branch."""
+    func = next(node for node in ast.walk(_APP_TREE)
+                if isinstance(node, ast.FunctionDef)
+                and node.name == "_handle_event")
+    for node in ast.walk(func):
+        if not isinstance(node, ast.If):
+            continue
+        test = node.test
+        if not (isinstance(test, ast.Compare)
+                and isinstance(test.left, ast.Name)
+                and test.left.id == "kind"
+                and isinstance(test.comparators[0], ast.Constant)
+                and test.comparators[0].value == kind):
+            continue
+        return {call.func.attr
+                for stmt in node.body for call in ast.walk(stmt)
+                if isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute)
+                and isinstance(call.func.value, ast.Name)
+                and call.func.value.id == "self"}
+    raise AssertionError(f"the dispatcher has no branch for {kind!r}")
+
+
+class TestEveryWayARunEndsReturnsTheWindow(unittest.TestCase):
+    """A run ends three ways: it finishes, it fails at the settings, or the
+    worker crashes. All three hand the window back the same way — the
+    running file's card goes, and the plan that Start would run returns
+    with it. Start is a control inside that card, so a branch that leaves
+    it out leaves no way to start the next run."""
+
+    ENDINGS = ("done", "failed", "fatal_error")
+
+    def test_the_plan_comes_back_however_a_run_ends(self):
+        for kind in self.ENDINGS:
+            self.assertIn("_show_plan_card", _branch_calls(kind),
+                          f"a {kind} run leaves no Start button on screen")
+
+    def test_the_running_card_goes_however_a_run_ends(self):
+        # A finished run puts its outcome where the run card was; the two
+        # failure endings simply take it down.
+        self.assertIn("_show_result_card", _branch_calls("done"))
+        for kind in ("failed", "fatal_error"):
+            self.assertIn("_hide_run_card", _branch_calls(kind),
+                          f"a {kind} run leaves its progress on screen")
+
+    def test_the_controls_are_released_however_a_run_ends(self):
+        for kind in self.ENDINGS:
+            self.assertIn("set_controls_running", _branch_calls(kind))
+
+
 class TestDispatcherCoversTheRegistry(unittest.TestCase):
 
     def test_every_registered_kind_has_a_branch(self):

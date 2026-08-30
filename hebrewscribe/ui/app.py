@@ -3147,8 +3147,7 @@ class TranscriberApp(tk.Tk):
         self._set_button_enabled(self._result_show_btn, done > 0)
         edge = self.CLR_SUCCESS_FG if done and not ended_early             else C.TEXT_SECONDARY
         self._result_card_edge.configure(background=edge)
-        if self._run_card_edge.winfo_manager():
-            self._run_card_edge.pack_forget()
+        self._hide_run_card()
         if not self._result_card_edge.winfo_manager():
             self._result_card_edge.pack(
                 fill="x", pady=(0, self._s(2)),
@@ -3204,6 +3203,11 @@ class TranscriberApp(tk.Tk):
         if not self._run_card_edge.winfo_manager():
             self._run_card_edge.pack(fill="x", pady=(0, self._s(8)),
                                      before=self._text_panel)
+
+    def _hide_run_card(self) -> None:
+        """Take it down — however the run ended, it is no longer running."""
+        if self._run_card_edge.winfo_manager():
+            self._run_card_edge.pack_forget()
 
     def _pane_position(self, before) -> dict:
         """Pack *before* that widget when it is on screen, else at the end."""
@@ -4790,7 +4794,10 @@ class TranscriberApp(tk.Tk):
         self._current_file_pct = whole
         if left is not None:
             self._speaker_progress["value"] = left
-        self.current_progress["value"] = right
+        # The one writer on this bar. A second one working from the raw
+        # per-pass figure would land after the animation started here and
+        # swing the bar between the two for the length of the pass.
+        self._smooth_set_progress(self.current_progress, right)
         self._run_time_left_var.set(presenter.time_left_line(
             presenter.duration_words(self._last_file_eta_s)))
 
@@ -5898,6 +5905,11 @@ class TranscriberApp(tk.Tk):
 
     def _start_pause_blink(self) -> None:
         """Begin blinking '[Paused]' in the title bar for visual pause feedback."""
+        if getattr(self, "_pause_blink_id", None) is not None:
+            return  # already blinking: one chain, and one title to return to
+        # What the window is called between frames, so a blink that stops
+        # on a blank one puts the run's own title back.
+        self._title_before_pause = self.title()
         self._pause_blink_visible = True
         self._pause_blink_id: Optional[str] = None
         self._do_pause_blink()
@@ -5914,10 +5926,18 @@ class TranscriberApp(tk.Tk):
         self._pause_blink_id = self.after(800, self._do_pause_blink)
 
     def _stop_pause_blink(self) -> None:
-        """Stop the pause blink and restore normal title."""
-        if hasattr(self, "_pause_blink_id") and self._pause_blink_id:
+        """Stop the pause blink and put the run's own title back.
+
+        The blink alternates the title with a run of spaces, so stopping
+        on that frame would leave the window unnamed until something else
+        renamed it — and a resumed run is renamed by its next progress
+        report, which one of the engines never sends.
+        """
+        if getattr(self, "_pause_blink_id", None):
             self.after_cancel(self._pause_blink_id)
             self._pause_blink_id = None
+            if getattr(self, "_title_before_pause", ""):
+                self.title(self._title_before_pause)
 
     # --- Elapsed ticker (1-second independent refresh) ---
 
@@ -6698,8 +6718,6 @@ class TranscriberApp(tk.Tk):
         elif kind == "current_progress":
             self._ensure_determinate_progress()
             percent = max(0.0, min(100.0, float(payload.get("percent", 0.0))))
-            self._smooth_set_progress(self.current_progress, percent)
-            self._current_file_pct = percent
             self.current_phase_var.set(
                 presenter.phase_label(payload["phase"])
                 if payload.get("phase") else self.current_phase_var.get())
@@ -6716,12 +6734,14 @@ class TranscriberApp(tk.Tk):
             total_sec = payload.get("total_seconds")
             self._render_run_progress(payload)
             self._refresh_run_details()
-            # Update title with per-file percent
+            # The whole file's figure, the same one the card leads with —
+            # the raw per-pass percentage would send the title and the
+            # taskbar backwards as one pass hands over to the next.
             self._apply_app_state("running",
                                   idx=self._current_file_idx,
                                   total=self._current_file_total,
                                   filename=self.current_file_var.get(),
-                                  file_pct=percent)
+                                  file_pct=self._current_file_pct)
             # Update batch ETA: current file's contribution
             if processed is not None and total_sec is not None and total_sec > 0:
                 self._batch_audio_done_current = float(processed)
@@ -6889,6 +6909,10 @@ class TranscriberApp(tk.Tk):
             self._last_job_wall = wall_seconds
             self._refresh_breathing_lines()
             self.update_overall_summary()
+            # Start is a control inside the plan card, so the window has to
+            # be handed back the same way a finished run hands it back.
+            self._hide_run_card()
+            self._show_plan_card()
             self._apply_app_state("failed",
                                   message=f"Transcription failed: {payload['message']}",
                                   wall_seconds=wall_seconds)
@@ -6909,6 +6933,8 @@ class TranscriberApp(tk.Tk):
             self._last_job_wall = wall_seconds
             self._refresh_breathing_lines()
             self.update_overall_summary()
+            self._hide_run_card()
+            self._show_plan_card()
             msg = payload.get("message", "Unexpected internal error.")
             self._apply_app_state("failed", message=msg, wall_seconds=wall_seconds)
             self.log(f"Fatal error: {msg}")
