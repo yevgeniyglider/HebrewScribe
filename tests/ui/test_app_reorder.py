@@ -124,11 +124,6 @@ class ReorderHarness:
         self.file_durations = {}
         self.file_errors = {}
         self._tree_progress = {}
-        self._btn_move_top = _FakeBtn()
-        self._btn_move_up = _FakeBtn()
-        self._btn_move_down = _FakeBtn()
-        self._btn_move_bottom = _FakeBtn()
-
         self._build_tree()
 
     def _build_tree(self):
@@ -193,11 +188,6 @@ class ReorderHarness:
         # Import the actual method logic — we bind it from the real class
         from hebrewscribe.ui.app import TranscriberApp
         TranscriberApp._move_selected(self, direction)
-
-
-class _FakeBtn:
-    def __init__(self):
-        self.enabled = False
 
 
 # ---------------------------------------------------------------------------

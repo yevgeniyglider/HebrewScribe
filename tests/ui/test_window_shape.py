@@ -111,6 +111,32 @@ class TestTheWindowFoot(unittest.TestCase):
         self.assertTrue(hasattr(TranscriberApp, "_detect_device_info"))
 
 
+class TestTheToolbarIsWhatActsOnTheQueue(unittest.TestCase):
+    """Add files, Add folder, Remove, Clear session — and Record at the end
+    when the setting that offers it is on. Reordering is a drag, so the four
+    arrows the toolbar used to carry are gone."""
+
+    def setUp(self):
+        self.attrs = _self_attributes()
+
+    def test_the_four_move_buttons_are_gone(self):
+        for gone in ("_btn_move_top", "_btn_move_up", "_btn_move_down",
+                     "_btn_move_bottom"):
+            self.assertTrue(gone not in self.attrs,
+                            f"{gone} outlived the arrows")
+
+    def test_what_can_move_is_still_worked_out(self):
+        """The context menu offers exactly what the arrows used to."""
+        self.assertIn("_move_capability", self.attrs)
+        self.assertTrue(hasattr(TranscriberApp, "_update_move_button_state"))
+
+    def test_every_way_of_moving_a_row_survives(self):
+        for kept in ("_move_selection_top", "_move_selection_up",
+                     "_move_selection_down", "_move_selection_bottom"):
+            self.assertTrue(hasattr(TranscriberApp, kept),
+                            f"{kept} is what Alt+arrow and the menu call")
+
+
 class _LogHarness:
     """The app, reduced to the one method that narrates a run."""
 

@@ -760,25 +760,6 @@ class TranscriberApp(tk.Tk):
         else:
             self.record_button = None
 
-        # Reorder buttons live in the toolbar (right-aligned cluster) so the
-        # tree's left edge aligns with the toolbar instead of an off-grid
-        # floating gutter. Rightmost = move-bottom; visual order ⤒ ↑ ↓ ⤓.
-        _mod = "⌥" if sys.platform == "darwin" else "Alt+"
-        self._btn_move_bottom = self._make_button(toolbar, text="", command=self._move_selection_bottom, icon_name="move-bottom")
-        self._btn_move_bottom.pack(side="right")
-        ToolTip(self._btn_move_bottom, f"Move to bottom ({_mod}End)")
-        self._btn_move_down = self._make_button(toolbar, text="", command=self._move_selection_down, icon_name="move-down")
-        self._btn_move_down.pack(side="right", padx=(0, 2))
-        ToolTip(self._btn_move_down, f"Move down ({_mod}Down)")
-        self._btn_move_up = self._make_button(toolbar, text="", command=self._move_selection_up, icon_name="move-up")
-        self._btn_move_up.pack(side="right", padx=(0, 2))
-        ToolTip(self._btn_move_up, f"Move up ({_mod}Up)")
-        self._btn_move_top = self._make_button(toolbar, text="", command=self._move_selection_top, icon_name="move-top")
-        self._btn_move_top.pack(side="right", padx=(0, 2))
-        ToolTip(self._btn_move_top, f"Move to top ({_mod}Home)")
-        for btn in (self._btn_move_top, self._btn_move_up, self._btn_move_down, self._btn_move_bottom):
-            self._set_button_enabled(btn, False)
-
         tree_container = ttk.Frame(files_frame)
         tree_container.pack(fill="both", expand=True)
 
@@ -4355,15 +4336,12 @@ class TranscriberApp(tk.Tk):
         self._update_move_button_state()
 
     def _clear_move_capability(self) -> None:
-        """Nothing is movable: disable all four and publish that."""
+        """Nothing in the selection can move."""
         self._move_capability = {"top": False, "up": False,
                                  "down": False, "bottom": False}
-        for btn in (self._btn_move_top, self._btn_move_up,
-                    self._btn_move_down, self._btn_move_bottom):
-            self._set_button_enabled(btn, False)
 
     def _update_move_button_state(self) -> None:
-        """Enable/disable move buttons based on selection state."""
+        """Work out which way the selection can move, if any."""
 
         selected = self.file_tree.selection()
         # Reordering a batch that is already running has no effect on it, so
@@ -4429,11 +4407,7 @@ class TranscriberApp(tk.Tk):
         up = can_up and not at_top
         down = can_down and not at_bottom
         bottom = not at_bottom
-        self._set_button_enabled(self._btn_move_top, top)
-        self._set_button_enabled(self._btn_move_up, up)
-        self._set_button_enabled(self._btn_move_down, down)
-        self._set_button_enabled(self._btn_move_bottom, bottom)
-        # Published so the context menu offers exactly what the toolbar does.
+        # Read by the context menu, so it offers exactly what can happen.
         self._move_capability = {"top": top, "up": up,
                                  "down": down, "bottom": bottom}
 
