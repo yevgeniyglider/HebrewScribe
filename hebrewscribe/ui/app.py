@@ -5921,14 +5921,16 @@ class TranscriberApp(tk.Tk):
             if self.prevent_sleep_var.get():
                 if not self._sleep_inhibitor.acquire():
                     self.log("Warning: could not prevent system sleep. Your computer may sleep during long batches.")
-            # Detect device info and start tickers
             self._detect_device_info()
-            self._start_elapsed_ticker()
-            self._refresh_vram()
 
             # The session resets the flags, the pause clock and the run
             # counters, then starts the guarded worker thread.
             self._session.start(opts)
+
+            # Both readings refresh only while that thread is alive, so
+            # they are started once it exists.
+            self._start_elapsed_ticker()
+            self._refresh_vram()
         except Exception:
             # No worker was started, so nothing will post done/failed and
             # nothing else would ever call set_controls_running(False).

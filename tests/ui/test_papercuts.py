@@ -1166,6 +1166,51 @@ class TestBothScrollbarSyncCallSitesArePresent(unittest.TestCase):
                           f"line {call.lineno}: no has_rows")
 
 
+class TestTheRunsOwnClocksStartWithTheRun(unittest.TestCase):
+    """The elapsed reading and the device reading both stop the moment
+    there is no live worker thread, and starting the session is what
+    creates that thread. Scheduled before it, each returns at once and
+    never reschedules, so neither ever refreshes again."""
+
+    @staticmethod
+    def _first_lines(func_name):
+        """Where each ``self.x()`` call in *func_name* first appears."""
+        import ast
+        from pathlib import Path
+
+        import hebrewscribe.ui.app as app_mod
+        tree = ast.parse(Path(app_mod.__file__).read_text(encoding="utf-8"))
+        func = next(node for node in ast.walk(tree)
+                    if isinstance(node, ast.FunctionDef)
+                    and node.name == func_name)
+        lines = {}
+        for node in ast.walk(func):
+            if not (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)):
+                continue
+            target = node.func.value
+            if isinstance(target, ast.Name) and target.id == "self":
+                lines.setdefault(node.func.attr, node.lineno)
+            elif (isinstance(target, ast.Attribute)
+                  and target.attr == "_session"):
+                lines.setdefault(f"_session.{node.func.attr}", node.lineno)
+        return lines
+
+    def setUp(self):
+        self.lines = self._first_lines("start_transcription")
+
+    def test_the_session_is_started_at_all(self):
+        self.assertIn("_session.start", self.lines)
+
+    def test_the_elapsed_clock_starts_after_it(self):
+        self.assertLess(self.lines["_session.start"],
+                        self.lines["_start_elapsed_ticker"])
+
+    def test_the_device_reading_starts_after_it_too(self):
+        self.assertLess(self.lines["_session.start"],
+                        self.lines["_refresh_vram"])
+
+
 class _FakeLabel:
     def __init__(self, foreground=""):
         self._fg = foreground
