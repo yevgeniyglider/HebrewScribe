@@ -1206,6 +1206,7 @@ class TestStopKeepsTheSentenceStillArriving(unittest.TestCase):
 
         class _App:
             _handle_event = TranscriberApp._handle_event
+            _reset_record_button = TranscriberApp._reset_record_button
             CLR_ERROR_FG = "#ff0000"
             record_button = None
 

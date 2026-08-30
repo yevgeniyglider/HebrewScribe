@@ -6116,10 +6116,7 @@ class TranscriberApp(tk.Tk):
             if self._recording_active():
                 self._stop_recording()
             # Hide the dictation pane if visible, restore the plan card
-            if self._recording_panel.winfo_manager():
-                self._recording_panel.pack_forget()
-                if not self._run_details_frame.winfo_manager():
-                    self._show_plan_card()
+            self._hide_recording_panel()
             # Hide Record button
             if self.record_button and self.record_button.winfo_manager():
                 self.record_button.pack_forget()
@@ -6231,6 +6228,13 @@ class TranscriberApp(tk.Tk):
             self._recorder.start()
         except Exception:
             self._recorder = None
+            # Nothing of dictation reached the microphone, so nothing of it
+            # stays on screen. Without this the window keeps a red "Stop
+            # recording" over an empty pane, and only a recorder that was
+            # never built could put it back.
+            self._hide_recording_panel()
+            self._reset_record_button()
+            self._rec_status_var.set("")
             self._set_recording_locked(False)
             raise
 
@@ -6241,6 +6245,33 @@ class TranscriberApp(tk.Tk):
             self._run_details_frame.pack_forget()
         if not self._recording_panel.winfo_manager():
             self._recording_panel.pack(fill="both", expand=True)
+
+    def _hide_recording_panel(self) -> None:
+        """Take the dictation pane away and give the panel back.
+
+        The inverse of showing it, in one place: the pane goes, the width
+        it was given goes with it, and the plan is what the panel shows
+        again unless a run's own totals are open there.
+        """
+        if not self._recording_panel.winfo_manager():
+            return
+        self._recording_panel.pack_forget()
+        self._restore_pre_recording_sash()
+        if not self._run_details_frame.winfo_manager():
+            self._show_plan_card()
+
+    def _reset_record_button(self) -> None:
+        """Put Record back to the word and the colours it idles in."""
+        if not self.record_button:
+            return
+        colors = self._BTN_STYLES["secondary"]
+        self.record_button.configure(
+            text="  Record  ",
+            background=colors["bg"],
+            foreground=colors["fg"],
+            activebackground=colors["press_bg"],
+        )
+        self.record_button._btn_colors = colors
 
     def _set_recording_locked(self, locked: bool) -> None:
         """Freeze/unfreeze every control that must not be used while dictating.
@@ -7014,15 +7045,8 @@ class TranscriberApp(tk.Tk):
             # Recording finished — reset the Record button (kept disabled by
             # _stop_recording while the recorder threads wound down) and the
             # status, unless an error message is showing.
+            self._reset_record_button()
             if self.record_button:
-                colors = self._BTN_STYLES["secondary"]
-                self.record_button.configure(
-                    text="  Record  ",
-                    background=colors["bg"],
-                    foreground=colors["fg"],
-                    activebackground=colors["press_bg"],
-                )
-                self.record_button._btn_colors = colors
                 self._set_button_enabled(self.record_button, True)
             # rec_stopped also arrives when a session ends on its own, with
             # no call to _stop_recording to clear the reference. Drop it here

@@ -606,6 +606,7 @@ class _DictationStartHarness(_PlanCardStub):
         self.model_map = {"acme/model [hub]": "acme/model"}
         self.record_button = None
         self.diarize_check = None
+        self._sash_restored = 0
         self._plan_card = _FakePanel(self, "plan")
         self._run_details_frame = _FakePanel(self, "run_details")
         # Not on screen until dictation starts, as in the real window.
@@ -631,7 +632,13 @@ class _DictationStartHarness(_PlanCardStub):
     def _widen_for_recording(self):
         self.panels_touched.append(("widen", None))
 
+    _BTN_STYLES = TranscriberApp._BTN_STYLES
     _show_recording_panel = TranscriberApp._show_recording_panel
+    _hide_recording_panel = TranscriberApp._hide_recording_panel
+    _reset_record_button = TranscriberApp._reset_record_button
+
+    def _restore_pre_recording_sash(self):
+        self._sash_restored += 1
 
     def _set_recording_locked(self, locked):
         self._recording_locked = locked
@@ -741,6 +748,46 @@ class TestDictationConfirmsFirstDownload:
 
         assert app.confirmed_specs == ["Systran/faster-whisper-large-v3"]
         assert built["model_spec"] == "Systran/faster-whisper-large-v3"
+
+
+class TestDictationThatCannotReachTheMicrophone:
+    """Opening the audio stream can fail — no microphone attached, or one
+    another program is holding. Nothing of dictation ever ran, so nothing
+    of it is left on screen: the pane, the button and the frozen controls
+    all go back the way they were."""
+
+    def _failed_start(self):
+        app = _DictationStartHarness(confirm=True)
+        app.record_button = _FakeWidget(text="  Stop recording  ")
+
+        class _FailingRecorder:
+            def __init__(self, **kwargs):
+                pass
+
+            def start(self):
+                raise OSError("no default input device")
+
+        import hebrewscribe.core.recorder as rec_mod
+        with patch.object(rec_mod, "LiveRecorder", _FailingRecorder):
+            with pytest.raises(OSError):
+                app._start_recording()
+        return app
+
+    def test_the_controls_are_free_again(self):
+        assert self._failed_start()._recording_locked is False
+
+    def test_the_button_offers_to_record_again(self):
+        app = self._failed_start()
+        assert app.record_button.cget("text").strip() == "Record"
+
+    def test_the_pane_it_opened_is_gone(self):
+        app = self._failed_start()
+        assert ("pack_forget", "recording") in app.panels_touched
+        assert app._plan_card.winfo_manager()
+        assert app._sash_restored == 1
+
+    def test_no_recorder_is_left_behind(self):
+        assert self._failed_start()._recorder is None
 
 
 # ---------------------------------------------------------------------------
@@ -952,6 +999,7 @@ class _DictationToggleHarness(_PlanCardStub):
     """Carries only what the experimental toggle reads."""
 
     _update_recording_visibility = TranscriberApp._update_recording_visibility
+    _hide_recording_panel = TranscriberApp._hide_recording_panel
     _confirm_dictation_off = TranscriberApp._confirm_dictation_off
     _unsaved_dictation = TranscriberApp._unsaved_dictation
 
@@ -962,6 +1010,7 @@ class _DictationToggleHarness(_PlanCardStub):
         self._adv_dialog = object()
         self.record_button = None
         self.panels_touched = []
+        self._sash_restored = 0
         self._recording_panel = _FakePanel(self, "recording", mapped=True)
         self._plan_card = _FakePanel(self, "plan", mapped=False)
         self._run_details_frame = _FakePanel(self, "run_details", mapped=False)
@@ -970,6 +1019,9 @@ class _DictationToggleHarness(_PlanCardStub):
 
     def _recording_active(self):
         return False
+
+    def _restore_pre_recording_sash(self):
+        self._sash_restored += 1
 
     def save_config_from_ui(self):
         self.saved_config += 1
