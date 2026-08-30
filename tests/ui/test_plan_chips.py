@@ -7,6 +7,7 @@ shared key would leave the other surface pointing at a destroyed widget.
 """
 
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from hebrewscribe.core.utils import LANGUAGE_OPTIONS
@@ -42,6 +43,7 @@ class ChipHarness:
     _speakers_within_menu = TranscriberApp._speakers_within_menu
     _chip_menu_rows = TranscriberApp._chip_menu_rows
     _pick_from_menu = TranscriberApp._pick_from_menu
+    _run_from_menu = TranscriberApp._run_from_menu
     _choose_language = TranscriberApp._choose_language
     _on_language_display_changed = TranscriberApp._on_language_display_changed
     _choose_speaker_labels = TranscriberApp._choose_speaker_labels
@@ -53,7 +55,8 @@ class ChipHarness:
     _open_chip_menu = TranscriberApp._open_chip_menu
 
     def __init__(self, language="he", preset="quality", diarize=False,
-                 formats=("txt", "srt")):
+                 formats=("txt", "srt"), output_dir=""):
+        self.output_dir_var = _Var(output_dir)
         self.language_var = _Var(language)
         self._lang_display_var = _Var(LANGUAGE_DISPLAY.get(language, language))
         self.speed_preset_var = _Var(preset)
@@ -69,6 +72,8 @@ class ChipHarness:
         self.batch_size_var = _Var("0")
         self._chip_menu = None
         self.language_changed = 0
+        self.chose_folder = 0
+        self.opened_folder = 0
         self.closed = 0
         self.saved = 0
 
@@ -76,6 +81,12 @@ class ChipHarness:
 
     def _on_language_changed(self):
         self.language_changed += 1
+
+    def choose_output_dir(self):
+        self.chose_folder += 1
+
+    def open_output_folder(self):
+        self.opened_folder += 1
 
     def _close_chip_menu(self):
         self.closed += 1
@@ -241,6 +252,48 @@ class TestTheFormatsChip(unittest.TestCase):
         h.pick("plan_formats", "Data file (.json)")
         self.assertTrue(h.format_vars["json"].get())
         self.assertTrue(h.format_vars["txt"].get())
+
+
+class TestTheSaveToChip(unittest.TestCase):
+    """The chip is the way to the output folder: it picks one, and it is
+    where the folder is opened now the action bar is gone."""
+
+    def test_with_no_folder_it_only_offers_to_choose_one(self):
+        h = ChipHarness(output_dir="")
+        self.assertEqual(h.labels("plan_save_to"), ["Choose a folder…"])
+
+    def test_with_a_folder_it_offers_to_change_or_open_it(self):
+        h = ChipHarness(output_dir=str(Path("/work/Transcripts")))
+        self.assertEqual(h.labels("plan_save_to"),
+                         ["Choose another folder…", "Open this folder"])
+
+    def test_the_open_row_names_where_the_folder_is(self):
+        folder = str(Path("/work/Transcripts"))
+        h = ChipHarness(output_dir=folder)
+        descriptions = [desc for _l, desc, _r, _c, _cmd
+                        in h.rows("plan_save_to")]
+        self.assertIn(folder, descriptions)
+
+    def test_neither_row_is_ticked(self):
+        h = ChipHarness(output_dir=str(Path("/work/Transcripts")))
+        self.assertEqual(h.ticked("plan_save_to"), [])
+
+    def test_choosing_a_folder_opens_the_picker(self):
+        h = ChipHarness(output_dir="")
+        h.pick("plan_save_to", "Choose a folder…")
+        self.assertEqual(h.chose_folder, 1)
+        self.assertEqual(h.opened_folder, 0)
+
+    def test_opening_it_hands_the_folder_to_the_file_manager(self):
+        h = ChipHarness(output_dir=str(Path("/work/Transcripts")))
+        h.pick("plan_save_to", "Open this folder")
+        self.assertEqual(h.opened_folder, 1)
+        self.assertEqual(h.chose_folder, 0)
+
+    def test_a_pick_closes_the_menu_before_the_dialog_opens(self):
+        h = ChipHarness(output_dir="")
+        h.pick("plan_save_to", "Choose a folder…")
+        self.assertEqual(h.closed, 1)
 
 
 class TestTheSentenceMenusAreUnchanged(unittest.TestCase):

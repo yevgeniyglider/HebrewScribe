@@ -2771,6 +2771,11 @@ class TranscriberApp(tk.Tk):
         self._close_chip_menu()
         action(value)
 
+    def _run_from_menu(self, action) -> None:
+        """Close the menu, then run a row that opens something of its own."""
+        self._close_chip_menu()
+        action()
+
     def _toggle_format_from_menu(self, fmt: str) -> None:
         """Flip one format and refresh the open menu's check marks; the
         menu stays open so several formats can be chosen in one visit."""
@@ -2832,6 +2837,18 @@ class TranscriberApp(tk.Tk):
         elif key == "overwrite":
             offer(self._OVERWRITE_MENU, bool(self.overwrite_outputs_var.get()),
                   self._choose_overwrite)
+        elif key == "plan_save_to":
+            # Actions rather than values: a folder is picked in a chooser,
+            # and this is the way to the one already chosen. The row names
+            # the whole path, which the chip has only room to end with.
+            folder = self.output_dir_var.get().strip()
+            rows.append(("Choose another folder…" if folder
+                         else "Choose a folder…", "", False, False,
+                         lambda: self._run_from_menu(self.choose_output_dir)))
+            if folder:
+                rows.append(("Open this folder", folder, False, False,
+                             lambda: self._run_from_menu(
+                                 self.open_output_folder)))
         return rows
 
     def _fill_chip_menu(self, inner: tk.Frame, key: str) -> None:
