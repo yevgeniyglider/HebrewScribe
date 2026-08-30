@@ -1355,11 +1355,16 @@ def write_outputs(host: ProgressHost, source_file: Path, opts: RunOptions,
     stem = unique_stem(source_file, out_dir, opts.formats, used_stems,
                        overwrite=opts.overwrite_outputs)
 
+    # Both of these change what the user finds on disk, so both are said
+    # out loud: the terminal prints a log line only at warning level, and a
+    # file quietly written under another name is the thing worth knowing.
     if stem != safe_stem(source_file):
-        host.post_event("log", message=f"Output renamed to '{stem}.*' to avoid collision")
+        host.post_event("log", level="warning",
+                        message=f"Output renamed to '{stem}.*' to avoid collision")
     elif opts.overwrite_outputs and any(
             (out_dir / f"{stem}.{fmt}").exists() for fmt in opts.formats):
-        host.post_event("log", message=f"Replacing the existing '{stem}.*'")
+        host.post_event("log", level="warning",
+                        message=f"Replacing the existing '{stem}.*'")
 
     written: List[str] = []
     if "txt" in opts.formats:

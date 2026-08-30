@@ -722,3 +722,41 @@ class TestAFallbackThatFailsKeepsTheTextSomewhere:
         parts = list(tmp_path.glob("*.part"))
         assert parts, "the only complete copy was deleted"
         assert parts[0].read_text(encoding="utf-8") == "the whole transcript\n"
+
+
+class TestTheUserIsToldWhereTheFileWent(unittest.TestCase):
+    """A file written under a different name says so where it can be read.
+
+    The terminal command prints a log line only at warning level, so a
+    collision rename posted without one renamed the file in silence.
+    """
+
+    def _events(self):
+        from tests.helpers import MockApp
+
+        with tempfile.TemporaryDirectory() as out:
+            app = MockApp()
+            opts = RunOptions(
+                backend="faster-whisper", model_spec="large-v3",
+                output_dir=out, language="he", task="transcribe",
+                device="cpu", compute_type="int8", beam_size=1,
+                vad_filter=True, condition_on_previous_text=False,
+                batch_size=0, formats=["txt"],
+            )
+            result = as_result({"text": "hello", "segments": [],
+                                "language": "en"})
+            used = set()
+            # Two files with the same stem, from different folders, writing
+            # into one output folder: the second cannot keep its own name.
+            for folder in ("a", "b"):
+                source = Path(out) / folder / "clip.wav"
+                source.parent.mkdir(exist_ok=True)
+                source.write_bytes(b"RIFF")
+                write_outputs(app, source, opts, result, used)
+            return [p for k, p in app.events if k == "log"]
+
+    def test_a_rename_is_said_at_a_level_the_terminal_prints(self):
+        said = [p for p in self._events()
+                if "renamed" in p["message"]]
+        self.assertTrue(said, "no rename was reported at all")
+        self.assertEqual(said[0].get("level"), "warning")

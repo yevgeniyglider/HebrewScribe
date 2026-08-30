@@ -99,13 +99,16 @@ def _validate(args) -> List[str]:
     paths = []
     for raw in args.paths:
         p = Path(raw)
+        # Everything checked here is bad usage, and shares the code the
+        # docstring gives it. Exit 1 belongs to a run that started and did
+        # not finish; a script that cannot tell the two apart has to guess.
         if not p.is_file():
             print(f"Not a file: {raw}", file=sys.stderr)
-            raise SystemExit(EXIT_FAILED)
+            raise SystemExit(EXIT_ENVIRONMENT)
         if p.suffix.lower() not in AUDIO_EXTENSIONS:
             print(f"Not a supported audio or video type: {raw}",
                   file=sys.stderr)
-            raise SystemExit(EXIT_FAILED)
+            raise SystemExit(EXIT_ENVIRONMENT)
         paths.append(str(p))
     formats = [f.strip() for f in args.formats.split(",") if f.strip()]
     bad = [f for f in formats if f not in OUTPUT_FORMATS]

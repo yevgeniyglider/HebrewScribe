@@ -34,17 +34,40 @@ DONE_CANCELLED = ("done", {"done_count": 0, "failed_count": 0,
 
 
 class TestParsing:
-    def test_a_missing_file_fails(self, tmp_path, capsys):
+    """Everything checked before a run starts is bad usage, and says so.
+
+    A script has only the exit code to go on. An argument the command could
+    not use is exit 2, the same as any other usage error; exit 1 is reserved
+    for a run that started and did not finish, so the two can be told apart.
+    """
+
+    def test_a_missing_file_is_bad_usage(self, tmp_path, capsys):
         with pytest.raises(SystemExit) as e:
             cli.main(["transcribe", str(tmp_path / "absent.wav")])
-        assert e.value.code == cli.EXIT_FAILED
+        assert e.value.code == cli.EXIT_ENVIRONMENT
 
-    def test_an_unsupported_type_fails(self, tmp_path):
+    def test_an_unsupported_type_is_bad_usage(self, tmp_path):
         p = tmp_path / "notes.txt"
         p.write_text("hello", encoding="utf-8")
         with pytest.raises(SystemExit) as e:
             cli.main(["transcribe", str(p)])
-        assert e.value.code == cli.EXIT_FAILED
+        assert e.value.code == cli.EXIT_ENVIRONMENT
+
+    def test_every_pre_flight_refusal_uses_the_same_code(self, tmp_path):
+        """A missing file, an unsupported type and an unknown format are one
+        kind of problem; a script cannot act on them differently."""
+        notes = tmp_path / "notes.txt"
+        notes.write_text("hello", encoding="utf-8")
+        wav = tmp_path / "clip.wav"
+        wav.write_bytes(b"RIFF")
+        codes = []
+        for argv in (["transcribe", str(tmp_path / "absent.wav")],
+                     ["transcribe", str(notes)],
+                     ["transcribe", str(wav), "--formats", "docx"]):
+            with pytest.raises(SystemExit) as e:
+                cli.main(argv)
+            codes.append(e.value.code)
+        assert codes == [cli.EXIT_ENVIRONMENT] * 3
 
     def test_an_unknown_format_is_an_environment_error(self, wav):
         with pytest.raises(SystemExit) as e:
@@ -224,5 +247,5 @@ class TestModuleEntryPoint:
              str(tmp_path / "absent.wav")],
             capture_output=True, text=True,
             cwd=str(Path(__file__).parent.parent.parent), timeout=60)
-        assert result.returncode == cli.EXIT_FAILED
+        assert result.returncode == cli.EXIT_ENVIRONMENT
         assert "Not a file" in result.stderr
