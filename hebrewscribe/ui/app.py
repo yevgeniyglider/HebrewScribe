@@ -116,6 +116,18 @@ QUEUE_COLUMN_BUDGET_PX = 479
 # rounding when the sizes are scaled — without any content falling outside.
 QUEUE_OVERFLOW_SLACK_PX = 8
 
+# The plan card's rows, and the chip key each one's value carries. The keys
+# are the card's own: the settings sentence rebuilds its chips whenever a
+# setting changes, so a key shared between the two surfaces would leave one
+# of them pointing at a widget that no longer exists.
+PLAN_CHIPS = {
+    "Language": "plan_language",
+    "Accuracy": "plan_accuracy",
+    "Speakers": "plan_speakers",
+    "Save as": "plan_formats",
+    "Save to": "plan_save_to",
+}
+
 
 def hidden_scroll_px(first: float, last: float, viewport_px: int) -> float:
     """Pixels of content outside a scrollbar's visible span.
@@ -304,6 +316,13 @@ class TranscriberApp(tk.Tk):
         # checkbox. None whenever the microphone is not live.
         self._diarize_before_recording: Optional[bool] = None
         self._recording_locked: bool = False
+
+        # Chips, by key: the token a menu opens under, and the label inside
+        # it that carries the value. Both surfaces that build chips register
+        # here, so neither depends on the other having been built first.
+        self._chip_widgets: Dict[str, tk.Frame] = {}
+        self._chip_labels: Dict[str, tk.Label] = {}
+        self._chip_menu = None
 
         self.model_map: Dict[str, str] = {}
         # Language affinity per offered label, recorded from each model's
@@ -1209,8 +1228,9 @@ class TranscriberApp(tk.Tk):
                               padx=_s(14), pady=_s(12))
         plan_inner.pack(fill="x")
         plan_inner.grid_columnconfigure(1, weight=1)
-        # One label per setting, kept so _refresh_plan_card can rewrite the
-        # values without rebuilding the card.
+        # Every value is a chip: the row states the setting and opens the
+        # alternatives. The phrase labels are kept so _refresh_plan_card can
+        # restate a value without rebuilding the card.
         self._plan_value_labels: Dict[str, tk.Label] = {}
         rows = self._plan_row_values()
         for idx, (key, value) in enumerate(rows):
@@ -1218,13 +1238,12 @@ class TranscriberApp(tk.Tk):
                      background=C.BG_CARD, foreground=C.TEXT_TERTIARY,
                      anchor="w", borderwidth=0, padx=0,
                      ).grid(row=idx, column=0, sticky="w", pady=_s(3))
-            value_label = tk.Label(
-                plan_inner, text=value, font=self.FONT_LABEL,
-                background=C.BG_CARD, foreground=C.TEXT_PRIMARY,
-                anchor="w", borderwidth=0, padx=0)
-            value_label.grid(row=idx, column=1, sticky="w",
-                             padx=(_s(16), 0), pady=_s(3))
-            self._plan_value_labels[key] = value_label
+            chip = self._make_chip(plan_inner, PLAN_CHIPS[key], value,
+                                   font=self.FONT_LABEL,
+                                   background=C.BG_CARD)
+            chip.grid(row=idx, column=1, sticky="w",
+                      padx=(_s(16), 0), pady=_s(3))
+            self._plan_value_labels[key] = self._chip_labels[PLAN_CHIPS[key]]
         tk.Frame(plan_inner, height=1, background=C.BORDER_CARD).grid(
             row=len(rows), column=0, columnspan=2, sticky="ew",
             pady=(_s(11), _s(9)))
@@ -2288,8 +2307,6 @@ class TranscriberApp(tk.Tk):
         # chip whose menu offers the alternatives. The frames are rendered
         # by _update_sentence_settings, which the var traces below keep
         # current.
-        self._chip_widgets = {}
-        self._chip_menu = None
         self._sentence1_frame = tk.Frame(body, background=C.BG_PRIMARY)
         self._sentence1_frame.pack(anchor="w", fill="x", pady=(_s(10), 0))
         self._sentence2_frame = tk.Frame(body, background=C.BG_PRIMARY)
@@ -2591,8 +2608,31 @@ class TranscriberApp(tk.Tk):
             tk.Frame(tok, background=C.BG_PRIMARY, height=_s(2)).grid(
                 row=1, column=0, sticky="ew")
             return
-        phrase = tk.Label(tok, text=text, font=self.FONT_SENTENCE_CHIP,
-                          background=C.BG_PRIMARY,
+        self._fill_chip(tok, chip, text, font=self.FONT_SENTENCE_CHIP,
+                        background=C.BG_PRIMARY)
+        if suffix:
+            tk.Label(tok, text=suffix, font=self.FONT_SENTENCE,
+                     background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
+                     borderwidth=0, padx=0, pady=0).grid(
+                row=0, column=2, sticky="w")
+
+    def _make_chip(self, parent: tk.Frame, key: str, text: str, *,
+                   font, background: str) -> tk.Frame:
+        """A chip of its own, for a caller that is not building a sentence."""
+        tok = tk.Frame(parent, background=background)
+        self._fill_chip(tok, key, text, font=font, background=background)
+        return tok
+
+    def _fill_chip(self, tok: tk.Frame, key: str, text: str, *,
+                   font, background: str) -> None:
+        """Lay one chip into *tok*: its phrase, a chevron and the underline.
+
+        The phrase label is kept in ``_chip_labels`` so a caller that only
+        restates the value can rewrite it without rebuilding the chip.
+        """
+        _s = self._s
+        phrase = tk.Label(tok, text=text, font=font,
+                          background=background,
                           foreground=C.ACCENT_PRESS, cursor="hand2",
                           borderwidth=0, padx=0, pady=0)
         phrase.grid(row=0, column=0, sticky="w")
@@ -2601,7 +2641,7 @@ class TranscriberApp(tk.Tk):
         # every platform.
         chev_w, chev_h = _s(8), _s(5)
         chevron = tk.Canvas(tok, width=chev_w, height=chev_h,
-                            background=C.BG_PRIMARY, highlightthickness=0,
+                            background=background, highlightthickness=0,
                             borderwidth=0, cursor="hand2")
         chev_id = chevron.create_polygon(
             0, 0, chev_w, 0, chev_w // 2, chev_h,
@@ -2610,12 +2650,8 @@ class TranscriberApp(tk.Tk):
         underline = tk.Frame(tok, background=C.CHIP_UNDERLINE, height=_s(2),
                              cursor="hand2")
         underline.grid(row=1, column=0, columnspan=2, sticky="ew")
-        if suffix:
-            tk.Label(tok, text=suffix, font=self.FONT_SENTENCE,
-                     background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
-                     borderwidth=0, padx=0, pady=0).grid(
-                row=0, column=2, sticky="w")
-        self._chip_widgets[chip] = tok
+        self._chip_widgets[key] = tok
+        self._chip_labels[key] = phrase
 
         def hover(on: bool) -> None:
             fg = C.ACCENT if on else C.ACCENT_PRESS
@@ -2626,20 +2662,36 @@ class TranscriberApp(tk.Tk):
 
         for widget in (phrase, chevron, underline):
             widget.bind("<Button-1>",
-                        lambda e, k=chip: self._open_chip_menu(k))
+                        lambda e, k=key: self._open_chip_menu(k))
             widget.bind("<Enter>", lambda e: hover(True))
             widget.bind("<Leave>", lambda e: hover(False))
 
     # --- Chip menus ------------------------------------------------------
 
     def _open_chip_menu(self, key: str) -> None:
-        """Open the small menu of alternatives under a sentence chip."""
+        """Open the small menu of alternatives under a chip."""
         self._close_chip_menu()
+        # A run has the plan's settings in hand, so its chips do not open.
+        if getattr(self, "_run_locked", False) and key in PLAN_CHIPS.values():
+            return
         anchor = self._chip_widgets.get(key)
         if anchor is None:
             return
+        self._build_chip_menu(key, anchor)
+
+    def _new_chip_menu(self, anchor: tk.Widget) -> tk.Toplevel:
+        """The popup window, owned by the window the chip is in.
+
+        Chips appear in the main window and in the Settings dialog, so the
+        owner comes from the anchor: a popup owned by a window that is not on
+        screen is not guaranteed to map.
+        """
+        return tk.Toplevel(anchor.winfo_toplevel())
+
+    def _build_chip_menu(self, key: str, anchor: tk.Widget) -> None:
+        """Place and show one chip's menu under its anchor."""
         _s = self._s
-        menu = tk.Toplevel(self._adv_dialog)
+        menu = self._new_chip_menu(anchor)
         menu.withdraw()
         menu.overrideredirect(True)
         try:
@@ -2729,51 +2781,71 @@ class TranscriberApp(tk.Tk):
             child.destroy()
         self._fill_chip_menu(self._chip_menu_inner, self._chip_menu_key)
 
-    def _fill_chip_menu(self, inner: tk.Frame, key: str) -> None:
-        """Build one chip menu's rows from its table."""
-        _s = self._s
-        tk.Frame(inner, width=_s(330), height=1,
-                 background=C.BG_ELEVATED).pack()
+    def _chip_menu_rows(self, key: str) -> list:
+        """One chip menu's rows: (label, trade-off, badge, ticked, action).
+
+        Both surfaces that carry chips — the settings sentence and the plan
+        card — build their menus here, so a row can only offer what the chip
+        beside it states. A key with no table offers nothing rather than
+        raising: an unbuilt chip must never take a window down.
+        """
         rows: list = []
-        if key == "accuracy":
-            current = self.speed_preset_var.get()
-            for value, label, desc, rec in self._ACCURACY_MENU:
+
+        def offer(table, current, action) -> None:
+            for value, label, desc, rec in table:
                 rows.append((label, desc, rec, value == current,
-                             lambda v=value: self._pick_from_menu(
-                                 self._select_speed_preset, v)))
-        elif key == "formats":
+                             lambda v=value: self._pick_from_menu(action, v)))
+
+        if key == "accuracy":
+            offer(self._ACCURACY_MENU, self.speed_preset_var.get(),
+                  self._select_speed_preset)
+        elif key == "plan_accuracy":
+            offer(tuple((value, presenter.accuracy_row(value), desc, rec)
+                        for value, _label, desc, rec in self._ACCURACY_MENU),
+                  self.speed_preset_var.get(), self._select_speed_preset)
+        elif key == "plan_language":
+            offer(self._LANGUAGE_MENU, self.language_var.get(),
+                  self._choose_language)
+        elif key == "plan_speakers":
+            # Without the speaker engine there is nothing to arm, so the menu
+            # offers only the run that can actually happen.
+            table = self._SPEAKER_LABELS_MENU if _HAS_PYANNOTE \
+                else self._SPEAKER_LABELS_MENU[:1]
+            offer(table, bool(self.diarize_var.get()),
+                  self._choose_speaker_labels)
+        elif key in ("formats", "plan_formats"):
             for value, label, desc in self._FORMATS_MENU:
                 rows.append((label, desc, False,
                              bool(self.format_vars[value].get()),
                              lambda v=value:
                              self._toggle_format_from_menu(v)))
         elif key == "translation":
-            current = self.task_var.get()
-            for value, label, desc, rec in self._TRANSLATION_MENU:
-                rows.append((label, desc, rec, value == current,
-                             lambda v=value: self._pick_from_menu(
-                                 self._choose_translation, v)))
+            offer(self._TRANSLATION_MENU, self.task_var.get(),
+                  self._choose_translation)
         elif key == "speakers":
             # A count this menu does not list leaves every row unticked
             # rather than ticking "Automatic": the sentence beside it says
             # the real number, and the menu must not contradict it.
-            current = str(self.num_speakers_var.get()).strip()
-            for value, label, desc, rec in self._SPEAKERS_MENU:
-                rows.append((label, desc, rec, value == current,
-                             lambda v=value: self._pick_from_menu(
-                                 self._choose_speakers, v)))
+            offer(self._SPEAKERS_MENU,
+                  str(self.num_speakers_var.get()).strip(),
+                  self._choose_speakers)
         elif key == "overwrite":
-            current = bool(self.overwrite_outputs_var.get())
-            for value, label, desc, rec in self._OVERWRITE_MENU:
-                rows.append((label, desc, rec, value == current,
-                             lambda v=value: self._pick_from_menu(
-                                 self._choose_overwrite, v)))
+            offer(self._OVERWRITE_MENU, bool(self.overwrite_outputs_var.get()),
+                  self._choose_overwrite)
+        return rows
+
+    def _fill_chip_menu(self, inner: tk.Frame, key: str) -> None:
+        """Build one chip menu's rows from its table."""
+        _s = self._s
+        tk.Frame(inner, width=_s(330), height=1,
+                 background=C.BG_ELEVATED).pack()
+        rows = self._chip_menu_rows(key)
         for index, spec in enumerate(rows):
             if index:
                 tk.Frame(inner, background=C.MENU_SEPARATOR, height=1).pack(
                     fill="x")
             self._chip_menu_row(inner, *spec)
-        if key == "speakers" and not _HAS_PYANNOTE:
+        if key in ("speakers", "plan_speakers") and not _HAS_PYANNOTE:
             tk.Frame(inner, background=C.MENU_SEPARATOR, height=1).pack(
                 fill="x")
             tk.Label(inner, text=self._install_hint(
@@ -3574,6 +3646,22 @@ class TranscriberApp(tk.Tk):
          False),
     )
 
+    # The plan card's Speakers chip. Its labels are the card's own words, so
+    # the ticked row reads exactly as the chip above it.
+    _SPEAKER_LABELS_MENU = (
+        (False, presenter.speakers_row(False),
+         "The transcript reads straight through, and the run is quicker.",
+         True),
+        (True, presenter.speakers_row(True),
+         "Each speaker's turns are labelled. The run takes longer.", False),
+    )
+
+    # The plan card's Language chip. A language is a fact about the audio
+    # rather than a preference, so no row carries a recommended badge.
+    _LANGUAGE_MENU = tuple(
+        (code, LANGUAGE_DISPLAY.get(code, code), "", False)
+        for code in LANGUAGE_OPTIONS)
+
     def _accuracy_phrase(self) -> str:
         """The speed-vs-accuracy choice as the sentence says it."""
         return self._PRESET_PHRASES.get(self.speed_preset_var.get(),
@@ -3649,6 +3737,24 @@ class TranscriberApp(tk.Tk):
             (self._overwrite_phrase(), "overwrite"),
             (".", None),
         ]
+
+    def _choose_language(self, code: str) -> None:
+        """Language menu items land here.
+
+        Goes through the display var so the plan card's chip and the language
+        control take one route: the reverse lookup that follows keeps the two
+        readings of the language from drifting apart.
+        """
+        self._lang_display_var.set(LANGUAGE_DISPLAY.get(code, code))
+        self._on_language_display_changed()
+
+    def _choose_speaker_labels(self, value: bool) -> None:
+        """The plan card's Speakers menu items land here.
+
+        This is the toggle a run reads, so the card states what the next run
+        will do rather than a count it may never use.
+        """
+        self.diarize_var.set(value)
 
     def _choose_translation(self, value: str) -> None:
         """Translation menu items land here."""

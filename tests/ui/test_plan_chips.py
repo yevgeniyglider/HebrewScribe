@@ -1,0 +1,326 @@
+"""The plan card's values are chips, and each chip's menu offers the rest.
+
+The card and the settings sentence draw their popups from one builder, so a
+menu row can only say what the chip beside it says. The two surfaces keep
+their own keys: the sentence is rebuilt whenever a setting changes, and a
+shared key would leave the other surface pointing at a destroyed widget.
+"""
+
+import unittest
+from unittest.mock import patch
+
+from hebrewscribe.core.utils import LANGUAGE_OPTIONS
+from hebrewscribe.ui import presenter
+from hebrewscribe.ui.app import PLAN_CHIPS, TranscriberApp
+from hebrewscribe.ui.format import LANGUAGE_DISPLAY
+
+
+class _Var:
+    def __init__(self, value=""):
+        self._value = value
+
+    def get(self):
+        return self._value
+
+    def set(self, value):
+        self._value = value
+
+
+class ChipHarness:
+    """Every var a chip menu reads, and the actions its rows run."""
+
+    _ACCURACY_MENU = TranscriberApp._ACCURACY_MENU
+    _FORMATS_MENU = TranscriberApp._FORMATS_MENU
+    _LANGUAGE_MENU = TranscriberApp._LANGUAGE_MENU
+    _SPEAKERS_MENU = TranscriberApp._SPEAKERS_MENU
+    _SPEAKER_LABELS_MENU = TranscriberApp._SPEAKER_LABELS_MENU
+    _TRANSLATION_MENU = TranscriberApp._TRANSLATION_MENU
+    _OVERWRITE_MENU = TranscriberApp._OVERWRITE_MENU
+    SPEED_PRESETS = TranscriberApp.SPEED_PRESETS
+    _apply_speed_preset = TranscriberApp._apply_speed_preset
+    _select_speed_preset = TranscriberApp._select_speed_preset
+    _speakers_within_menu = TranscriberApp._speakers_within_menu
+    _chip_menu_rows = TranscriberApp._chip_menu_rows
+    _pick_from_menu = TranscriberApp._pick_from_menu
+    _choose_language = TranscriberApp._choose_language
+    _on_language_display_changed = TranscriberApp._on_language_display_changed
+    _choose_speaker_labels = TranscriberApp._choose_speaker_labels
+    _choose_speakers = TranscriberApp._choose_speakers
+    _choose_translation = TranscriberApp._choose_translation
+    _choose_overwrite = TranscriberApp._choose_overwrite
+    _toggle_format = TranscriberApp._toggle_format
+    _toggle_format_from_menu = TranscriberApp._toggle_format_from_menu
+    _open_chip_menu = TranscriberApp._open_chip_menu
+
+    def __init__(self, language="he", preset="quality", diarize=False,
+                 formats=("txt", "srt")):
+        self.language_var = _Var(language)
+        self._lang_display_var = _Var(LANGUAGE_DISPLAY.get(language, language))
+        self.speed_preset_var = _Var(preset)
+        self.diarize_var = _Var(diarize)
+        self.num_speakers_var = _Var("0")
+        self.task_var = _Var("transcribe")
+        self.overwrite_outputs_var = _Var(False)
+        self.format_vars = {f: _Var(f in formats)
+                            for f in ("txt", "srt", "json")}
+        self.beam_size_var = _Var("5")
+        self.vad_var = _Var(True)
+        self.condition_on_previous_text_var = _Var(True)
+        self.batch_size_var = _Var("0")
+        self._chip_menu = None
+        self.language_changed = 0
+        self.closed = 0
+        self.saved = 0
+
+    # -- collaborators the borrowed methods call --------------------------
+
+    def _on_language_changed(self):
+        self.language_changed += 1
+
+    def _close_chip_menu(self):
+        self.closed += 1
+
+    def save_config_from_ui(self):
+        self.saved += 1
+
+    # -- readers ----------------------------------------------------------
+
+    def rows(self, key):
+        return self._chip_menu_rows(key)
+
+    def labels(self, key):
+        return [label for label, _desc, _rec, _cur, _cmd in self.rows(key)]
+
+    def ticked(self, key):
+        return [label for label, _desc, _rec, cur, _cmd in self.rows(key)
+                if cur]
+
+    def pick(self, key, label):
+        """Run the row that reads *label*, as a click on it would."""
+        for row_label, _desc, _rec, _cur, command in self.rows(key):
+            if row_label == label:
+                command()
+                return
+        raise AssertionError(f"{key} has no row reading {label!r}")
+
+
+class TestTheTwoSurfacesKeepTheirOwnKeys(unittest.TestCase):
+    def test_the_plan_card_names_its_five_chips(self):
+        self.assertEqual(list(PLAN_CHIPS),
+                         ["Language", "Accuracy", "Speakers", "Save as",
+                          "Save to"])
+
+    def test_every_row_of_the_card_has_a_chip(self):
+        rows = [label for label, _value
+                in TranscriberApp._plan_row_values(_PlanRowHarness())]
+        self.assertEqual(list(PLAN_CHIPS), rows)
+
+    def test_no_plan_key_collides_with_a_sentence_key(self):
+        sentence = {"accuracy", "formats", "translation", "speakers",
+                    "overwrite"}
+        self.assertEqual(set(PLAN_CHIPS.values()) & sentence, set())
+
+
+class _PlanRowHarness:
+    """Just enough of the app for _plan_row_values to name its rows."""
+
+    _output_is_beside_audio = TranscriberApp._output_is_beside_audio
+
+    def __init__(self):
+        self.file_paths = []
+        self.language_var = _Var("he")
+        self.speed_preset_var = _Var("quality")
+        self.diarize_var = _Var(False)
+        self.format_vars = {f: _Var(f == "txt")
+                            for f in ("txt", "srt", "json")}
+        self.output_dir_var = _Var("")
+
+
+class TestTheLanguageChip(unittest.TestCase):
+    def test_it_offers_every_language_by_its_display_name(self):
+        h = ChipHarness()
+        self.assertEqual(h.labels("plan_language"),
+                         [LANGUAGE_DISPLAY[c] for c in LANGUAGE_OPTIONS])
+
+    def test_the_current_language_is_the_ticked_row(self):
+        h = ChipHarness(language="ru")
+        self.assertEqual(h.ticked("plan_language"), ["Russian"])
+
+    def test_no_language_carries_a_recommended_badge(self):
+        h = ChipHarness()
+        self.assertEqual(
+            [rec for _l, _d, rec, _c, _cmd in h.rows("plan_language")],
+            [False] * len(LANGUAGE_OPTIONS))
+
+    def test_picking_one_takes_the_route_the_language_control_takes(self):
+        h = ChipHarness(language="he")
+        h.pick("plan_language", "French")
+        self.assertEqual(h.language_var.get(), "fr")
+        self.assertEqual(h._lang_display_var.get(), "French")
+        self.assertEqual(h.language_changed, 1)
+
+    def test_picking_one_closes_the_menu_first(self):
+        h = ChipHarness()
+        h.pick("plan_language", "English")
+        self.assertEqual(h.closed, 1)
+
+
+class TestTheAccuracyChip(unittest.TestCase):
+    def test_its_rows_read_as_the_card_reads(self):
+        h = ChipHarness()
+        self.assertEqual(
+            h.labels("plan_accuracy"),
+            [presenter.accuracy_row(v) for v, *_ in
+             TranscriberApp._ACCURACY_MENU])
+
+    def test_the_ticked_row_is_the_value_the_chip_shows(self):
+        h = ChipHarness(preset="fast")
+        self.assertEqual(h.ticked("plan_accuracy"),
+                         [presenter.accuracy_row("fast")])
+
+    def test_picking_one_applies_its_preset(self):
+        h = ChipHarness(preset="quality")
+        h.pick("plan_accuracy", presenter.accuracy_row("fast"))
+        self.assertEqual(h.speed_preset_var.get(), "fast")
+        self.assertEqual(h.beam_size_var.get(), "1")
+
+    def test_a_hand_edited_preset_ticks_nothing(self):
+        h = ChipHarness(preset="custom")
+        self.assertEqual(h.ticked("plan_accuracy"), [])
+
+
+@patch("hebrewscribe.ui.app._HAS_PYANNOTE", True)
+class TestTheSpeakersChip(unittest.TestCase):
+    """The menu below is the one an installed speaker-identification engine
+    earns; the last test states what is offered without one."""
+
+    def test_it_offers_the_two_the_card_states(self):
+        h = ChipHarness()
+        self.assertEqual(h.labels("plan_speakers"),
+                         [presenter.speakers_row(False),
+                          presenter.speakers_row(True)])
+
+    def test_the_ticked_row_is_the_value_the_chip_shows(self):
+        self.assertEqual(ChipHarness(diarize=True).ticked("plan_speakers"),
+                         [presenter.speakers_row(True)])
+        self.assertEqual(ChipHarness(diarize=False).ticked("plan_speakers"),
+                         [presenter.speakers_row(False)])
+
+    def test_picking_identify_arms_the_toggle_the_run_reads(self):
+        h = ChipHarness(diarize=False)
+        h.pick("plan_speakers", presenter.speakers_row(True))
+        self.assertTrue(h.diarize_var.get())
+
+    def test_picking_the_other_clears_it(self):
+        h = ChipHarness(diarize=True)
+        h.pick("plan_speakers", presenter.speakers_row(False))
+        self.assertFalse(h.diarize_var.get())
+
+    def test_without_the_engine_it_offers_only_what_can_be_run(self):
+        with patch("hebrewscribe.ui.app._HAS_PYANNOTE", False):
+            h = ChipHarness()
+            self.assertEqual(h.labels("plan_speakers"),
+                             [presenter.speakers_row(False)])
+
+
+class TestTheFormatsChip(unittest.TestCase):
+    def test_it_offers_every_output_format(self):
+        h = ChipHarness()
+        self.assertEqual(h.labels("plan_formats"),
+                         [label for _v, label, _d
+                          in TranscriberApp._FORMATS_MENU])
+
+    def test_every_chosen_format_is_ticked(self):
+        h = ChipHarness(formats=("txt", "json"))
+        ticked = h.ticked("plan_formats")
+        self.assertEqual(len(ticked), 2)
+        self.assertNotIn("Subtitles (.srt)", ticked)
+
+    def test_picking_one_flips_only_that_format(self):
+        h = ChipHarness(formats=("txt", "srt"))
+        h.pick("plan_formats", "Data file (.json)")
+        self.assertTrue(h.format_vars["json"].get())
+        self.assertTrue(h.format_vars["txt"].get())
+
+
+class TestTheSentenceMenusAreUnchanged(unittest.TestCase):
+    """The settings sentence keeps its own rows off the same builder."""
+
+    def test_accuracy_still_reads_as_the_sentence_reads(self):
+        h = ChipHarness()
+        self.assertEqual(h.labels("accuracy"),
+                         [label for _v, label, _d, _r
+                          in TranscriberApp._ACCURACY_MENU])
+
+    def test_speakers_still_counts_rather_than_toggles(self):
+        h = ChipHarness()
+        self.assertEqual(h.labels("speakers"),
+                         [label for _v, label, _d, _r
+                          in TranscriberApp._SPEAKERS_MENU])
+
+    def test_translation_and_overwrite_still_answer(self):
+        h = ChipHarness()
+        self.assertEqual(len(h.rows("translation")), 2)
+        self.assertEqual(len(h.rows("overwrite")), 2)
+
+    def test_an_unknown_key_offers_nothing(self):
+        self.assertEqual(ChipHarness().rows("nonsense"), [])
+
+
+class _Anchor:
+    def __init__(self, owner):
+        self._owner = owner
+
+    def winfo_toplevel(self):
+        return self._owner
+
+
+class _MenuHarness(ChipHarness):
+    """Opens a chip menu without building one."""
+
+    _new_chip_menu = TranscriberApp._new_chip_menu
+
+    def __init__(self, locked=False):
+        super().__init__()
+        self._run_locked = locked
+        self._chip_widgets = {}
+        self.built = []
+
+    def _build_chip_menu(self, key, anchor):
+        self.built.append(key)
+
+
+class TestOpeningAChipMenu(unittest.TestCase):
+    def test_the_popup_belongs_to_the_window_its_chip_is_in(self):
+        h = _MenuHarness()
+        window = object()
+        with patch("hebrewscribe.ui.app.tk.Toplevel") as toplevel:
+            h._new_chip_menu(_Anchor(window))
+        toplevel.assert_called_once_with(window)
+
+    def test_a_chip_with_no_widget_opens_nothing(self):
+        h = _MenuHarness()
+        h._open_chip_menu("plan_accuracy")
+        self.assertEqual(h.built, [])
+
+    def test_a_plan_chip_opens_when_no_run_holds_the_settings(self):
+        h = _MenuHarness(locked=False)
+        h._chip_widgets["plan_accuracy"] = _Anchor(object())
+        h._open_chip_menu("plan_accuracy")
+        self.assertEqual(h.built, ["plan_accuracy"])
+
+    def test_a_run_freezes_the_plan_chips(self):
+        h = _MenuHarness(locked=True)
+        h._chip_widgets["plan_accuracy"] = _Anchor(object())
+        h._open_chip_menu("plan_accuracy")
+        self.assertEqual(h.built, [])
+
+    def test_opening_one_dismisses_the_menu_already_open(self):
+        h = _MenuHarness()
+        h._chip_widgets["plan_accuracy"] = _Anchor(object())
+        h._open_chip_menu("plan_accuracy")
+        self.assertEqual(h.closed, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
