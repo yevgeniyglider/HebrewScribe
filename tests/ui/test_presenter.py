@@ -287,6 +287,48 @@ class TestPlanCard:
             "5 files · 2:37:42 of audio"
 
 
+class TestWhatEachPaneCallsItself:
+    """Both headings say what the pane below is showing, and change with it."""
+
+    def test_the_run_pane_names_the_file_under_way(self):
+        assert presenter.run_subtitle(2, 5, "interview.m4a") == (
+            "File 2 of 5 · interview.m4a")
+
+    def test_an_rtl_name_keeps_its_direction(self):
+        line = presenter.run_subtitle(1, 2, "ישיבה.mp3")
+        assert line.startswith("File 1 of 2 · ")
+        assert "ישיבה" in line
+
+    def test_the_run_pane_states_the_outcome_once_it_is_over(self):
+        assert presenter.outcome_subtitle(4, 5) == "4 files of 5 transcribed"
+        assert presenter.outcome_subtitle(1, 5) == "1 file of 5 transcribed"
+        assert presenter.outcome_subtitle(0, 3) == "0 files of 3 transcribed"
+
+    def test_the_plan_counts_only_what_a_press_would_run(self):
+        assert presenter.plan_subtitle(2, "1:10:52", waiting=True) == (
+            "2 files waiting · 1:10:52 of audio")
+
+    def test_a_fresh_queue_does_not_call_its_files_waiting(self):
+        assert presenter.plan_subtitle(5, "2:37:42") == (
+            "5 files · 2:37:42 of audio")
+
+    def test_the_queue_teaches_the_row_click_once_there_is_one(self):
+        assert presenter.queue_subtitle() == "Add files or folders to transcribe"
+        assert presenter.queue_subtitle(has_transcripts=True) == (
+            "Click a finished file to read its transcript")
+
+    def test_an_addition_to_a_finished_session_says_what_to_do_next(self):
+        assert presenter.queue_subtitle(has_transcripts=True, added=2) == (
+            "2 files added — press Start to transcribe them")
+        assert presenter.queue_subtitle(has_transcripts=True, added=1) == (
+            "One file added — press Start to transcribe them")
+
+    def test_filling_an_empty_queue_is_not_worth_announcing(self):
+        """Every row is new, so naming them adds nothing."""
+        assert presenter.queue_subtitle(added=5) == (
+            "Add files or folders to transcribe")
+
+
 class TestTheResultCard:
     """What the pane says once the run is over."""
 

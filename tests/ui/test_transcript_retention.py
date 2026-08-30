@@ -289,6 +289,9 @@ class TestClearingThePanelClearsTheRow(unittest.TestCase):
 class _ClearHarness(RetentionHarness):
     """RetentionHarness, plus what "Clear session" reaches on its way out."""
 
+    def _refresh_queue_subtitle(self, added=0):
+        pass
+
     clear_files = TranscriberApp.clear_files
     _count_by_status = TranscriberApp._count_by_status
 

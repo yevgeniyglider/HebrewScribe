@@ -493,6 +493,12 @@ class _AppendHost:
     def _probe_durations_bg(self, paths):
         pass
 
+    def _refresh_run_subtitle(self):
+        pass
+
+    def _refresh_queue_subtitle(self, added=0):
+        pass
+
     _run_active = None       # bound below
     run_total = None
     _refresh_run_total = None
@@ -925,6 +931,7 @@ _FileStartedHost._transcript_cell = TranscriberApp._transcript_cell
 _FileStartedHost._status_tag = staticmethod(TranscriberApp._status_tag)
 _FileStartedHost._paused_now = TranscriberApp._paused_now
 _FileStartedHost.run_total = TranscriberApp.run_total
+_FileStartedHost._refresh_run_subtitle = lambda self: None
 
 
 def _drain_file_started(host, path="a.mp3"):

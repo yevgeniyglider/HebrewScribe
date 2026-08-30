@@ -811,8 +811,10 @@ class TranscriberApp(tk.Tk):
 
         # === LEFT: Audio queue ===
         ttk.Label(left, text="Audio queue", font=self.FONT_SECTION).pack(anchor="w")
-        ttk.Label(left, text="Add files or folders to transcribe",
-                  font=self.FONT_SMALL, foreground=C.TEXT_TERTIARY).pack(anchor="w", pady=(0, 8))
+        self._queue_subtitle = ttk.Label(
+            left, text=presenter.queue_subtitle(),
+            font=self.FONT_SMALL, foreground=C.TEXT_TERTIARY)
+        self._queue_subtitle.pack(anchor="w", pady=(0, 8))
         # No extra padding: toolbar and tree share the heading's left edge
         # (one content margin everywhere).
         files_frame = ttk.Frame(left)
@@ -1559,17 +1561,42 @@ class TranscriberApp(tk.Tk):
         _friendly, _lang_tag, size = parse_model_label(label)
         return presenter.readiness_line(language, self._model_is_ready(), size)
 
+    def _startable_paths(self) -> List[str]:
+        """The files a Start would actually run.
+
+        Queued, plus the cancelled rows Start puts back (see
+        `_requeue_cancelled`). A session that has already transcribed
+        something goes on listing those rows, and counting them would have
+        the line contradict the button beside it.
+        """
+        statuses = self.file_status
+        return [p for p in self.file_paths
+                if statuses.get(p, QUEUED) in (QUEUED, CANCELLED)]
+
     def _plan_subtitle(self) -> str:
         """The line above the plan card: what a Start would take on.
 
         The total is marked "+" while any file's length is still being
         probed, the same way the queue summary marks it.
         """
-        total_sec, complete = self._known_audio_total()
+        startable = self._startable_paths()
+        known = [self.file_durations[p] for p in startable
+                 if self.file_durations.get(p)]
+        total_sec = sum(known)
         audio = None
         if total_sec:
-            audio = format_hms(total_sec) + ("" if complete else "+")
-        return presenter.plan_subtitle(len(self.file_paths), audio)
+            audio = format_hms(total_sec) + (
+                "" if len(known) == len(startable) else "+")
+        # Named as waiting only where the queue holds finished rows too;
+        # on a fresh queue every file is waiting and saying so is noise.
+        waiting = len(startable) != len(self.file_paths)
+        return presenter.plan_subtitle(len(startable), audio, waiting=waiting)
+
+    def _refresh_queue_subtitle(self, added: int = 0) -> None:
+        """Say what to do with the list as it now stands."""
+        has_transcripts = any(self.file_outputs.get(p) for p in self.file_paths)
+        self._queue_subtitle.configure(
+            text=presenter.queue_subtitle(has_transcripts, added))
 
     def _confirm_first_download(self, model_spec: str = "") -> bool:
         """Ask once per model before a multi-GB first-use download.
@@ -3259,6 +3286,16 @@ class TranscriberApp(tk.Tk):
                 fill="x", pady=(0, self._s(2)),
                 **self._pane_position(before=self._plan_card))
         self._refresh_failure_strip(failed_paths)
+        # The pane now leads with what the run produced, so its line says so.
+        # The denominator is every file the run covered: what it finished,
+        # what failed, what it was stopped part-way through, and what it
+        # never reached.
+        counts = self._count_by_status()
+        covered = (counts[DONE] + counts[FAILED] + counts[CANCELLED]
+                   + counts[RUNNING] + not_started)
+        self._run_subtitle.configure(
+            text=presenter.outcome_subtitle(done, max(covered, done)))
+        self._refresh_queue_subtitle()
         self._keep_a_transcript_on_screen()
 
     def _last_transcript_path(self) -> Optional[str]:
@@ -3340,12 +3377,22 @@ class TranscriberApp(tk.Tk):
     def _hide_plan_card(self) -> None:
         """Take the plan card down — the run itself is what the pane shows.
 
-        Its subtitle goes with it: the line above the pane describes what
-        the pane is showing, and that is no longer a plan.
+        The line above the pane describes what the pane is showing, so it
+        stops describing a plan and starts naming the file in hand.
         """
         if self._plan_card.winfo_manager():
             self._plan_card.pack_forget()
-        self._run_subtitle.configure(text="")
+        self._refresh_run_subtitle()
+
+    def _refresh_run_subtitle(self) -> None:
+        """Name the file the run is on, above the card that draws it."""
+        name = self._current_file_path
+        if not name:
+            self._run_subtitle.configure(text="")
+            return
+        self._run_subtitle.configure(text=presenter.run_subtitle(
+            self._current_file_idx, self._current_file_total,
+            Path(name).name))
 
     def _show_plan_card(self) -> None:
         """Put the plan card back and state what a Start would take on.
@@ -3376,7 +3423,10 @@ class TranscriberApp(tk.Tk):
             text=self._plan_readiness_line(),
             foreground=self.CLR_SUCCESS_FG if self._model_is_ready()
             else C.TEXT_SECONDARY)
-        self._run_subtitle.configure(text=self._plan_subtitle())
+        # The line describes what the pane leads with. While the result card
+        # is up that is the run just finished, not the next one.
+        if not self._result_card_edge.winfo_manager():
+            self._run_subtitle.configure(text=self._plan_subtitle())
 
     def _init_panel_ratio_once(self, _event=None) -> None:
         """One-shot: set the idle 60/40 split as soon as the paned window
@@ -4958,6 +5008,7 @@ class TranscriberApp(tk.Tk):
         if not self._run_active():
             return
         self._current_file_total = self.run_total()
+        self._refresh_run_subtitle()
 
     def _file_elapsed(self, path_str: Optional[str]) -> float:
         """Seconds spent on one file, excluding any pause that fell inside it."""
@@ -5388,6 +5439,7 @@ class TranscriberApp(tk.Tk):
         # itself has to be re-read before the next event repeats the old
         # figure.
         self._refresh_run_total()
+        self._refresh_queue_subtitle(added=added)
         self._update_contextual_banner()
         self._update_queue_button_state()
         skipped = len(new_files) - added
@@ -5646,6 +5698,7 @@ class TranscriberApp(tk.Tk):
         self._refresh_failure_strip(self._failed_paths())
         self.refresh_file_tree()
         self._refresh_run_total()
+        self._refresh_queue_subtitle()
         self.update_overall_summary()
         self._update_contextual_banner()
         self._update_queue_button_state()
@@ -5672,6 +5725,7 @@ class TranscriberApp(tk.Tk):
         self._queue.clear()
         self.file_errors.clear()
         self.file_outputs.clear()
+        self._refresh_queue_subtitle()
         self.file_previews.clear()
         self.file_unreadable.clear()
         # The panel goes with the queue: its text belongs to a file that is
@@ -6769,6 +6823,7 @@ class TranscriberApp(tk.Tk):
             # began would go on quoting the queue as it was.
             self._current_file_idx = self._queue.run_index()
             self._current_file_total = self.run_total()
+            self._refresh_run_subtitle()
             self._batch_audio_done_current = 0.0
             # Reset per-file state for breathing line
             self._last_file_speed = None

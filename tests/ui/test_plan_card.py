@@ -30,6 +30,7 @@ class PlanHarness:
     _plan_readiness_line = TranscriberApp._plan_readiness_line
     _model_is_ready = TranscriberApp._model_is_ready
     _plan_subtitle = TranscriberApp._plan_subtitle
+    _startable_paths = TranscriberApp._startable_paths
     _known_audio_total = TranscriberApp._known_audio_total
     _batch_duration_str = TranscriberApp._batch_duration_str
     _estimate_output_size_str = TranscriberApp._estimate_output_size_str

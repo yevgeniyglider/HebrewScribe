@@ -288,12 +288,54 @@ def readiness_line(language: str, ready: bool, size: Optional[str] = None) -> st
     return f"The {language} model downloads on first use."
 
 
-def plan_subtitle(files: int, audio: Optional[str] = None) -> str:
-    """The line above the plan card: what a Start would take on."""
+def plan_subtitle(files: int, audio: Optional[str] = None,
+                  waiting: bool = False) -> str:
+    """The line above the plan card: what a Start would take on.
+
+    *files* counts only what a press would actually run, so a session that
+    already holds finished rows says how many are left rather than how many
+    the list holds. *waiting* names them as waiting, which is what tells the
+    two apart on a queue that has both.
+    """
     if files <= 0:
         return "What will happen when you press Start transcription"
     counted = f"{files} file" if files == 1 else f"{files} files"
+    if waiting:
+        counted += " waiting"
     return f"{counted} · {audio} of audio" if audio else counted
+
+
+def run_subtitle(idx: int, total: int, name: str) -> str:
+    """The line above the run card: which file the run is on.
+
+    An RTL name embedded in this LTR line scrambles without a bidi base,
+    the same as in the title and the queue.
+    """
+    return f"File {idx} of {total} · {bidi_name(name)}"
+
+
+def outcome_subtitle(done: int, total: int) -> str:
+    """The same line once the run is over: what it got through."""
+    counted = "1 file" if done == 1 else f"{done} files"
+    return f"{counted} of {total} transcribed"
+
+
+# -- the queue's own line --------------------------------------------------
+
+def queue_subtitle(has_transcripts: bool = False, added: int = 0) -> str:
+    """The line under "Audio queue": what to do with the list as it stands.
+
+    It teaches the row click only once there is something to click. Naming a
+    fresh addition is for a list that already holds transcripts, where the
+    new rows would otherwise be lost among the finished ones — on a queue
+    being filled for the first time, every row is new and saying so is noise.
+    """
+    if added > 0 and has_transcripts:
+        counted = "One file" if added == 1 else f"{added} files"
+        return f"{counted} added — press Start to transcribe them"
+    if has_transcripts:
+        return "Click a finished file to read its transcript"
+    return "Add files or folders to transcribe"
 
 
 # -- the result card -------------------------------------------------------
