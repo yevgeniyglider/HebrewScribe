@@ -3016,7 +3016,13 @@ class TranscriberApp(tk.Tk):
         self._selftest_btn.configure(state="normal", text="\u25b6 Run check")
         result = getattr(self, "_selftest_result", None)
         if result is None:
-            self._selftest_status.configure(text="Error", foreground=C.LOG_FAIL_FG)
+            # No report to open. An earlier run's is still bound here, and
+            # it describes a computer state that has since changed, so the
+            # line stops offering it as well as saying what happened.
+            self._selftest_status.configure(text="Error",
+                                            foreground=C.LOG_FAIL_FG,
+                                            cursor="")
+            self._selftest_status.unbind("<Button-1>")
             return
         # ok, fail and warn all ran, so they make up the total; a warning
         # is not a pass and is named separately. A skipped check never ran

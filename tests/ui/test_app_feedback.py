@@ -33,6 +33,9 @@ class _FakeWidget:
     def bind(self, sequence, func):
         self.bindings[sequence] = func
 
+    def unbind(self, sequence, funcid=None):
+        self.bindings.pop(sequence, None)
+
 
 class _DeadThread:
     @staticmethod
@@ -342,6 +345,37 @@ class TestSelfTestCount:
         app = _SelfTestHarness(_SelfTestResult([SelfTestCheck("fail", "boom")], passed=False))
         app._poll_selftest()
         assert "0/1 passed" in app._selftest_status.cget("text")
+
+
+class TestACheckThatProducedNoReport:
+    """A check can end without one — the run raised before it could be
+    written. The line says so, and stops offering the previous run's
+    report, which describes a computer state that has since changed."""
+
+    def _crashed_after_a_pass(self):
+        app = _SelfTestHarness(_SelfTestResult([SelfTestCheck("ok", "a")]))
+        app._poll_selftest()
+        assert app._selftest_status.bindings.get("<Button-1>") is not None
+        app._selftest_result = None
+        app._poll_selftest()
+        return app
+
+    def test_the_line_says_the_check_could_not_finish(self):
+        app = self._crashed_after_a_pass()
+        assert app._selftest_status.cget("text") == "Error"
+
+    def test_the_earlier_report_is_no_longer_offered(self):
+        app = self._crashed_after_a_pass()
+        assert app._selftest_status.bindings.get("<Button-1>") is None
+        assert not app._selftest_status.cget("cursor")
+
+    def test_nothing_opens_by_itself(self):
+        app = self._crashed_after_a_pass()
+        assert len(app.shown) == 0
+
+    def test_the_button_is_offered_again(self):
+        app = self._crashed_after_a_pass()
+        assert app._selftest_btn.cget("state") == "normal"
 
 
 class TestSelfTestProgress:
