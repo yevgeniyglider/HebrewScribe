@@ -136,6 +136,15 @@ class TestTheToolbarIsWhatActsOnTheQueue(unittest.TestCase):
             self.assertTrue(hasattr(TranscriberApp, kept),
                             f"{kept} is what Alt+arrow and the menu call")
 
+    def test_alt_and_an_arrow_still_moves_a_row(self):
+        """With the buttons gone it is the one route that is not a mouse
+        gesture, so the four accelerators have to stay bound."""
+        source = Path(app_mod.__file__).read_text(encoding="utf-8")
+        for sequence in ("<Alt-Home>", "<Alt-Up>", "<Alt-Down>",
+                         "<Alt-End>"):
+            self.assertIn(f'self.bind("{sequence}"', source,
+                          f"{sequence} is no longer bound")
+
 
 class _LogHarness:
     """The app, reduced to the one method that narrates a run."""
