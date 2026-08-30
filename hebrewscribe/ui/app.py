@@ -2273,12 +2273,25 @@ class TranscriberApp(tk.Tk):
 
         # Everything a run reads its options from. A run fixes them, so
         # while one is going they are shown rather than offered.
-        self._adv_inputs = [
+        self._adv_inputs = self._free_states([
             self._keep_awake_check, self.beam_entry, self.batch_size_entry,
             self.vad_check, self.cond_prev_check, self.backend_combo,
             self.device_combo, self.compute_combo,
             self.diarize_device_combo, self._reset_btn,
-        ]
+        ])
+
+    @staticmethod
+    def _free_states(widgets) -> List[tuple]:
+        """Pair each control with the state it is free in.
+
+        Read here, where the controls are built, because it is the only
+        place that state is certain to be the free one. A list that
+        chooses from what it offers is readonly, and a control this
+        installation cannot use is disabled — so the run has to hand each
+        one back the way it found it, not release them all alike.
+        """
+        return [(widget, str(widget.cget("state")))
+                for widget in widgets if widget is not None]
 
     def _update_model_dir_button_state(self) -> None:
         """Own the "Open model folder" button's enabled state.
@@ -4913,12 +4926,9 @@ class TranscriberApp(tk.Tk):
                 underline.configure(background=rule, cursor=cursor)
             except tk.TclError:
                 pass
-        state = "disabled" if locked else "normal"
-        for widget in self._adv_inputs:
-            if widget is None:
-                continue
+        for widget, free in self._adv_inputs:
             try:
-                widget.configure(state=state)
+                widget.configure(state="disabled" if locked else free)
             except tk.TclError:
                 pass
 

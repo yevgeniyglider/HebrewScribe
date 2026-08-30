@@ -492,6 +492,81 @@ class TestToggleAdvSection(unittest.TestCase):
         self.assertEqual(h.preview.grid_calls, 1)
 
 
+class _StateWidget:
+    """A control that remembers the state it was configured with."""
+
+    def __init__(self, state="normal"):
+        self._state = state
+
+    def cget(self, option):
+        return self._state
+
+    def configure(self, **kwargs):
+        self._state = kwargs["state"]
+
+
+class _LockHarness:
+    """The dialog reduced to what _set_dialog_locked touches."""
+
+    _set_dialog_locked = TranscriberApp._set_dialog_locked
+
+    def __init__(self, widgets):
+        self._adv_locked_note = _FakeWidget()
+        self._adv_subtitle = _FakeWidget(managed=True)
+        self._adv_header = _FakeWidget(managed=True)
+        self._chip_parts = {}
+        self._adv_inputs = TranscriberApp._free_states(widgets)
+
+    def _s(self, px):
+        return px
+
+
+class TestTheSettingsARunHasFixed(unittest.TestCase):
+    """A run fixes its settings, so the dialog shows them rather than
+    offering them — and hands each control back the way it was."""
+
+    def test_each_control_is_recorded_with_its_own_state(self):
+        widgets = [_StateWidget("normal"), _StateWidget("readonly"),
+                   _StateWidget("disabled")]
+        recorded = TranscriberApp._free_states(widgets)
+        self.assertEqual([state for _w, state in recorded],
+                         ["normal", "readonly", "disabled"])
+
+    def test_a_control_this_installation_lacks_is_left_out(self):
+        self.assertEqual(TranscriberApp._free_states([None]), [])
+
+    def test_a_run_shows_every_value_rather_than_offering_it(self):
+        entry, combo = _StateWidget("normal"), _StateWidget("readonly")
+        h = _LockHarness([entry, combo])
+        TranscriberApp._set_dialog_locked(h, True)
+        self.assertEqual(entry.cget("state"), "disabled")
+        self.assertEqual(combo.cget("state"), "disabled")
+
+    def test_a_list_that_only_offers_choices_stays_that_way(self):
+        """The engine, device and precision lists choose from what they
+        offer. Freed to "normal" they become free-text fields, and what
+        is typed there is what the next run is launched with."""
+        combo = _StateWidget("readonly")
+        h = _LockHarness([combo])
+        TranscriberApp._set_dialog_locked(h, True)
+        TranscriberApp._set_dialog_locked(h, False)
+        self.assertEqual(combo.cget("state"), "readonly")
+
+    def test_a_control_this_computer_cannot_use_stays_unavailable(self):
+        combo = _StateWidget("disabled")
+        h = _LockHarness([combo])
+        TranscriberApp._set_dialog_locked(h, True)
+        TranscriberApp._set_dialog_locked(h, False)
+        self.assertEqual(combo.cget("state"), "disabled")
+
+    def test_an_ordinary_field_is_editable_again(self):
+        entry = _StateWidget("normal")
+        h = _LockHarness([entry])
+        TranscriberApp._set_dialog_locked(h, True)
+        TranscriberApp._set_dialog_locked(h, False)
+        self.assertEqual(entry.cget("state"), "normal")
+
+
 class _ScrollHarness:
     """The three widgets _update_adv_scroll_visibility reads."""
 
