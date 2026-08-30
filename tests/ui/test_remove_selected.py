@@ -102,6 +102,12 @@ class RemoveHarness:
         self._taskbar = _FakeTaskbar()
         # The files the amber strip is currently naming.
         self.strip_named = []
+        # A drag in flight, which an arriving drop puts down.
+        self._drag_path = None
+        self._drag_from = None
+        self._drag_target = None
+        self._drag_row = _FakeFrame()
+        self._drag_line = _FakeFrame()
 
         # Session stats
         self._session_audio_total = 0.0
@@ -213,6 +219,7 @@ RemoveHarness._active_file_paths = TranscriberApp._active_file_paths
 RemoveHarness._removable_selection = TranscriberApp._removable_selection
 RemoveHarness._retryable_paths = TranscriberApp._retryable_paths
 RemoveHarness._on_dnd_drop = TranscriberApp._on_dnd_drop
+RemoveHarness._end_drag = TranscriberApp._end_drag
 
 
 # ---------------------------------------------------------------------------

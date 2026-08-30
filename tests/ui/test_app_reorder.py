@@ -421,15 +421,34 @@ class TestEdgeCases:
         assert paths_order(h) == ["b", "c", "a", "d", "e"]
 
 
-def test_reorder_is_blocked_while_a_run_is_active():
-    """The Alt-arrow accelerators bypass the greyed buttons and reach
-    _move_selected directly; the guard has to live there."""
-    h = ReorderHarness(["a.wav", "b.wav", "c.wav"])
+def test_reordering_works_while_a_run_is_going():
+    """A run takes each file as it reaches it, so the files it has not
+    reached can be put in any order while it continues."""
+    h = ReorderHarness(["a.wav", "b.wav", "c.wav"],
+                       statuses={"a.wav": "running", "b.wav": "queued",
+                                 "c.wav": "queued"})
     h.select(["c.wav"])
     h._run_locked = True
     h._move_selected("up")
-    assert h.file_paths == ["a.wav", "b.wav", "c.wav"], "reordered a running batch"
-
-    h._run_locked = False
-    h._move_selected("up")
     assert h.file_paths == ["a.wav", "c.wav", "b.wav"]
+
+
+def test_the_file_a_run_is_on_keeps_its_place():
+    h = ReorderHarness(["a.wav", "b.wav", "c.wav"],
+                       statuses={"a.wav": "running", "b.wav": "queued",
+                                 "c.wav": "queued"})
+    h.select(["a.wav"])
+    h._run_locked = True
+    h._move_selected("bottom")
+    assert h.file_paths == ["a.wav", "b.wav", "c.wav"]
+
+
+def test_a_file_the_worker_has_taken_cannot_be_moved_either():
+    """It still reads as waiting until the display catches up, so only the
+    claim recorded at hand-out says its place is settled."""
+    h = ReorderHarness(["a.wav", "b.wav", "c.wav"])
+    h._run_locked = True
+    assert h._queue.next_file() == "a.wav"
+    h.select(["c.wav"])
+    h._move_selected("top")
+    assert h.file_paths == ["a.wav", "b.wav", "c.wav"]

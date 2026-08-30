@@ -4068,6 +4068,9 @@ class TranscriberApp(tk.Tk):
 
     def _on_dnd_drop(self, event) -> None:
         """Handle files dropped via native drag-and-drop."""
+        # Files arriving from outside are not a row being moved inside: put
+        # down anything a drag was holding before the queue changes under it.
+        self._end_drag()
         raw = event.data if hasattr(event, "data") else ""
         # tkinterdnd2 returns space-separated paths; paths with spaces are wrapped in {}
         files = []
@@ -4445,12 +4448,9 @@ class TranscriberApp(tk.Tk):
 
         direction: 'top', 'up', 'down', 'bottom'.
         Non-Queued rows are silently ignored. Immovable rows block movement.
+        Works while a run is going, for the files it has not reached: the
+        queue has the final say on which those are.
         """
-        # The single point the toolbar, the context menu and the Alt-arrow
-        # accelerators all converge on. Without this the keyboard path still
-        # reordered a running batch while the buttons sat correctly greyed.
-        if self._run_active():
-            return
         selected = self.file_tree.selection()
         if not selected:
             return
@@ -4478,9 +4478,9 @@ class TranscriberApp(tk.Tk):
         movable_set = set(movable_indices)
         moving_paths = [self.file_paths[i] for i in movable_indices]
 
-        # Compute the new order on a copy; the queue adopts it in
-        # one atomic step. No run is active here (guarded above),
-        # so the snapshot cannot go stale under the worker.
+        # Compute the new order on a copy; the queue adopts it in one
+        # atomic step, and checks it there against what the run holds at
+        # that moment — this snapshot may already have gone stale.
         order = list(self.file_paths)
         if direction == "up":
             # Process ascending: each row swaps with the row above if it's
@@ -4568,9 +4568,7 @@ class TranscriberApp(tk.Tk):
         """Work out which way the selection can move, if any."""
 
         selected = self.file_tree.selection()
-        # Reordering a batch that is already running has no effect on it, so
-        # the controls are unavailable for the duration.
-        if self._run_active() or not selected:
+        if not selected:
             self._clear_move_capability()
             return
 
