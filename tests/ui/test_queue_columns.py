@@ -36,6 +36,7 @@ class ColumnHarness:
     _transcript_cell = TranscriberApp._transcript_cell
     _on_tree_click = TranscriberApp._on_tree_click
     _show_transcripts = TranscriberApp._show_transcripts
+    _open_transcript = TranscriberApp._open_transcript
     set_tree_row = TranscriberApp.set_tree_row
     refresh_file_tree = TranscriberApp.refresh_file_tree
 
@@ -47,6 +48,8 @@ class ColumnHarness:
         self.file_outputs = dict(outputs or {})
         self.file_errors = {}
         self.errors_shown = []
+        self._reading_path = None
+        self.file_previews = {}
         self.refresh_file_tree()
 
     def _show_file_error(self, path_str):

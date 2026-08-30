@@ -86,6 +86,7 @@ class RemoveHarness:
         self.file_durations = {}
         self.file_errors = {}
         self.file_outputs = {}
+        self.file_previews = {}
         # The last run's outcome, which a newly added file takes down.
         self._result_card_edge = _FakePanel()
         self._hide_result_card = self._result_card_edge.pack_forget

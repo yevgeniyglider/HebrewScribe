@@ -157,6 +157,8 @@ _QUEUE_STATUS = {
     "done": "✓ Done",
     "failed": "Didn’t work",
     "cancelled": "Cancelled",
+    # Not an engine status: the row whose transcript the pane is showing.
+    "reading": "✓ Reading",
 }
 
 

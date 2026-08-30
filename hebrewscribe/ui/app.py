@@ -95,6 +95,10 @@ QUEUE_COLUMNS = {
     "transcript": (80, 70),
 }
 
+# The row whose transcript the pane is showing. Not an engine status: it
+# says what the display is doing, and only a finished file can be read.
+READING = "reading"
+
 # Where the Transcript column lands in a click. A ttk.Treeview cannot host a
 # widget, so the column's offer is text and the click is placed by column.
 TRANSCRIPT_COLUMN = "#3"
@@ -412,6 +416,12 @@ class TranscriberApp(tk.Tk):
         # line separating two turns belongs.
         self._preview_has_content: bool = False
         self._preview_labeled: bool = False
+        # path -> the transcript's lines as they were rendered, so a
+        # finished row can open its own text.
+        self.file_previews: Dict[str, List[tuple]] = {}
+        # The file the text panel is showing, when it is showing one file's
+        # finished transcript rather than the run's live stream.
+        self._reading_path: Optional[str] = None
 
         # The dictation text as last written to disk; "" until a save.
         self._rec_saved_text: str = ""
@@ -1005,6 +1015,11 @@ class TranscriberApp(tk.Tk):
         self.file_tree.tag_configure("done", foreground=self.CLR_SUCCESS_FG)
         self.file_tree.tag_configure("failed", foreground=self.CLR_ERROR_FG)
         self.file_tree.tag_configure("cancelled", foreground=self.CLR_WARNING_FG)
+        # The row whose transcript is open, marked the way the running
+        # row is: this is the file the pane is about.
+        self.file_tree.tag_configure("reading",
+                                     foreground=C.STATUS_RUNNING_FG,
+                                     background=C.STATUS_RUNNING_BG)
         self.file_tree.tag_configure("stripe", background=C.BG_STRIPE)
 
         self.file_tree.grid(row=0, column=1, sticky="nsew")
@@ -1391,6 +1406,13 @@ class TranscriberApp(tk.Tk):
         self._copy_preview_btn = self._make_button(
             preview_toolbar, text="Copy to clipboard", command=self._copy_preview_text)
         self._copy_preview_btn.pack(side="right")
+        self._transcript_header_var = tk.StringVar(value="")
+        self._transcript_header = tk.Label(
+            preview_tab, textvariable=self._transcript_header_var,
+            font=self.FONT_LABEL, background=C.BG_ELEVATED,
+            foreground=C.TEXT_PRIMARY, anchor="w",
+            padx=self._s(12), pady=self._s(7))
+        # NOT packed — shown while the panel holds one file's transcript
         preview_container = ttk.Frame(preview_tab)
         preview_container.pack(fill="both", expand=True)
         self.preview_text = tk.Text(
@@ -1979,10 +2001,16 @@ class TranscriberApp(tk.Tk):
         dlg.focus_set()
 
     def _reset_preview(self) -> None:
-        """Clear the preview pane and the paragraph state that tracks it."""
+        """Clear the preview pane and the paragraph state that tracks it.
+
+        Only the pane: each file's own lines are kept, so a finished row can
+        still open its text after the run has moved on.
+        """
         self.preview_text.delete("1.0", "end")
         self._preview_has_content = False
         self._preview_labeled = False
+        self._reading_path = None
+        self._show_transcript_header(None)
 
     def _set_preview_placeholder(self, message: str) -> None:
         """Show a status line in the preview pane while it holds no transcript.
@@ -2023,20 +2051,73 @@ class TranscriberApp(tk.Tk):
         tag = self._get_preview_text_tag()
         rtl = tag == "rtl"
 
+        lines = []
         if new_turn:
             if self._preview_has_content and (speaker_label
                                               or self._preview_labeled):
-                self.preview_text.insert("end", "\n", tag)
+                lines.append("\n")
             if speaker_label:
-                self.preview_text.insert(
-                    "end", self._bidi_display(f"{speaker_label}:", rtl) + "\n",
-                    tag)
+                lines.append(
+                    self._bidi_display(f"{speaker_label}:", rtl) + "\n")
             self._preview_labeled = bool(speaker_label)
+        lines.append(self._bidi_display(text, rtl) + "\n")
 
-        self.preview_text.insert("end", self._bidi_display(text, rtl) + "\n",
-                                 tag)
+        for line in lines:
+            self.preview_text.insert("end", line, tag)
         self.preview_text.see("end")
         self._preview_has_content = True
+        self._remember_preview(lines, tag)
+
+    def _remember_preview(self, lines: List[str], tag: str) -> None:
+        """Keep this file's transcript as the lines it was rendered from.
+
+        Stored, never re-derived: opening the file again inserts each line
+        once, the same way it arrived.
+        """
+        path_str = self._current_file_path
+        if not path_str:
+            return
+        kept = self.file_previews.setdefault(path_str, [])
+        kept.extend((line, tag) for line in lines)
+
+    def _show_transcript_header(self, path_str: Optional[str]) -> None:
+        """Name the file whose transcript the panel is showing.
+
+        Nothing while the panel holds the run's live stream: that text is
+        about the file the run card already names.
+        """
+        if not path_str:
+            self._transcript_header_var.set("")
+            if self._transcript_header.winfo_manager():
+                self._transcript_header.pack_forget()
+            return
+        length = format_hms(self.file_durations.get(path_str))
+        name = bidi_name(Path(path_str).name)
+        self._transcript_header_var.set(f"{name}   {length}")
+        if not self._transcript_header.winfo_manager():
+            self._transcript_header.pack(fill="x", side="top",
+                                         before=self.preview_text.master)
+
+    def _open_transcript(self, path_str: str) -> None:
+        """Show one finished file's transcript in the text panel.
+
+        Each stored line goes in once; nothing is joined or re-wrapped, so
+        a long transcript opens at the same cost per line as a short one.
+        """
+        kept = self.file_previews.get(path_str)
+        if not kept:
+            return
+        previous = self._reading_path
+        self._reading_path = path_str
+        self.preview_text.delete("1.0", "end")
+        for line, tag in kept:
+            self.preview_text.insert("end", line, tag)
+        self.preview_text.see("1.0")
+        self._preview_has_content = True
+        self._show_transcript_header(path_str)
+        for row in {previous, path_str}:
+            if row:
+                self.set_tree_row(row)
 
     def _apply_tooltips(self) -> None:
         """Attach hover tooltips to controls that benefit from explanation.
@@ -5163,12 +5244,12 @@ class TranscriberApp(tk.Tk):
 
     @staticmethod
     def _status_tag(status: str) -> str:
-        """The Treeview tag that colours a row at status code *status*.
+        """The Treeview tag that colours a row at status *status*.
 
-        One tag per code, and a code with no tag of its own falls back to the
-        queued colour rather than leaving the row untagged.
+        One tag per status the row can show, and anything else falls back to
+        the queued colour rather than leaving the row untagged.
         """
-        return status if status in STATUS_CODES else QUEUED
+        return status if status in (*STATUS_CODES, READING) else QUEUED
 
     def _transcript_cell(self, path_str: str, status: str) -> str:
         """What *path_str*'s Transcript column offers."""
@@ -5177,10 +5258,16 @@ class TranscriberApp(tk.Tk):
 
     def _row_cells(self, path_str: str) -> tuple:
         """One row's three value cells, each from the state that owns it: the
-        probed duration, the queue's status, and the file's transcripts."""
+        probed duration, the queue's status, and the file's transcripts.
+
+        A finished row whose transcript is on screen says Reading instead —
+        the queue's status is unchanged; what moved is the display.
+        """
         status = self.file_status.get(path_str, QUEUED)
+        shown = READING if (status == DONE
+                            and path_str == self._reading_path) else status
         return (format_hms(self.file_durations.get(path_str)),
-                presenter.status_text(status),
+                presenter.status_text(shown),
                 self._transcript_cell(path_str, status))
 
     def _tree_file_display(self, name: str) -> str:
@@ -5263,6 +5350,8 @@ class TranscriberApp(tk.Tk):
         if status is not None:
             self._queue.set_status(path_str, status)
         current = self.file_status.get(path_str, QUEUED)
+        if current == DONE and path_str == self._reading_path:
+            current = READING
         self.file_tree.item(item_id, values=self._row_cells(path_str),
                             tags=(self._status_tag(current),))
 
@@ -5273,8 +5362,6 @@ class TranscriberApp(tk.Tk):
         row's cell says: show a finished file's transcripts, or the reason
         one did not work.
         """
-        if self.file_tree.identify_column(event.x) != TRANSCRIPT_COLUMN:
-            return
         row_id = self.file_tree.identify_row(event.y)
         if not row_id:
             return
@@ -5283,6 +5370,11 @@ class TranscriberApp(tk.Tk):
         if not path_str:
             return
         status = self.file_status.get(path_str, QUEUED)
+        if self.file_tree.identify_column(event.x) != TRANSCRIPT_COLUMN:
+            # Anywhere else on a finished row: read what it produced.
+            if status == DONE:
+                self._open_transcript(path_str)
+            return
         if status == FAILED:
             self._show_file_error(path_str)
         elif status == DONE:
@@ -5333,6 +5425,7 @@ class TranscriberApp(tk.Tk):
         for path_str in selected_paths:
             self.file_errors.pop(path_str, None)
             self.file_outputs.pop(path_str, None)
+            self.file_previews.pop(path_str, None)
         # The bar is driven by file_errors, which may have just emptied.
         if not self._run_active():
             self._show_done_controls(bool(self.file_errors))
@@ -5365,6 +5458,8 @@ class TranscriberApp(tk.Tk):
         self._queue.clear()
         self.file_errors.clear()
         self.file_outputs.clear()
+        self.file_previews.clear()
+        self._reading_path = None
         self._hide_result_card()
         self.file_durations.clear()
         # The "Retry failed" bar is driven by file_errors, which we just

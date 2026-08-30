@@ -44,6 +44,7 @@ class StatusHarness:
         self.file_durations = {}
         self.file_errors = {}
         self.file_outputs = {}
+        self._reading_path = None
         self._build_tree(cell_statuses or {})
 
     def _build_tree(self, cell_statuses):

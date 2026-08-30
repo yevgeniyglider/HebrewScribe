@@ -385,6 +385,7 @@ class TestStreamedPreviewHandler:
         _get_preview_text_tag = TranscriberApp._get_preview_text_tag
         _bidi_display = staticmethod(TranscriberApp._bidi_display)
         _append_preview = TranscriberApp._append_preview
+        _remember_preview = TranscriberApp._remember_preview
         _set_preview_placeholder = TranscriberApp._set_preview_placeholder
 
         def __init__(self, lang="he"):
@@ -392,6 +393,8 @@ class TestStreamedPreviewHandler:
             self.preview_text = _FakeText()
             self._preview_has_content = False
             self._preview_labeled = False
+            self.file_previews = {}
+            self._current_file_path = None
             self._segments_done = 0
             self._words_transcribed = 0
 

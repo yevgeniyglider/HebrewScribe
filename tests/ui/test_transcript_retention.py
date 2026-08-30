@@ -1,0 +1,193 @@
+"""Every file keeps its own transcript, so a finished row opens its text.
+
+The lines are stored exactly as they were rendered and inserted once when a
+row is opened. Nothing here joins or re-wraps a line that already exists: a
+Text line rewritten as content arrives costs seconds on a long transcript,
+and a lecture is one speaker turn for a whole file.
+"""
+
+import unittest
+from pathlib import Path
+
+from hebrewscribe.core.session import DONE, QUEUED
+from hebrewscribe.ui import presenter
+from hebrewscribe.ui.app import READING, TranscriberApp
+from tests.helpers import install_file_queue
+from tests.ui.test_app_reorder import MockTreeview
+
+
+class _Text:
+    """A Text widget that records every insert it is asked to make."""
+
+    def __init__(self):
+        self.inserts = []
+        self.deletes = 0
+
+    def insert(self, index, text, *tags):
+        self.inserts.append((text, tags[0] if tags else None))
+
+    def delete(self, *_a):
+        self.deletes += 1
+        self.inserts.clear()
+
+    def see(self, _index):
+        pass
+
+    def configure(self, **_kw):
+        pass
+
+    def get(self, *_a):
+        return "".join(t for t, _ in self.inserts)
+
+
+class RetentionHarness:
+    """The parts of TranscriberApp that keep and replay a transcript."""
+
+    _append_preview = TranscriberApp._append_preview
+    _remember_preview = TranscriberApp._remember_preview
+    _open_transcript = TranscriberApp._open_transcript
+    _reset_preview = TranscriberApp._reset_preview
+    _bidi_display = staticmethod(TranscriberApp._bidi_display)
+    _row_cells = TranscriberApp._row_cells
+    _transcript_cell = TranscriberApp._transcript_cell
+    _status_tag = staticmethod(TranscriberApp._status_tag)
+    set_tree_row = TranscriberApp.set_tree_row
+
+    def __init__(self, paths=("a.wav", "b.wav")):
+        install_file_queue(self, list(paths), {p: DONE for p in paths})
+        self.file_items = {}
+        self.file_tree = MockTreeview()
+        self.file_durations = {}
+        self.file_errors = {}
+        self.file_outputs = {p: [f"/out/{Path(p).stem}.txt"] for p in paths}
+        self.file_previews = {}
+        self.preview_text = _Text()
+        self._preview_has_content = False
+        self._preview_labeled = False
+        self._current_file_path = None
+        self._reading_path = None
+        self._transcript_header_var = _Var()
+        for idx, path in enumerate(self.file_paths):
+            self.file_items[path] = self.file_tree.insert(
+                "", "end", text=path, values=("", "", ""))
+
+    def _get_preview_text_tag(self):
+        return "ltr"
+
+    def _show_transcript_header(self, _path):
+        pass
+
+    def stream(self, path, lines, label=None):
+        """Transcribe *path*, one segment per line."""
+        self._current_file_path = path
+        self._reset_preview()
+        for idx, line in enumerate(lines):
+            self._append_preview(line, speaker_label=label if idx == 0 else None,
+                                 new_turn=idx == 0)
+
+    def cell_status(self, path):
+        return self.file_tree.item(self.file_items[path], "values")[1]
+
+
+class _Var:
+    def __init__(self, value=""):
+        self._value = value
+
+    def get(self):
+        return self._value
+
+    def set(self, value):
+        self._value = value
+
+
+class TestEachFileKeepsItsOwnLines(unittest.TestCase):
+    def test_streaming_records_what_it_rendered(self):
+        h = RetentionHarness()
+        h.stream("a.wav", ["one", "two"])
+        self.assertEqual([text for text, _ in h.file_previews["a.wav"]],
+                         ["one\n", "two\n"])
+
+    def test_a_second_file_keeps_its_own(self):
+        h = RetentionHarness()
+        h.stream("a.wav", ["one"])
+        h.stream("b.wav", ["two"])
+        self.assertEqual([t for t, _ in h.file_previews["a.wav"]], ["one\n"])
+        self.assertEqual([t for t, _ in h.file_previews["b.wav"]], ["two\n"])
+
+    def test_a_speaker_label_is_kept_as_its_own_line(self):
+        h = RetentionHarness()
+        h.stream("a.wav", ["hello"], label="דובר 1")
+        texts = [t for t, _ in h.file_previews["a.wav"]]
+        self.assertEqual(len(texts), 2)
+        self.assertTrue(texts[0].endswith("\n"))
+        self.assertEqual(texts[1], "hello\n")
+
+    def test_text_arriving_with_no_file_in_hand_is_not_kept(self):
+        h = RetentionHarness()
+        h._current_file_path = None
+        h._append_preview("stray")
+        self.assertEqual(h.file_previews, {})
+
+
+class TestOpeningAFilesTranscript(unittest.TestCase):
+    def test_every_line_is_inserted_once(self):
+        h = RetentionHarness()
+        h.stream("a.wav", [f"segment {i}" for i in range(5)])
+        h.stream("b.wav", ["elsewhere"])
+        h._open_transcript("a.wav")
+        self.assertEqual([t for t, _ in h.preview_text.inserts],
+                         [f"segment {i}\n" for i in range(5)])
+
+    def test_opening_it_replaces_what_the_pane_held(self):
+        h = RetentionHarness()
+        h.stream("a.wav", ["one"])
+        h.stream("b.wav", ["two"])
+        h._open_transcript("a.wav")
+        self.assertEqual(h.preview_text.get(), "one\n")
+
+    def test_a_long_transcript_costs_one_insert_per_line(self):
+        # The cost has to stay flat in the number of segments: a rebuild
+        # would show up here as more inserts than lines.
+        h = RetentionHarness()
+        h.stream("a.wav", [f"segment {i}" for i in range(500)])
+        h._open_transcript("a.wav")
+        self.assertEqual(len(h.preview_text.inserts), 500)
+
+    def test_a_file_with_no_transcript_leaves_the_pane_alone(self):
+        h = RetentionHarness()
+        h.stream("a.wav", ["one"])
+        before = list(h.preview_text.inserts)
+        h._open_transcript("b.wav")
+        self.assertEqual(h.preview_text.inserts, before)
+
+
+class TestTheRowBeingReadSaysSo(unittest.TestCase):
+    def test_the_open_file_reads_Reading(self):
+        h = RetentionHarness()
+        h.stream("a.wav", ["one"])
+        h._open_transcript("a.wav")
+        self.assertEqual(h.cell_status("a.wav"),
+                         presenter.status_text(READING))
+
+    def test_opening_another_hands_the_word_over(self):
+        h = RetentionHarness()
+        h.stream("a.wav", ["one"])
+        h.stream("b.wav", ["two"])
+        h._open_transcript("a.wav")
+        h._open_transcript("b.wav")
+        self.assertEqual(h.cell_status("a.wav"),
+                         presenter.status_text(DONE))
+        self.assertEqual(h.cell_status("b.wav"),
+                         presenter.status_text(READING))
+
+    def test_a_row_that_is_not_finished_never_reads_Reading(self):
+        h = RetentionHarness()
+        h.file_status["a.wav"] = QUEUED
+        h._reading_path = "a.wav"
+        h.set_tree_row("a.wav")
+        self.assertEqual(h.cell_status("a.wav"),
+                         presenter.status_text(QUEUED))
+
+
+if __name__ == "__main__":
+    unittest.main()
