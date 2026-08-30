@@ -286,5 +286,81 @@ class TestClearingThePanelClearsTheRow(unittest.TestCase):
         self.assertEqual(h.cell_status("a.wav"), presenter.status_text(DONE))
 
 
+class _ClearHarness(RetentionHarness):
+    """RetentionHarness, plus what "Clear session" reaches on its way out."""
+
+    clear_files = TranscriberApp.clear_files
+    _count_by_status = TranscriberApp._count_by_status
+
+    def __init__(self, paths=("a.wav", "b.wav")):
+        super().__init__(paths)
+        self._session_run_count = 0
+        self._session_audio_total = 0.0
+        self._session_wall_total = 0.0
+        self._session_done_count = 0
+        self._session_failed_count = 0
+        self._run_locked = False
+        self.logged = []
+        self.refreshed = 0
+
+    def _run_active(self):
+        return False
+
+    def _hide_result_card(self):
+        pass
+
+    def refresh_file_tree(self):
+        self.refreshed += 1
+        for path in list(self.file_items):
+            if path not in self.file_paths:
+                self.file_tree.delete(self.file_items.pop(path))
+
+    def update_overall_summary(self):
+        pass
+
+    def _update_contextual_banner(self):
+        pass
+
+    def _update_queue_button_state(self):
+        pass
+
+    def log(self, message):
+        self.logged.append(message)
+
+
+class _NeverPacked:
+    @staticmethod
+    def winfo_manager():
+        return ""
+
+
+class TestClearingTheSessionClearsThePanel(unittest.TestCase):
+    """Clearing the session empties the queue, so it has to empty the panel
+    too: the text on screen belongs to a file that is no longer here, and a
+    reader has no way to tell that from a transcript still in the queue."""
+
+    def _cleared(self):
+        h = _ClearHarness()
+        h._run_details_frame = _NeverPacked()
+        h.stream("a.wav", ["one"])
+        h._open_transcript("a.wav")
+        assert h.preview_text.get("1.0", "end").strip()
+        h.clear_files()
+        return h
+
+    def test_the_panel_is_emptied(self):
+        h = self._cleared()
+        self.assertEqual(h.preview_text.get("1.0", "end").strip(), "")
+
+    def test_nothing_is_left_being_read(self):
+        h = self._cleared()
+        self.assertIsNone(h._reading_path)
+        self.assertFalse(h._preview_has_content)
+
+    def test_the_queue_goes_with_it(self):
+        h = self._cleared()
+        self.assertEqual(h.file_paths, [])
+
+
 if __name__ == "__main__":
     unittest.main()

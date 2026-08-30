@@ -5639,7 +5639,9 @@ class TranscriberApp(tk.Tk):
         self.file_errors.clear()
         self.file_outputs.clear()
         self.file_previews.clear()
-        self._reading_path = None
+        # The panel goes with the queue: its text belongs to a file that is
+        # no longer in the session, and nothing on screen would say so.
+        self._reset_preview()
         self._hide_result_card()
         self.file_durations.clear()
         # Reset session accumulators — this is the explicit "start over"
