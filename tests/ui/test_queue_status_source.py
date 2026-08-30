@@ -37,6 +37,7 @@ class StatusHarness:
     _transcript_cell = TranscriberApp._transcript_cell
     _status_tag = staticmethod(TranscriberApp._status_tag)
     set_tree_row = TranscriberApp.set_tree_row
+    _row_tags = TranscriberApp._row_tags
     refresh_file_tree = TranscriberApp.refresh_file_tree
 
     def __init__(self, paths, statuses=None, cell_statuses=None):

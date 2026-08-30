@@ -64,6 +64,9 @@ class MockTreeview:
     def get_children(self, parent=""):
         return tuple(self._children)
 
+    def index(self, item_id):
+        return self._children.index(item_id)
+
     def delete(self, item_id):
         self._items.pop(item_id, None)
         if item_id in self._children:

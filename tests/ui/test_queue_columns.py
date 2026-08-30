@@ -41,6 +41,7 @@ class ColumnHarness:
     _open_transcript = TranscriberApp._open_transcript
     _update_copy_link = TranscriberApp._update_copy_link
     set_tree_row = TranscriberApp.set_tree_row
+    _row_tags = TranscriberApp._row_tags
     refresh_file_tree = TranscriberApp.refresh_file_tree
 
     def __init__(self, paths, statuses=None, durations=None, outputs=None):
@@ -69,6 +70,9 @@ class ColumnHarness:
 
     def cells(self, path):
         return self.file_tree.item(self.file_items[path], "values")
+
+    def tags(self, path):
+        return self.file_tree.item(self.file_items[path], "tags")
 
     def name_cell(self, path):
         return self.file_tree.item(self.file_items[path], "text")
@@ -144,6 +148,47 @@ class TestARowIsDrawnFromItsOwnState(unittest.TestCase):
         self.assertNotIn("stripe", tags[0])
         self.assertIn("stripe", tags[1])
         self.assertNotIn("stripe", tags[2])
+
+
+class TestARowKeepsWhatItsPositionGivesIt(unittest.TestCase):
+    """A row's colour comes from its status, its background from where it
+    sits in the list, and its highlight from the pointer. A redraw asks
+    for all three: the lengths arrive file by file after a folder is
+    added, and each one redraws its row."""
+
+    ROWS = ["/a/1.mp3", "/a/2.mp3", "/a/3.mp3", "/a/4.mp3"]
+
+    def test_every_other_row_is_striped_when_the_list_is_built(self):
+        h = ColumnHarness(self.ROWS)
+        self.assertEqual([("stripe" in h.tags(p)) for p in self.ROWS],
+                         [False, True, False, True])
+
+    def test_a_redraw_keeps_the_stripe(self):
+        h = ColumnHarness(self.ROWS)
+        for path in self.ROWS:
+            h.set_tree_row(path)
+        self.assertEqual([("stripe" in h.tags(p)) for p in self.ROWS],
+                         [False, True, False, True])
+
+    def test_a_redraw_keeps_the_row_under_the_pointer_highlighted(self):
+        h = ColumnHarness(self.ROWS)
+        item = h.file_items[self.ROWS[0]]
+        h.file_tree.item(item, tags=h.tags(self.ROWS[0]) + ("hover",))
+        h.set_tree_row(self.ROWS[0])
+        self.assertIn("hover", h.tags(self.ROWS[0]))
+
+    def test_a_redraw_keeps_a_row_that_is_still_flashing(self):
+        h = ColumnHarness(self.ROWS)
+        item = h.file_items[self.ROWS[1]]
+        h.file_tree.item(item, tags=h.tags(self.ROWS[1]) + ("flash",))
+        h.set_tree_row(self.ROWS[1])
+        self.assertIn("flash", h.tags(self.ROWS[1]))
+
+    def test_the_status_still_colours_the_row(self):
+        h = ColumnHarness(self.ROWS)
+        h.set_tree_row(self.ROWS[1], status=DONE)
+        self.assertIn(DONE, h.tags(self.ROWS[1]))
+        self.assertIn("stripe", h.tags(self.ROWS[1]))
 
 
 class TestTheTranscriptColumn(unittest.TestCase):

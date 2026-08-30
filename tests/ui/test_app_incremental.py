@@ -857,6 +857,7 @@ class _FileStartedHost:
 
 _FileStartedHost._handle_event = TranscriberApp._handle_event
 _FileStartedHost.set_tree_row = TranscriberApp.set_tree_row
+_FileStartedHost._row_tags = TranscriberApp._row_tags
 _FileStartedHost._row_cells = TranscriberApp._row_cells
 _FileStartedHost._is_queued = TranscriberApp._is_queued
 _FileStartedHost._row_grip = TranscriberApp._row_grip

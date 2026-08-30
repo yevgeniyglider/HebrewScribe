@@ -5422,16 +5422,12 @@ class TranscriberApp(tk.Tk):
         self.file_items = {}
         statuses = self.file_status
         for idx, path_str in enumerate(self.file_paths):
-            status = statuses.get(path_str, QUEUED)
-            tag = self._status_tag(status)
-            # alternating row stripe
-            tags = (tag, "stripe") if idx % 2 == 1 else (tag,)
             item_id = self.file_tree.insert(
                 "", "end",
                 text=self._tree_file_display(Path(path_str).name),
                 image=self._row_grip(path_str),
                 values=self._row_cells(path_str),
-                tags=tags)
+                tags=self._row_tags(path_str, idx))
             self.file_items[path_str] = item_id
         self._update_empty_state()
         # Rows changed: emptying the queue moves no view fraction, so the
@@ -5451,12 +5447,30 @@ class TranscriberApp(tk.Tk):
             return
         if status is not None:
             self._queue.set_status(path_str, status)
+        self.file_tree.item(
+            item_id, values=self._row_cells(path_str),
+            image=self._row_grip(path_str),
+            tags=self._row_tags(path_str, self.file_tree.index(item_id),
+                                self.file_tree.item(item_id, "tags")))
+
+    def _row_tags(self, path_str: str, index: int, held=()) -> tuple:
+        """Every tag one row carries: its status, where it sits, and what
+        the pointer is doing to it.
+
+        The status is not the whole of it. The alternating background
+        follows the row's position and the highlight follows the pointer,
+        so a redraw that wrote the status alone would take both off — and
+        a row is redrawn whenever anything about it moves, down to its
+        length arriving from the probe.
+        """
         current = self.file_status.get(path_str, QUEUED)
         if current == DONE and path_str == self._reading_path:
             current = READING
-        self.file_tree.item(item_id, values=self._row_cells(path_str),
-                            image=self._row_grip(path_str),
-                            tags=(self._status_tag(current),))
+        tags = [self._status_tag(current)]
+        if index % 2 == 1:
+            tags.append("stripe")
+        tags.extend(tag for tag in ("hover", "flash") if tag in held)
+        return tuple(tags)
 
     def _on_tree_click(self, event) -> None:
         """A click in the Transcript column acts on the row it landed on.
