@@ -3035,12 +3035,13 @@ class TranscriberApp(tk.Tk):
         self._selftest_thread = threading.Thread(
             target=self._selftest_worker, daemon=True,
             args=(self.backend_var.get(), self.device_var.get(),
-                  self.compute_type_var.get()))
+                  self.compute_type_var.get(),
+                  self.output_dir_var.get().strip()))
         self._selftest_thread.start()
         self._poll_selftest()
 
     def _selftest_worker(self, backend: str, device: str,
-                         compute_type: str) -> None:
+                         compute_type: str, output_dir: str) -> None:
         """Background thread: run the self-test and store the result."""
         self._selftest_result: Optional[SelfTestResult] = None
         self._selftest_result = run_selftest(
@@ -3048,6 +3049,7 @@ class TranscriberApp(tk.Tk):
             backend=backend,
             device=device,
             compute_type=compute_type,
+            output_dir=output_dir,
         )
 
     def _poll_selftest(self) -> None:

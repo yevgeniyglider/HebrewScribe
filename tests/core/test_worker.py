@@ -2380,3 +2380,52 @@ class TestWordTimestampsFollowTheSpeakerTurns:
         # The self-test calls transcribe_faster without the argument.
         host = MockApp()
         assert self._run(host).get("word_timestamps") is True
+
+
+class TestTheSelfTestChecksTheRealOutputFolder(unittest.TestCase):
+    """"Check this computer" answers for the folder the transcripts go to.
+
+    The check wrote its test files to a scratch directory of its own, so the
+    commonest reason a run produces nothing — a folder that cannot be written
+    — was the one failure the check could not see.
+    """
+
+    def _run(self, output_dir):
+        from contextlib import ExitStack
+
+        from hebrewscribe.core.worker import run_selftest
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict("sys.modules",
+                                           {"faster_whisper": MagicMock()}))
+            stack.enter_context(patch(f"{WORKER_MODULE}.load_model",
+                                      return_value=(MagicMock(), "cpu")))
+            stack.enter_context(patch(f"{WORKER_MODULE}.transcribe_faster",
+                                      return_value=as_result(_FAKE_RESULT)))
+            stack.enter_context(patch(f"{WORKER_MODULE}.ffmpeg_available",
+                                      return_value=True))
+            return run_selftest(MockApp(), "faster-whisper", "cpu", "int8",
+                                output_dir=output_dir)
+
+    @staticmethod
+    def _writing_check(result):
+        return next(c for c in result.checks if "utput" in c.detail)
+
+    def test_a_folder_that_can_be_written_passes(self):
+        with tempfile.TemporaryDirectory() as good:
+            result = self._run(good)
+            self.assertEqual(self._writing_check(result).status, "ok")
+            # Nothing of the check's own is left behind in the user's folder.
+            self.assertEqual(list(Path(good).iterdir()), [])
+
+    def test_a_folder_that_cannot_be_written_fails_and_names_itself(self):
+        missing = str(Path(tempfile.gettempdir()) / "hs-no-such-folder-9f2a"
+                      / "deeper")
+        result = self._run(missing)
+        check = self._writing_check(result)
+        self.assertEqual(check.status, "fail")
+        self.assertIn(missing, check.detail)
+        self.assertFalse(result.passed)
+
+    def test_with_no_folder_chosen_the_check_still_runs(self):
+        result = self._run(None)
+        self.assertEqual(self._writing_check(result).status, "ok")

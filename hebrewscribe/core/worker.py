@@ -1646,8 +1646,14 @@ class SelfTestResult:
 
 
 def run_selftest(host: ProgressHost, backend: str, device: str,
-                 compute_type: str) -> SelfTestResult:
+                 compute_type: str,
+                 output_dir: Optional[str] = None) -> SelfTestResult:
     """Run a quick self-test using the user's current engine settings.
+
+    *output_dir* is the folder the transcripts would go to. The writing check
+    uses a scratch directory inside it, so the answer is about the place the
+    user's files will actually land; with no folder chosen it falls back to a
+    scratch directory of its own.
 
     Tests:
       1. Test audio fixture is available
@@ -1733,7 +1739,17 @@ def run_selftest(host: ProgressHost, backend: str, device: str,
 
         # --- 6. Output writing ---
         host.post_event("selftest_progress", step="Testing output writing…")
-        with tempfile.TemporaryDirectory() as tmpdir:
+        try:
+            scratch = tempfile.TemporaryDirectory(dir=output_dir or None)
+        except OSError as exc:
+            # The folder the transcripts would go to cannot be written, which
+            # is the answer the user came for — name it, rather than passing
+            # by writing somewhere else.
+            checks.append(SelfTestCheck(
+                "fail", f"Cannot write to the output folder: "
+                        f"{output_dir} ({exc.strerror or exc})"))
+            return SelfTestResult(False, checks, None, time.time() - start)
+        with scratch as tmpdir:
             test_opts_out = RunOptions(
                 backend=test_opts.backend,
                 model_spec=test_opts.model_spec,
