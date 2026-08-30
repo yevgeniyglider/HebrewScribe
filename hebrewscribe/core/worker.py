@@ -1,7 +1,9 @@
 """Transcription worker: model loading, transcription backends, output writing.
 
 This module contains all transcription logic, decoupled from the GUI.
-Communication with the GUI happens through the QueueHost protocol.
+Communication with the GUI happens through the host protocols in
+core/hosts.py: a batch run needs a QueueHost, single-file work only a
+ProgressHost.
 """
 
 import atexit
@@ -20,7 +22,7 @@ from typing import Dict, List, Optional
 from hebrewscribe.core.hosts import (
     CancelledByUser, ProgressHost, QueueHost, check_for_cancel, wait_if_paused,
 )
-from hebrewscribe.core.hw import cuda_available, mps_available
+from hebrewscribe.core.hw import cuda_available
 from hebrewscribe.core.utils import (
     _bundled_bin, _selftest_audio_path, ffmpeg_available,
     ffprobe_available, plural,
@@ -578,7 +580,7 @@ def delete_cached_model(model_spec: str) -> Optional[int]:
     return freed if freed is not None else 0
 
 
-def _purge_and_reload(host: QueueHost, opts: RunOptions):
+def _purge_and_reload(host: ProgressHost, opts: RunOptions):
     """Delete a corrupt model cache, re-download, and reload.
 
     Returns ``(model, resolved_device)`` — same as :func:`load_model`.
@@ -752,7 +754,7 @@ def make_progress_tqdm(on_progress):
     return _ProgressTqdm
 
 
-def load_model(host: QueueHost, opts: RunOptions):
+def load_model(host: ProgressHost, opts: RunOptions):
     """Load a Whisper model. Returns (model, resolved_device)."""
     backend = opts.backend
 
@@ -817,7 +819,7 @@ def load_model(host: QueueHost, opts: RunOptions):
     return model, device
 
 
-def _download_with_progress(host: QueueHost, repo_id: str) -> str:
+def _download_with_progress(host: ProgressHost, repo_id: str) -> str:
     """Download a HuggingFace model with progress events posted to the GUI.
 
     Returns the local path to use with WhisperModel().
@@ -915,7 +917,7 @@ _PROGRESS_THROTTLE_SEC = 0.10
 _OPENAI_PREVIEW_SEGMENTS = 8
 
 
-def _emit_progress(host: QueueHost, file_path: Path, phase: str,
+def _emit_progress(host: ProgressHost, file_path: Path, phase: str,
                    percent: float, elapsed: float, eta,
                    speed, processed_seconds: float,
                    total_seconds) -> None:
@@ -965,7 +967,7 @@ def _normalize_segment(seg, from_dict: bool = False) -> dict:
     return normed
 
 
-def _completion_progress(host: QueueHost, file_path: Path,
+def _completion_progress(host: ProgressHost, file_path: Path,
                          start_wall: float, total_seconds,
                          segments: list, paused_seconds: float = 0.0) -> None:
     """Emit the final 100% progress event after transcription.
@@ -986,7 +988,7 @@ def _completion_progress(host: QueueHost, file_path: Path,
 # Transcription backends
 # ---------------------------------------------------------------------------
 
-def transcribe_openai(host: QueueHost, model, file_path: Path, opts: RunOptions, device: str,
+def transcribe_openai(host: ProgressHost, model, file_path: Path, opts: RunOptions, device: str,
                       display_path: Optional[Path] = None,
                       preview=None) -> dict:
     # display_path: the original source file for events/UI. file_path may be a
@@ -1049,7 +1051,7 @@ def transcribe_openai(host: QueueHost, model, file_path: Path, opts: RunOptions,
     )
 
 
-def transcribe_faster(host: QueueHost, model, file_path: Path, opts: RunOptions,
+def transcribe_faster(host: ProgressHost, model, file_path: Path, opts: RunOptions,
                       display_path: Optional[Path] = None,
                       preview=None,
                       word_timestamps: Optional[bool] = None) -> dict:
@@ -1166,7 +1168,7 @@ def _label_language(opts: RunOptions, detected_language) -> Optional[str]:
     return detected_language or opts.language
 
 
-def _diarize_turns(host: QueueHost, dia_pipeline, audio_path: Path,
+def _diarize_turns(host: ProgressHost, dia_pipeline, audio_path: Path,
                    display_path: Path, opts: RunOptions,
                    file_duration) -> Optional[List[dict]]:
     """Diarize one file and return its speaker turns, before transcription.
@@ -1218,7 +1220,7 @@ def _diarize_turns(host: QueueHost, dia_pipeline, audio_path: Path,
         del waveform
 
 
-def _apply_speakers(host: QueueHost, result: TranscriptionResult,
+def _apply_speakers(host: ProgressHost, result: TranscriptionResult,
                     turns: List[dict], opts: RunOptions) -> None:
     """Label the finished transcript's segments in place from the turns.
 
@@ -1257,7 +1259,7 @@ class _SpeakerPreview:
     order, same result.
     """
 
-    def __init__(self, host: QueueHost, turns: List[dict],
+    def __init__(self, host: ProgressHost, turns: List[dict],
                  opts: RunOptions) -> None:
         from hebrewscribe.core import diarize as dz
 
@@ -1340,7 +1342,7 @@ class _SpeakerPreview:
 # Output writing
 # ---------------------------------------------------------------------------
 
-def write_outputs(host: QueueHost, source_file: Path, opts: RunOptions,
+def write_outputs(host: ProgressHost, source_file: Path, opts: RunOptions,
                   result: TranscriptionResult, used_stems: set) -> List[str]:
     """Write one file's transcripts and return the paths written.
 
@@ -1376,7 +1378,7 @@ def write_outputs(host: QueueHost, source_file: Path, opts: RunOptions,
     return written
 
 
-def _process_one_file(host: QueueHost, model, opts: RunOptions,
+def _process_one_file(host: ProgressHost, model, opts: RunOptions,
                       resolved_device: str, source_file: Path, file_duration,
                       dia_pipeline, used_stems: set,
                       file_state: dict) -> TranscriptionResult:
@@ -1446,7 +1448,6 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
 
     done_count = 0
     failed_count = 0
-    running_count = 0
     used_stems: set = set()
 
     try:
@@ -1518,14 +1519,13 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
                 break
 
             idx += 1
-            running_count = 1
             p = Path(file_path)
             file_duration = probe_duration_seconds(p)
             run_total = host.run_total()
             host.post_event("file_started", path=file_path, name=p.name,
                             phase="preparing",
                             idx=idx, total=run_total, duration=file_duration)
-            host.post_event("overall_progress", value=done_count, done=done_count, failed=failed_count, running=running_count)
+            host.post_event("overall_progress", value=done_count)
             host.post_event("job_status", code="file", idx=idx,
                             total=run_total, name=p.name)
             host.post_event("log", message=f"Transcribing: {p.name}")
@@ -1536,15 +1536,13 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
                                            p, file_duration, dia_pipeline,
                                            used_stems, file_state)
                 done_count += 1
-                running_count = 0
                 host.post_event("file_finished", path=file_path,
                                 language=result.language,
                                 audio_seconds=file_duration,
                                 outputs=file_state.get("outputs", []))
-                host.post_event("overall_progress", value=done_count, done=done_count, failed=failed_count, running=running_count)
+                host.post_event("overall_progress", value=done_count)
                 host.post_event("log", message=f"Done: {p.name}")
             except CancelledByUser:
-                running_count = 0
                 host.post_event("file_failed", path=file_path, status=CANCELLED)
                 raise
             except Exception as file_exc:
@@ -1578,18 +1576,14 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
                             file_duration, dia_pipeline, used_stems,
                             file_state)
                         done_count += 1
-                        running_count = 0
                         host.post_event("file_finished", path=file_path,
                                         language=result.language,
                                         audio_seconds=file_duration,
                                         outputs=file_state.get("outputs", []))
-                        host.post_event("overall_progress", value=done_count,
-                                        done=done_count, failed=failed_count,
-                                        running=running_count)
+                        host.post_event("overall_progress", value=done_count)
                         host.post_event("log", message=f"Done (after recovery): {p.name}")
                         continue  # skip the failure path below
                     except CancelledByUser:
-                        running_count = 0
                         host.post_event("file_failed", path=file_path,
                                         status=CANCELLED)
                         raise
@@ -1602,10 +1596,9 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
                                                 f"{retry_exc}")
 
                 failed_count += 1
-                running_count = 0
                 error_detail = f"{file_exc}\n\n{traceback.format_exc()}"
                 host.post_event("file_failed", path=file_path, status=FAILED, error_message=error_detail)
-                host.post_event("overall_progress", value=done_count, done=done_count, failed=failed_count, running=running_count)
+                host.post_event("overall_progress", value=done_count)
                 host.post_event("log", message=f"ERROR in {p.name}: {file_exc}")
                 host.post_event("log", message=traceback.format_exc())
             finally:

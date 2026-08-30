@@ -203,9 +203,6 @@ class _DispatchHarness(RunCardHarness):
     def _refresh_run_details(self):
         pass
 
-    def _refresh_breathing_lines(self):
-        pass
-
     def _update_batch_eta(self):
         pass
 

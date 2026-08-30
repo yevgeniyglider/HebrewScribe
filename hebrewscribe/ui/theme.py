@@ -16,16 +16,7 @@ def _fs(base: int) -> int:
 
 
 # --- Platform-adaptive layout ---
-if sys.platform == "darwin":
-    PAD_CARD_INNER_X = 10
-    PAD_CARD_INNER_Y = 6
-    PAD_TOOLBAR_GAP = 6
-    PAD_SECTION_BELOW = 6
-else:
-    PAD_CARD_INNER_X = 12
-    PAD_CARD_INNER_Y = 8
-    PAD_TOOLBAR_GAP = 8
-    PAD_SECTION_BELOW = 8
+PAD_TOOLBAR_GAP = 6 if sys.platform == "darwin" else 8
 
 # --- Platform-adaptive row height ---
 _BASE_ROWHEIGHT = 26 if sys.platform == "darwin" else 28
@@ -54,7 +45,6 @@ class Colors:
     MENU_BORDER = "#a0a0a0"        # chip-menu edge on the dialog ground
     MENU_SEPARATOR = "#e1e4e8"     # chip-menu row dividers
     BORDER_LIGHT = "#e0e0e0"       # separator, progress track background
-    CARD_ACCENT_STRIPE = "#c0c8d4" # left-edge accent stripe (neutral grey)
 
     # --- Sash grip (panel splitter affordance) ---
     SASH_GRIP = "#c8cdd5"            # pill at rest — cool grey, border family

@@ -39,6 +39,15 @@ class ToolTip:
             self._after_id = None
         self._hide()
 
+    def retarget(self) -> None:
+        """Start the delay again because the text has changed under the
+        pointer — one tooltip serving many rows shows the new row's text."""
+        self._schedule()
+
+    def cancel(self) -> None:
+        """Take the tooltip down and drop any pending delay."""
+        self._cancel()
+
     def _dpi_scale(self) -> float:
         """Read the DPI scale from the root window, falling back to 1.0."""
         try:

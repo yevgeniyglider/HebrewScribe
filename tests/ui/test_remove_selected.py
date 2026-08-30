@@ -48,19 +48,6 @@ class _FakeFrame:
     def configure(self, **kw): pass
 
 
-class _FakeProgress:
-    """Just enough of a ttk.Progressbar for run-total bookkeeping."""
-
-    def __init__(self):
-        self._opts = {"value": 0, "maximum": 1}
-
-    def __setitem__(self, key, value):
-        self._opts[key] = value
-
-    def __getitem__(self, key):
-        return self._opts[key]
-
-
 class _FakePanel:
     """A panel that only has to answer whether it is on screen."""
 
@@ -123,7 +110,6 @@ class RemoveHarness:
         self._no_files_notice_pending = False
         self._run_locked = False
         self._current_file_path = None
-        self.overall_progress = _FakeProgress()
 
         # Stubs for _append_files
         self.output_dir_var = type("Var", (), {"get": lambda s: "/tmp", "set": lambda s, v: None})()

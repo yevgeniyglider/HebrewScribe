@@ -35,9 +35,12 @@ class ColumnHarness:
     _is_queued = TranscriberApp._is_queued
     _row_grip = TranscriberApp._row_grip
     _row_cells = TranscriberApp._row_cells
+    _shown_status = TranscriberApp._shown_status
     _transcript_cell = TranscriberApp._transcript_cell
     _on_tree_click = TranscriberApp._on_tree_click
+    _path_for_item = TranscriberApp._path_for_item
     _show_transcripts = TranscriberApp._show_transcripts
+    _hand_to_file_manager = TranscriberApp._hand_to_file_manager
     _open_transcript = TranscriberApp._open_transcript
     _update_copy_link = TranscriberApp._update_copy_link
     set_tree_row = TranscriberApp.set_tree_row

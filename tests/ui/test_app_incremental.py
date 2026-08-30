@@ -492,9 +492,12 @@ def test_append_files_blocked_mid_run():
 class _DownloadHost:
     """The subset of TranscriberApp the download prompt reads."""
 
-    def __init__(self, label, spec, confirmed=None):
+    def __init__(self, label, spec, confirmed=None, source="local"):
         self.model_var = _FakeVar(label)
         self.model_map = {label: spec}
+        # Where the offered model comes from is recorded beside the label,
+        # as the model list records it — never read back off the label.
+        self.model_sources = {label: source}
         self.config_data = {"download_confirmed_models": list(confirmed or [])}
         self.asked = []
         self.answer = True
@@ -529,7 +532,7 @@ class TestConfirmFirstDownload:
         assert host.asked == []
 
     def test_asks_once_per_model_then_stays_quiet(self):
-        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO, source="hub")
         with patch("hebrewscribe.ui.app.cached_model_dir", return_value=None):
             assert host._confirm_first_download() is True
             assert host._confirm_first_download() is True
@@ -537,14 +540,14 @@ class TestConfirmFirstDownload:
         assert host.config_data["download_confirmed_models"] == [TURBO]
 
     def test_declining_leaves_the_model_unconfirmed(self):
-        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO, source="hub")
         host.answer = False
         with patch("hebrewscribe.ui.app.cached_model_dir", return_value=None):
             assert host._confirm_first_download() is False
         assert host.config_data["download_confirmed_models"] == []
 
     def test_passes_the_name_and_size_through(self):
-        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO, source="hub")
         with patch("hebrewscribe.ui.app.cached_model_dir", return_value=None):
             host._confirm_first_download()
         friendly, size_str, superseded = host.asked[0]
@@ -553,7 +556,7 @@ class TestConfirmFirstDownload:
         assert superseded == []
 
     def test_offers_a_superseded_model_for_removal(self):
-        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO, source="hub")
         fake_dir = Path("/cache/models--ivrit-ai--whisper-large-v3-ct2")
         with patch("hebrewscribe.ui.app.cached_model_dir",
                    side_effect=lambda spec: fake_dir if spec == OLD_SPEC else None), \
@@ -566,7 +569,7 @@ class TestConfirmFirstDownload:
 
     def test_a_user_managed_model_is_never_offered_for_removal(self):
         """cached_model_dir reports nothing outside a known cache root."""
-        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO, source="hub")
         with patch("hebrewscribe.ui.app.cached_model_dir", return_value=None):
             host._confirm_first_download()
         assert host.asked[0][2] == []
@@ -616,7 +619,7 @@ class TestRemoveSuperseded:
                  "bytes": 3_087_280_000}]
 
     def test_reports_the_measured_space_freed(self):
-        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO, source="hub")
         with patch("hebrewscribe.ui.app.delete_cached_model",
                    return_value=3_087_280_000):
             host._remove_superseded(self._entry())
@@ -625,7 +628,7 @@ class TestRemoveSuperseded:
 
     def test_confirms_a_removal_whose_size_is_unknown(self):
         """Say the model went, without naming a figure that was not measured."""
-        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO, source="hub")
         with patch("hebrewscribe.ui.app.delete_cached_model", return_value=0):
             host._remove_superseded(self._entry())
         messages = [msg for _lvl, msg in host.logged]
@@ -636,7 +639,7 @@ class TestRemoveSuperseded:
 
     def test_claims_nothing_when_the_removal_fails(self):
         """A locked file is ordinary — say so, never report space not freed."""
-        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO, source="hub")
         with patch("hebrewscribe.ui.app.delete_cached_model", return_value=None):
             host._remove_superseded(self._entry())
         assert not [msg for _l, msg in host.logged if "freeing" in msg]
@@ -645,7 +648,7 @@ class TestRemoveSuperseded:
         assert "ivrit-ai large-v3" in warnings[0]
 
     def test_reports_a_partial_removal_honestly(self):
-        host = _DownloadHost(TURBO_HUB_LABEL, TURBO)
+        host = _DownloadHost(TURBO_HUB_LABEL, TURBO, source="hub")
         entries = self._entry() + [{"spec": "ivrit-ai/whisper-large-v2-ct2",
                                     "name": "ivrit-ai large-v2",
                                     "bytes": 3_087_280_000}]
@@ -850,8 +853,6 @@ class _FileStartedHost:
 
     def _apply_app_state(self, state, **kwargs): pass
 
-    def _refresh_breathing_lines(self): pass
-
     def _redraw_tree_progress(self): pass
 
 
@@ -859,6 +860,7 @@ _FileStartedHost._handle_event = TranscriberApp._handle_event
 _FileStartedHost.set_tree_row = TranscriberApp.set_tree_row
 _FileStartedHost._row_tags = TranscriberApp._row_tags
 _FileStartedHost._row_cells = TranscriberApp._row_cells
+_FileStartedHost._shown_status = TranscriberApp._shown_status
 _FileStartedHost._is_queued = TranscriberApp._is_queued
 _FileStartedHost._row_grip = TranscriberApp._row_grip
 _FileStartedHost._grip_image = "grip"

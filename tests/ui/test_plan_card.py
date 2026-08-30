@@ -30,11 +30,13 @@ class PlanHarness:
     _plan_readiness_line = TranscriberApp._plan_readiness_line
     _model_is_ready = TranscriberApp._model_is_ready
     _plan_subtitle = TranscriberApp._plan_subtitle
+    _known_audio_total = TranscriberApp._known_audio_total
     _output_is_beside_audio = TranscriberApp._output_is_beside_audio
 
     def __init__(self, paths=(), durations=None, language="he",
                  preset="quality", diarize=False, formats=("txt", "srt"),
-                 output_dir="", model="★ ivrit-ai turbo v3 [local] — Hebrew · 1.6 GB"):
+                 output_dir="", model="★ ivrit-ai turbo v3 [local] — Hebrew · 1.6 GB",
+                 source="local"):
         install_file_queue(self, paths, {p: "queued" for p in paths})
         self.file_durations = dict(durations or {})
         self.language_var = _Var(language)
@@ -44,6 +46,9 @@ class PlanHarness:
                             for f in ("txt", "srt", "json")}
         self.output_dir_var = _Var(output_dir)
         self.model_var = _Var(model)
+        # Where the offered model comes from is recorded beside the label,
+        # as the model list records it — never read back off the label.
+        self.model_sources = {model: source} if model else {}
 
     def values(self):
         return dict(self._plan_row_values())
@@ -111,7 +116,8 @@ class TestTheReadinessLine(unittest.TestCase):
                          "The Hebrew model is ready on this computer.")
 
     def test_a_model_that_has_to_be_fetched(self):
-        h = PlanHarness(model="★ ivrit-ai turbo v3 [hub] — Hebrew · 1.6 GB")
+        h = PlanHarness(model="★ ivrit-ai turbo v3 [hub] — Hebrew · 1.6 GB",
+                        source="hub")
         self.assertEqual(h._plan_readiness_line(),
                          "The Hebrew model downloads 1.6 GB on first use.")
 
@@ -129,7 +135,8 @@ class TestWhatTheLineIsPaintedIn(unittest.TestCase):
         self.assertTrue(h._model_is_ready())
 
     def test_a_model_still_to_download_does_not(self):
-        h = PlanHarness(model="★ ivrit-ai turbo v3 [hub] — Hebrew · 1.6 GB")
+        h = PlanHarness(model="★ ivrit-ai turbo v3 [hub] — Hebrew · 1.6 GB",
+                        source="hub")
         self.assertFalse(h._model_is_ready())
 
     def test_no_model_at_all_does_not(self):

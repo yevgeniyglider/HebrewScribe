@@ -118,6 +118,7 @@ class DragHarness:
     _is_movable_index = _App._is_movable_index
     _movable_flags = _App._movable_flags
     _drag_press = _App._drag_press
+    _path_for_item = _App._path_for_item
     _drag_motion = _App._drag_motion
     _drag_release = _App._drag_release
     _end_drag = _App._end_drag

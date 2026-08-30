@@ -34,6 +34,7 @@ class StatusHarness:
     _is_queued = TranscriberApp._is_queued
     _row_grip = TranscriberApp._row_grip
     _row_cells = TranscriberApp._row_cells
+    _shown_status = TranscriberApp._shown_status
     _transcript_cell = TranscriberApp._transcript_cell
     _status_tag = staticmethod(TranscriberApp._status_tag)
     set_tree_row = TranscriberApp.set_tree_row

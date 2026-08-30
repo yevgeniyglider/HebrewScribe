@@ -54,7 +54,7 @@ REQUIRED_KEYS: Dict[str, FrozenSet[str]] = {
                              "phase"}),
     FILE_FINISHED: frozenset({"path", "language", "audio_seconds"}),
     FILE_FAILED: frozenset({"path", "status"}),
-    OVERALL_PROGRESS: frozenset({"value", "done", "failed", "running"}),
+    OVERALL_PROGRESS: frozenset({"value"}),
     PREVIEW: frozenset({"text"}),
     SPEAKERS_DETECTED: frozenset({"count"}),
     PAUSED: frozenset(),

@@ -13,14 +13,13 @@ is part of the host contract: ``wait_if_paused`` posts the ``paused`` /
 
 import threading
 import time
-from typing import Optional, Protocol, runtime_checkable
+from typing import Optional, Protocol
 
 
 class CancelledByUser(Exception):
     pass
 
 
-@runtime_checkable
 class ProgressHost(Protocol):
     """The minimal host surface: events, flags, and the pause gate."""
 
@@ -31,7 +30,6 @@ class ProgressHost(Protocol):
     def post_event(self, kind: str, **payload) -> None: ...
 
 
-@runtime_checkable
 class QueueHost(ProgressHost, Protocol):
     """A host that also owns a file queue the worker pulls from."""
 

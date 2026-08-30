@@ -14,7 +14,7 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 from hebrewscribe.core.utils import (
     AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, OUTPUT_FORMATS,
-    plural, shorten,
+    plural,
     is_package_installed,
     ffmpeg_available, probe_duration_seconds, probe_output_dir,
     download_percent,
@@ -24,7 +24,7 @@ from hebrewscribe.ui.format import (
     LANGUAGE_DISPLAY, SYSTEM_FONT, _open_path, bidi_name, reveal_path,
 )
 from hebrewscribe.core.events import EVENT_KINDS
-from hebrewscribe.core.outputs import clear_temp_file, write_atomic
+from hebrewscribe.core.outputs import write_atomic
 from hebrewscribe.core.session import (
     CANCELLED, DONE, FAILED, QUEUED, RUNNING, STATUS_CODES,
     FileQueue, TranscriptionSession,
@@ -49,7 +49,9 @@ from hebrewscribe.core.worker import (
     cached_model_dir, delete_cached_model, run_selftest,
 )
 from hebrewscribe.core.power import SleepInhibitor
-from hebrewscribe.ui.theme import install_modern_theme, Colors as C, _fs, PAD_CARD_INNER_X, PAD_CARD_INNER_Y, PAD_TOOLBAR_GAP, PAD_SECTION_BELOW
+from hebrewscribe.ui.theme import (
+    install_modern_theme, Colors as C, _fs, PAD_TOOLBAR_GAP,
+)
 from hebrewscribe.ui.icons import load_icon
 from hebrewscribe.ui.widgets import ToolTip, TaskbarProgress
 
@@ -98,9 +100,14 @@ QUEUE_COLUMNS = {
 # says what the display is doing, and only a finished file can be read.
 READING = "reading"
 
+# The value columns, in the order the tree carries them — "#0" is the tree
+# column and holds the file name.
+QUEUE_VALUE_COLUMNS = tuple(key for key in QUEUE_COLUMNS if key != "#0")
+
 # Where the Transcript column lands in a click. A ttk.Treeview cannot host a
 # widget, so the column's offer is text and the click is placed by column.
-TRANSCRIPT_COLUMN = "#3"
+# Read off the order above, so reordering the columns moves the click too.
+TRANSCRIPT_COLUMN = f"#{QUEUE_VALUE_COLUMNS.index('transcript') + 1}"
 
 # The narrowest the panel ever gives the queue: 483 px, measured at 100% DPI
 # with the run panel open at the app's minimum window width, less 4 px for the
@@ -299,7 +306,6 @@ class TranscriberApp(tk.Tk):
         # it that carries the value. Both surfaces that build chips register
         # here, so neither depends on the other having been built first.
         self._chip_widgets: Dict[str, tk.Frame] = {}
-        self._chip_labels: Dict[str, tk.Label] = {}
         # The three pieces each chip is drawn from, so a run can show them
         # all as fixed rather than only the words.
         self._chip_parts: Dict[str, tuple] = {}
@@ -309,6 +315,9 @@ class TranscriberApp(tk.Tk):
         # Language affinity per offered label, recorded from each model's
         # identity when the list is built — labels are never parsed for it.
         self.model_langs: Dict[str, Optional[str]] = {}
+        # Where each offered label's model comes from, "local" or "hub",
+        # recorded the same way and for the same reason.
+        self.model_sources: Dict[str, str] = {}
         self.file_items: Dict[str, str] = {}
         self.file_errors: Dict[str, str] = {}  # path -> error message for failed files
         # path -> the transcripts the run wrote for it, in the order they
@@ -366,11 +375,6 @@ class TranscriberApp(tk.Tk):
         self.current_file_var = tk.StringVar(value="No file running")
         self.current_phase_var = tk.StringVar(value="Idle")  # internal state, no visible label
         self.overall_summary_var = tk.StringVar(value="0 files queued")
-
-        # Breathing line vars (single composed line per card)
-        self.file_breathing_var = tk.StringVar(value="")
-        self.batch_identity_var = tk.StringVar(value="0 files")
-        self.batch_breathing_var = tk.StringVar(value="")
 
         # Internal state for compose functions (no visible labels)
         self._current_lang: str = ""
@@ -807,7 +811,7 @@ class TranscriberApp(tk.Tk):
 
         self.file_tree = ttk.Treeview(
             tree_container,
-            columns=("length", "status", "transcript"),
+            columns=QUEUE_VALUE_COLUMNS,
             show="tree headings",
             selectmode="extended",
             height=16,
@@ -955,6 +959,7 @@ class TranscriberApp(tk.Tk):
         self._drag_path: Optional[str] = None
         self._drag_from: Optional[int] = None
         self._drag_start_y = 0
+        self._drag_label = ""
         self._drag_target: Optional[int] = None
         self._drag_row = tk.Label(
             self.file_tree, text="", font=(SYSTEM_FONT, _fs(10)),
@@ -1068,9 +1073,8 @@ class TranscriberApp(tk.Tk):
         plan_inner.pack(fill="x")
         plan_inner.grid_columnconfigure(1, weight=1)
         # Every value is a chip: the row states the setting and opens the
-        # alternatives. The phrase labels are kept so _refresh_plan_card can
-        # restate a value without rebuilding the card.
-        self._plan_value_labels: Dict[str, tk.Label] = {}
+        # alternatives, and _refresh_plan_card restates a value through the
+        # chip's own phrase label rather than a second record of it.
         rows = self._plan_row_values()
         for idx, (key, value) in enumerate(rows):
             tk.Label(plan_inner, text=key, font=self.FONT_SMALL,
@@ -1082,7 +1086,6 @@ class TranscriberApp(tk.Tk):
                                    background=C.BG_CARD)
             chip.grid(row=idx, column=1, sticky="w",
                       padx=(_s(16), 0), pady=_s(3))
-            self._plan_value_labels[key] = self._chip_labels[PLAN_CHIPS[key]]
         tk.Frame(plan_inner, height=1, background=C.BORDER_CARD).grid(
             row=len(rows), column=0, columnspan=2, sticky="ew",
             pady=(_s(11), _s(9)))
@@ -1228,10 +1231,6 @@ class TranscriberApp(tk.Tk):
                  font=self.FONT_SMALL, background=C.BG_CARD,
                  foreground=C.TEXT_SECONDARY, anchor="w", justify="left",
                  borderwidth=0, padx=0).pack(fill="x")
-        # Feeds the taskbar; the run's own totals read as sentences above.
-        self.overall_progress = ttk.Progressbar(self._run_details_panel,
-                                                mode="determinate")
-
         # The controls that act on the run, in the card that describes it.
         self._run_footer = tk.Frame(run_inner, background=C.BG_CARD)
         self._run_footer.pack(fill="x", pady=(_s(13), 0))
@@ -1471,7 +1470,7 @@ class TranscriberApp(tk.Tk):
         that says so is not the one painted in the success colour.
         """
         label = self.model_var.get()
-        return bool(label) and "[hub]" not in label
+        return bool(label) and self.model_sources.get(label) != "hub"
 
     def _plan_readiness_line(self) -> str:
         """Whether the model this language needs is already on the computer."""
@@ -1489,13 +1488,10 @@ class TranscriberApp(tk.Tk):
         The total is marked "+" while any file's length is still being
         probed, the same way the queue summary marks it.
         """
-        known = [self.file_durations[p] for p in self.file_paths
-                 if self.file_durations.get(p)]
+        total_sec, complete = self._known_audio_total()
         audio = None
-        if known:
-            audio = format_hms(sum(known))
-            if len(known) != len(self.file_paths):
-                audio += "+"
+        if total_sec:
+            audio = format_hms(total_sec) + ("" if complete else "+")
         return presenter.plan_subtitle(len(self.file_paths), audio)
 
     def _confirm_first_download(self, model_spec: str = "") -> bool:
@@ -1522,7 +1518,7 @@ class TranscriberApp(tk.Tk):
                 friendly_label(spec, "hub"))
         else:
             label = self.model_var.get()
-            if "[hub]" not in label:
+            if self.model_sources.get(label) != "hub":
                 return True
             spec = self.model_map.get(label, "")
             friendly, _lang, size_str = parse_model_label(label)
@@ -2420,8 +2416,8 @@ class TranscriberApp(tk.Tk):
                    font, background: str) -> None:
         """Lay one chip into *tok*: its phrase, a chevron and the underline.
 
-        The phrase label is kept in ``_chip_labels`` so a caller that only
-        restates the value can rewrite it without rebuilding the chip.
+        The four pieces are kept in ``_chip_parts`` so a caller that only
+        restates the value, or greys the chip, can do it without rebuilding.
         """
         _s = self._s
         phrase = tk.Label(tok, text=text, font=font,
@@ -2444,7 +2440,6 @@ class TranscriberApp(tk.Tk):
                              cursor="hand2")
         underline.grid(row=1, column=0, columnspan=2, sticky="ew")
         self._chip_widgets[key] = tok
-        self._chip_labels[key] = phrase
         self._chip_parts[key] = (phrase, chevron, chev_id, underline)
 
         def hover(on: bool) -> None:
@@ -3280,25 +3275,29 @@ class TranscriberApp(tk.Tk):
         user reads the plan beside the button.
         """
         if not self._plan_card.winfo_manager():
-            self._plan_card.pack(fill="x", before=self._run_details_frame
-                                 if self._run_details_frame.winfo_manager()
-                                 else None)
+            self._plan_card.pack(fill="x", **self._pane_position(None))
         self._refresh_plan_card()
 
     def _refresh_plan_card(self) -> None:
-        """Re-read every setting the plan card states."""
-        if not hasattr(self, "_plan_value_labels"):
+        """Re-read every setting the plan card states.
+
+        Only while the card is on screen. A run hides it and still posts
+        progress every few seconds, and `_show_plan_card` refreshes on the
+        way back — so nothing is composed for labels nobody can read.
+        """
+        if not hasattr(self, "_plan_readiness_label"):
+            return
+        if not self._plan_card.winfo_manager():
             return
         for key, value in self._plan_row_values():
-            label = self._plan_value_labels.get(key)
-            if label is not None:
-                label.configure(text=value)
+            parts = self._chip_parts.get(PLAN_CHIPS[key])
+            if parts is not None:
+                parts[0].configure(text=value)
         self._plan_readiness_label.configure(
             text=self._plan_readiness_line(),
             foreground=self.CLR_SUCCESS_FG if self._model_is_ready()
             else C.TEXT_SECONDARY)
-        if self._plan_card.winfo_manager():
-            self._run_subtitle.configure(text=self._plan_subtitle())
+        self._run_subtitle.configure(text=self._plan_subtitle())
 
     def _init_panel_ratio_once(self, _event=None) -> None:
         """One-shot: set the idle 60/40 split as soon as the paned window
@@ -4234,6 +4233,17 @@ class TranscriberApp(tk.Tk):
                 state="normal" if (retryable and not is_running) else "disabled")
             self._tree_menu.tk_popup(event.x_root, event.y_root)
 
+    def _path_for_item(self, item_id: str) -> str:
+        """The queue path a tree row stands for, or "" if it stands for none.
+
+        `file_items` maps path to row, and every caller here has the row and
+        wants the path — so the one reverse lookup lives in one place.
+        """
+        for path_str, known_id in self.file_items.items():
+            if known_id == item_id:
+                return path_str
+        return ""
+
     def _show_file_error(self, path_str: Optional[str] = None) -> None:
         """Display the stored error message for a file.
 
@@ -4244,8 +4254,7 @@ class TranscriberApp(tk.Tk):
             selected = self.file_tree.selection()
             if not selected:
                 return
-            item_to_path = {v: k for k, v in self.file_items.items()}
-            path_str = item_to_path.get(selected[0], "")
+            path_str = self._path_for_item(selected[0])
         error = self.file_errors.get(path_str)
         if error:
             messagebox.showerror(f"Error: {bidi_name(Path(path_str).name)}",
@@ -4258,20 +4267,14 @@ class TranscriberApp(tk.Tk):
         row_id = self.file_tree.identify_row(event.y)
         if not row_id:
             return
-        item_to_path = {v: k for k, v in self.file_items.items()}
-        path_str = item_to_path.get(row_id, "")
-        if path_str and path_str in self.file_errors:
-            messagebox.showerror(f"Error: {bidi_name(Path(path_str).name)}",
-                                 self.file_errors[path_str], parent=self)
+        path_str = self._path_for_item(row_id)
+        if path_str in self.file_errors:
+            self._show_file_error(path_str)
 
     def _hovered_row_path(self) -> str:
         """The full path of the row under the pointer, for its tooltip."""
-        if not self._hover_row_id:
-            return ""
-        for path_str, item_id in self.file_items.items():
-            if item_id == self._hover_row_id:
-                return path_str
-        return ""
+        return (self._path_for_item(self._hover_row_id)
+                if self._hover_row_id else "")
 
     def _on_tree_hover(self, event) -> None:
         """Highlight the row under cursor with a subtle tint."""
@@ -4290,7 +4293,7 @@ class TranscriberApp(tk.Tk):
             if "hover" not in tags:
                 self.file_tree.item(row_id, tags=tags + ("hover",))
         # The row changed, so the tip's text has: start its delay again.
-        self._row_tip._schedule()
+        self._row_tip.retarget()
 
     def _on_tree_leave(self, event) -> None:
         """Remove hover highlight when cursor leaves the tree."""
@@ -4299,7 +4302,7 @@ class TranscriberApp(tk.Tk):
             new_tags = tuple(t for t in tags if t != "hover")
             self.file_tree.item(self._hover_row_id, tags=new_tags)
         self._hover_row_id = None
-        self._row_tip._cancel()
+        self._row_tip.cancel()
 
     def _failed_paths(self) -> List[str]:
         """The queued files this run could not transcribe."""
@@ -4409,18 +4412,19 @@ class TranscriberApp(tk.Tk):
         item_id = self.file_tree.identify_row(event.y)
         if not item_id:
             return
-        for path, row in self.file_items.items():
-            if row != item_id:
-                continue
-            try:
-                index = self.file_paths.index(path)
-            except ValueError:
-                return
-            if self._is_movable_index(index):
-                self._drag_path = path
-                self._drag_from = index
-                self._drag_start_y = event.y
+        path = self._path_for_item(item_id)
+        try:
+            index = self.file_paths.index(path)
+        except ValueError:
             return
+        if self._is_movable_index(index):
+            self._drag_path = path
+            self._drag_from = index
+            self._drag_start_y = event.y
+            # Elide the name once, here: the File column cannot change width
+            # while a row is being dragged over it, and the measurement is
+            # per-character.
+            self._drag_label = self._tree_file_display(Path(path).name)
 
     def _drag_motion(self, event) -> None:
         """Lift the row once the press has travelled, then aim the line."""
@@ -4475,8 +4479,7 @@ class TranscriberApp(tk.Tk):
 
     def _place_drag_row(self, pointer_y: int) -> None:
         """The lifted row, following the pointer over the list."""
-        self._drag_row.configure(text=self._tree_file_display(
-            Path(self._drag_path).name))
+        self._drag_row.configure(text=self._drag_label)
         self._drag_row.place(x=0, y=max(0, pointer_y - self._s(11)),
                              width=self.file_tree.winfo_width())
         self._drag_row.lift()
@@ -4879,12 +4882,10 @@ class TranscriberApp(tk.Tk):
         return max(listed, self._batch_audio_done)
 
     def _refresh_run_total(self) -> None:
-        """Re-point the batch progress bar and counter at the current total."""
+        """Re-point the run's "n of N" at the current total."""
         if not self._run_active():
             return
-        total = self.run_total()
-        self._current_file_total = total
-        self.overall_progress["maximum"] = total
+        self._current_file_total = self.run_total()
 
     def _file_elapsed(self, path_str: Optional[str]) -> float:
         """Seconds spent on one file, excluding any pause that fell inside it."""
@@ -5034,17 +5035,18 @@ class TranscriberApp(tk.Tk):
         self.vad_var.trace_add("write", lambda *_: self._sync_preset_from_values())
         self.condition_on_previous_text_var.trace_add("write", lambda *_: self._sync_preset_from_values())
 
-    def _check_readiness(self, worker_finished: bool = False) -> None:
+    def _check_readiness(self) -> None:
         """Evaluate whether the app is ready to start, update label and button state.
 
-        worker_finished=True bypasses the run-active guard: during the
-        done/failed/fatal_error drain the worker thread may still be tearing
-        down, yet the run is logically over and the Start button must be
-        released now — nothing re-fires this check afterwards.
+        The run guard reads `_run_locked` rather than `_run_active()`, as the
+        Add folder button does: the lock is released the moment the run is
+        logically over, while the worker thread can still be tearing down —
+        and the Start button has to come back with the lock, because nothing
+        re-fires this check afterwards.
         """
         if self._recording_active():
             return  # don't overwrite the controls dictation is holding
-        if not worker_finished and self._run_active():
+        if self._run_locked:
             return  # don't overwrite the controls a live run is holding
 
         issues: List[str] = []
@@ -5143,6 +5145,7 @@ class TranscriberApp(tk.Tk):
         lang = self.language_var.get().strip()
         self.model_map = {}
         self.model_langs = {}
+        self.model_sources = {}
 
         # Phase 1: collect raw data. Language affinity is read off each
         # model's identity here, while it is still in hand.
@@ -5185,10 +5188,12 @@ class TranscriberApp(tk.Tk):
         for _key, (label, actual, mlang) in local_raw.items():
             self.model_map[label] = actual
             self.model_langs[label] = mlang
+            self.model_sources[label] = "local"
             entries.append((label, "local"))
         for _key, (label, repo, mlang) in hub_raw.items():
             self.model_map[label] = repo
             self.model_langs[label] = mlang
+            self.model_sources[label] = "hub"
             entries.append((label, "hub"))
 
         # Sort: language-matching first, then multilingual, then others
@@ -5363,19 +5368,25 @@ class TranscriberApp(tk.Tk):
         return presenter.transcript_action(
             status, has_outputs=bool(self.file_outputs.get(path_str)))
 
+    def _shown_status(self, path_str: str) -> str:
+        """The status a row displays, which is not always the one it holds.
+
+        A finished row whose transcript is on screen says Reading instead —
+        the queue's status is unchanged; what moved is the display. The word
+        and the colour both read this, so they can never disagree.
+        """
+        status = self.file_status.get(path_str, QUEUED)
+        return READING if (status == DONE
+                           and path_str == self._reading_path) else status
+
     def _row_cells(self, path_str: str) -> tuple:
         """One row's three value cells, each from the state that owns it: the
         probed duration, the queue's status, and the file's transcripts.
-
-        A finished row whose transcript is on screen says Reading instead —
-        the queue's status is unchanged; what moved is the display.
         """
-        status = self.file_status.get(path_str, QUEUED)
-        shown = READING if (status == DONE
-                            and path_str == self._reading_path) else status
         return (format_hms(self.file_durations.get(path_str)),
-                presenter.status_text(shown),
-                self._transcript_cell(path_str, status))
+                presenter.status_text(self._shown_status(path_str)),
+                self._transcript_cell(
+                    path_str, self.file_status.get(path_str, QUEUED)))
 
     def _tree_file_display(self, name: str) -> str:
         """Elide a filename to the File column and give RTL names a proper
@@ -5426,7 +5437,6 @@ class TranscriberApp(tk.Tk):
         for item in self.file_tree.get_children():
             self.file_tree.delete(item)
         self.file_items = {}
-        statuses = self.file_status
         for idx, path_str in enumerate(self.file_paths):
             item_id = self.file_tree.insert(
                 "", "end",
@@ -5469,10 +5479,7 @@ class TranscriberApp(tk.Tk):
         a row is redrawn whenever anything about it moves, down to its
         length arriving from the probe.
         """
-        current = self.file_status.get(path_str, QUEUED)
-        if current == DONE and path_str == self._reading_path:
-            current = READING
-        tags = [self._status_tag(current)]
+        tags = [self._status_tag(self._shown_status(path_str))]
         if index % 2 == 1:
             tags.append("stripe")
         tags.extend(tag for tag in ("hover", "flash") if tag in held)
@@ -5488,8 +5495,7 @@ class TranscriberApp(tk.Tk):
         row_id = self.file_tree.identify_row(event.y)
         if not row_id:
             return
-        item_to_path = {v: k for k, v in self.file_items.items()}
-        path_str = item_to_path.get(row_id)
+        path_str = self._path_for_item(row_id)
         if not path_str:
             return
         status = self.file_status.get(path_str, QUEUED)
@@ -5503,22 +5509,37 @@ class TranscriberApp(tk.Tk):
         elif status == DONE:
             self._show_transcripts(path_str)
 
+    def _hand_to_file_manager(self, target: Path, title: str, *,
+                              select: bool = False) -> None:
+        """Open *target* in the file manager, and say where it is if that
+        fails. Selecting picks a file out inside its folder; otherwise the
+        folder itself opens. One sentence for both, under the *title* that
+        names what the user asked for.
+        """
+        folder = target.parent if select else target
+        try:
+            if select:
+                reveal_path(target)
+            else:
+                _open_path(target)
+        except Exception:
+            logger.debug("Could not hand %s to the file manager", target,
+                         exc_info=True)
+            messagebox.showerror(
+                title,
+                "HebrewScribe could not hand this folder to the file "
+                "manager. The transcripts are here:\n\n"
+                f"{folder}",
+                parent=self)
+
     def _show_transcripts(self, path_str: str) -> None:
         """Show one file's transcripts in the folder they were written to."""
         written = self.file_outputs.get(path_str)
         if not written:
             return
-        target = Path(written[0])
-        try:
-            reveal_path(target)
-        except Exception:
-            logger.debug("Could not show %s", target, exc_info=True)
-            messagebox.showerror(
-                "Could not show the transcripts",
-                "HebrewScribe could not hand this folder to the file "
-                "manager. The transcripts are here:\n\n"
-                f"{target.parent}",
-                parent=self)
+        self._hand_to_file_manager(Path(written[0]),
+                                   "Could not show the transcripts",
+                                   select=True)
 
     def remove_selected_files(self) -> None:
         selected = self.file_tree.selection()
@@ -5626,13 +5647,22 @@ class TranscriberApp(tk.Tk):
         # The plan card counts the same files and their audio.
         self._refresh_plan_card()
 
+    def _known_audio_total(self) -> tuple:
+        """The queue's audio as far as it has been probed: (seconds, whether
+        every file has been). Lengths arrive one at a time from a background
+        probe, so every line stating a total says the same partial figure and
+        marks it the same way.
+        """
+        known = [self.file_durations[p] for p in self.file_paths
+                 if self.file_durations.get(p)]
+        return sum(known), len(known) == len(self.file_paths)
+
     def _batch_duration_str(self) -> str:
         """Return total audio duration of queued files as a formatted string, or '' if unknown."""
-        known = [self.file_durations[p] for p in self.file_paths if self.file_durations.get(p)]
-        if not known:
+        total_sec, complete = self._known_audio_total()
+        if not total_sec:
             return ""
-        total_sec = sum(known)
-        suffix = "" if len(known) == len(self.file_paths) else "+"
+        suffix = "" if complete else "+"
         return f"{format_hms(total_sec)}{suffix} audio"
 
     def _estimate_output_size_str(self) -> str:
@@ -5645,10 +5675,9 @@ class TranscriberApp(tk.Tk):
         These are rough estimates -- actual size depends on speech density.
         """
         BYTES_PER_SEC = {"txt": 12, "srt": 30, "json": 80}
-        known = [self.file_durations[p] for p in self.file_paths if self.file_durations.get(p)]
-        if not known:
+        total_sec, _complete = self._known_audio_total()
+        if not total_sec:
             return ""
-        total_sec = sum(known)
         selected_formats = [fmt for fmt, var in self.format_vars.items() if var.get()]
         if not selected_formats:
             return ""
@@ -5797,10 +5826,10 @@ class TranscriberApp(tk.Tk):
             self._stop_pause_blink()
             self._sleep_inhibitor.release()
             self._set_run_locked(False)
-            # worker_finished: like the banner call below, this branch runs
-            # from the terminal-event handlers, where the thread may still be
-            # tearing down; the release answers to the flag just cleared.
-            self._check_readiness(worker_finished=True)
+            # Reads the flag just cleared, so the Start button comes back even
+            # though this runs from the terminal-event handlers, where the
+            # worker thread may still be tearing down.
+            self._check_readiness()
             if self.record_button:
                 self._set_button_enabled(self.record_button, True)
             # Let contextual banner set button text based on queue state.
@@ -5882,8 +5911,6 @@ class TranscriberApp(tk.Tk):
             # Indeterminate progress during model loading
             self.current_progress.config(mode="indeterminate")
             self.current_progress.start(20)
-            self.overall_progress["value"] = 0
-            self.overall_progress["maximum"] = max(1, queued_count)
             self.job_status_var.set("Starting…")
             self.current_file_var.set("Preparing…")
             self.current_phase_var.set("Loading model")
@@ -5899,7 +5926,6 @@ class TranscriberApp(tk.Tk):
             self._segments_done = 0
             self._words_transcribed = 0
             self._current_file_path = None
-            self._refresh_breathing_lines()
             self._reset_preview()
             self._run_files_done = 0
             self._run_files_failed = 0
@@ -6018,7 +6044,6 @@ class TranscriberApp(tk.Tk):
         # Job-level elapsed
         elif self._job_wall_start > 0:
             self._last_file_elapsed_s = self._elapsed(self._job_wall_start)
-        self._refresh_breathing_lines()
         self._elapsed_ticker_id = self.after(1000, self._tick_elapsed)
 
     def _stop_elapsed_ticker(self) -> None:
@@ -6430,214 +6455,6 @@ class TranscriberApp(tk.Tk):
             ids.append(self.after(i * interval, lambda v=val: bar.configure(value=v)))
         setattr(self, anim_key, ids)
 
-    # --- Breathing line compose & refresh ---
-
-    def _compose_file_breathing(self) -> tuple:
-        """Return (text, foreground_color) for the file card breathing line."""
-        phase = self.current_phase_var.get()
-
-        if phase in ("Loading model", "Loading model\u2026"):
-            return ("Loading model\u2026", self.CLR_IDLE_FG)
-        if phase.startswith("Downloading") or phase.startswith("Download"):
-            return (phase, self.CLR_RUNNING_FG)
-        if phase == "Paused":
-            elapsed = self._get_file_elapsed_str()
-            return (f"Paused \u00b7 {elapsed} elapsed", self.CLR_PAUSED_FG)
-        if phase == "Finished":
-            elapsed = self._get_file_elapsed_str()
-            speed = self._last_file_speed
-            parts = [f"{elapsed} real time"]
-            if speed and speed > 0:
-                parts.append(f"{speed:.1f}x speed")
-            return (" \u00b7 ".join(parts), self.CLR_SUCCESS_FG)
-        if phase == "Failed":
-            elapsed = self._get_file_elapsed_str()
-            return (f"Failed after {elapsed} \u2014 see log", self.CLR_ERROR_FG)
-        if phase in ("Cancelled", "Stopped"):
-            elapsed = self._get_file_elapsed_str()
-            return (f"{phase} after {elapsed}", self.CLR_WARNING_FG)
-
-        # Transcribing — progressive reveal
-        elapsed_s = self._last_file_elapsed_s
-        speed = self._last_file_speed
-        eta = self._last_file_eta
-
-        # Before we have reliable metrics, show phase name
-        if elapsed_s < 3 or not speed or speed <= 0 or not eta:
-            # Use the actual phase if it's informative (e.g., "Converting",
-            # "Starting"), otherwise default to "Transcribing"
-            label = phase if phase and phase not in ("--", "Running") else "Transcribing"
-            return (label, self.CLR_RUNNING_FG)
-
-        return (f"{eta} left \u00b7 {speed:.1f}x speed", self.CLR_RUNNING_FG)
-
-    def _compose_batch_identity(self) -> str:
-        """Return text for the batch card identity label."""
-        phase = self.current_phase_var.get()
-        done = self._run_files_done
-        failed = self._run_files_failed
-        total = self._run_files_total
-        audio_str = format_hms(self._batch_audio_done) if self._batch_audio_done > 0 else ""
-
-        if phase in ("Finished", "Cancelled", "Stopped", "Failed"):
-            if failed > 0:
-                base = f"{done} done, {failed} failed"
-            else:
-                base = plural(done, "file")
-            return f"{base} \u00b7 {audio_str} audio" if audio_str else base
-
-        # Running / loading
-        lang = self._current_lang
-        if total == 1:
-            base = "1 file"
-        else:
-            base = f"{done} of {total} files"
-        return f"{base} \u00b7 {lang}" if lang else base
-
-    def _compose_batch_breathing(self) -> tuple:
-        """Return (text, foreground_color) for the batch card breathing line."""
-        phase = self.current_phase_var.get()
-
-        if phase in ("Loading model", "Loading model\u2026"):
-            return ("Loading model\u2026", self.CLR_IDLE_FG)
-        if phase.startswith("Downloading") or phase.startswith("Download"):
-            return ("Downloading model\u2026", self.CLR_RUNNING_FG)
-        if phase == "Paused":
-            return ("Paused", self.CLR_PAUSED_FG)
-        if phase in ("Finished", "Failed"):
-            wall = self._elapsed(self._batch_wall_start)
-            # Use the stored job wall time if available (more accurate post-completion)
-            if self._last_job_wall > 0:
-                wall = self._last_job_wall
-            speed = self._last_batch_speed
-            parts = [f"{format_hms(wall)} real time"]
-            if speed and speed > 0:
-                parts.append(f"{speed:.1f}x speed")
-            color = self.CLR_SUCCESS_FG if phase == "Finished" else self.CLR_ERROR_FG
-            if self._run_files_failed > 0 and phase == "Finished":
-                color = self.CLR_ERROR_FG
-            return (" \u00b7 ".join(parts), color)
-        if phase in ("Cancelled", "Stopped"):
-            wall = self._elapsed(self._batch_wall_start)
-            if self._last_job_wall > 0:
-                wall = self._last_job_wall
-            return (f"{phase} after {format_hms(wall)} real time", self.CLR_WARNING_FG)
-
-        # Transcribing
-        speed = self._last_batch_speed
-        eta_s = self._last_batch_eta_s
-        if not speed or speed <= 0 or eta_s is None:
-            return ("Transcribing\u2026", self.CLR_RUNNING_FG)
-
-        return (f"{format_hms(eta_s)} left \u00b7 {speed:.1f}x speed", self.CLR_RUNNING_FG)
-
-    def _compose_file_tooltip(self) -> str:
-        """Build multi-line tooltip for the file card.
-
-        Field order: audio duration, elapsed/real time, ETA, speed, language,
-        segments+words. Consistent with batch tooltip (context first, time,
-        speed).
-        """
-        phase = self.current_phase_var.get()
-        lines = []
-
-        # Audio duration (use current or last-known file)
-        file_path = self._current_file_path or self._last_finished_file_path
-        if file_path:
-            dur = self.file_durations.get(file_path)
-            if dur and dur > 0:
-                lines.append(f"Audio: {format_hms(dur)}")
-
-        # Elapsed / Real time
-        elapsed = self._get_file_elapsed_str()
-        if phase in ("Finished", "Cancelled", "Stopped", "Failed"):
-            lines.append(f"Real time: {elapsed}")
-        else:
-            lines.append(f"Elapsed: {elapsed}")
-            eta = self._last_file_eta
-            if eta:
-                lines.append(f"ETA: {eta}")
-
-        # Speed
-        speed = self._last_file_speed
-        if speed and speed > 0:
-            lines.append(f"Speed: {speed:.1f}x")
-
-        # Language
-        if self._current_lang:
-            lines.append(f"Language: {self._current_lang}")
-
-        # Segments & words
-        if self._segments_done > 0 or self._words_transcribed > 0:
-            lines.append(f"Segments: {self._segments_done} \u00b7 Words: {self._words_transcribed}")
-
-        return "\n".join(lines) if lines else ""
-
-    def _compose_batch_tooltip(self) -> str:
-        """Build multi-line tooltip for the batch card.
-
-        Field order: files, audio, real time, speed. Consistent with
-        file tooltip (context first, time, speed).
-        """
-        done = self._run_files_done
-        failed = self._run_files_failed
-        total = self._run_files_total
-        lines = []
-
-        phase = self.current_phase_var.get()
-
-        # Files
-        if phase in ("Finished", "Cancelled", "Stopped", "Failed"):
-            lines.append(f"Files: {done} done, {failed} failed")
-        else:
-            lines.append(f"Files: {done} of {total} ({failed} failed)")
-
-        # Audio — use _batch_audio_done (excludes in-progress partial) for
-        # post-completion accuracy; include current partial during a run.
-        if phase in ("Finished", "Cancelled", "Stopped", "Failed"):
-            audio_done = self._batch_audio_done
-            if audio_done > 0:
-                lines.append(f"Total audio: {format_hms(audio_done)}")
-        else:
-            audio_done = self._batch_audio_done + getattr(self, "_batch_audio_done_current", 0.0)
-            audio_total_s = self._run_audio_total()
-            if audio_total_s > 0:
-                lines.append(f"Audio: {format_hms(audio_done)} of {format_hms(audio_total_s)}")
-            elif audio_done > 0:
-                lines.append(f"Audio: {format_hms(audio_done)}")
-
-        # Real time
-        wall = self._elapsed(self._batch_wall_start)
-        if self._last_job_wall > 0 and phase in ("Finished", "Cancelled", "Stopped", "Failed"):
-            wall = self._last_job_wall
-        if wall > 0:
-            lines.append(f"Real time: {format_hms(wall)}")
-
-        # Speed
-        speed = self._last_batch_speed
-        if speed and speed > 0:
-            lines.append(f"Speed: {speed:.1f}x")
-
-        return "\n".join(lines) if lines else ""
-
-    def _get_file_elapsed_str(self) -> str:
-        """Return formatted elapsed time for the current file."""
-        if self._current_file_path and self._current_file_path in self._file_wall_starts:
-            elapsed = self._file_elapsed(self._current_file_path)
-            return format_hms(elapsed)
-        # Post-completion: use last stored elapsed
-        if self._last_file_elapsed_s > 0:
-            return format_hms(self._last_file_elapsed_s)
-        return "--:--"
-
-    def _refresh_breathing_lines(self) -> None:
-        """Recompute the composed status lines for whoever reads them."""
-        text, _color = self._compose_file_breathing()
-        self.file_breathing_var.set(text)
-        self.batch_identity_var.set(self._compose_batch_identity())
-        text, _color = self._compose_batch_breathing()
-        self.batch_breathing_var.set(text)
-
     def _update_batch_eta(self) -> None:
         """Recompute batch-level ETA from cumulative audio processed vs wall time."""
         wall_elapsed = self._elapsed(self._batch_wall_start)
@@ -6754,7 +6571,6 @@ class TranscriberApp(tk.Tk):
             self.current_progress.config(mode="indeterminate")
             self.current_progress.start(20)
             self._update_banner("running", f"Downloading {repo}\u2026")
-            self._refresh_breathing_lines()
         elif kind == "download_progress":
             downloaded = payload.get("downloaded", 0)
             total = payload.get("total", 0)
@@ -6775,7 +6591,6 @@ class TranscriberApp(tk.Tk):
                     "running",
                     f"Downloading the language model — {pct:.0f}% "
                     f"({mb_done:.0f} of {mb_total:.0f} MB)")
-            self._refresh_breathing_lines()
         elif kind == "download_done":
             self._ensure_determinate_progress()
             self._cancel_progress_anim(self.current_progress)
@@ -6783,7 +6598,6 @@ class TranscriberApp(tk.Tk):
             self.current_phase_var.set("Download complete. Loading model\u2026")
             self.job_status_var.set("Loading model\u2026")
             self._update_banner("running", "Loading model\u2026")
-            self._refresh_breathing_lines()
         elif kind == "current_file":
             self.current_file_var.set(bidi_name(payload.get("name", "--")))
             phase = payload.get("phase", "")
@@ -6800,7 +6614,6 @@ class TranscriberApp(tk.Tk):
                 if str(self.current_progress.cget("mode")) != "indeterminate":
                     self.current_progress.config(mode="indeterminate")
                     self.current_progress.start(20)
-            self._refresh_breathing_lines()
         elif kind == "current_progress":
             self._ensure_determinate_progress()
             percent = max(0.0, min(100.0, float(payload.get("percent", 0.0))))
@@ -6832,9 +6645,7 @@ class TranscriberApp(tk.Tk):
             if processed is not None and total_sec is not None and total_sec > 0:
                 self._batch_audio_done_current = float(processed)
                 self._update_batch_eta()
-            self._refresh_breathing_lines()
         elif kind == "overall_progress":
-            self._smooth_set_progress(self.overall_progress, float(payload.get("value", 0)))
             # No args: rescan the tree for truth. The worker's payload counts
             # are per-run, so on Continue/retry runs they mixed with the
             # whole-session totals shown everywhere else.
@@ -6875,7 +6686,6 @@ class TranscriberApp(tk.Tk):
                                   idx=payload.get("idx", 0),
                                   total=payload.get("total", 0),
                                   filename=payload.get("name", ""))
-            self._refresh_breathing_lines()
         elif kind == "preview":
             text = payload.get("text", "").strip()
             if text:
@@ -6929,14 +6739,12 @@ class TranscriberApp(tk.Tk):
             self._show_run_paused(True)
             self._taskbar.set_state(TaskbarProgress.TBPF_PAUSED)
             self._update_banner("paused", "Paused \u2014 waiting to resume\u2026")
-            self._refresh_breathing_lines()
         elif kind == "resumed":
             if self.pause_event.is_set() and self.current_phase_var.get() == "Paused":
                 self.current_phase_var.set("Running")
                 self._show_run_paused(False)
                 self._taskbar.set_state(TaskbarProgress.TBPF_NORMAL)
                 self._update_banner("running", "Resumed")
-                self._refresh_breathing_lines()
         elif kind == "done":
             self._ensure_determinate_progress()
             self._stop_elapsed_ticker()
@@ -6968,7 +6776,6 @@ class TranscriberApp(tk.Tk):
                 self.current_phase_var.set("Stopped")
             else:
                 self.current_phase_var.set("Finished")
-            self._refresh_breathing_lines()
             self.update_overall_summary()
             self._show_result_card(
                 done_n, self._failed_paths(),
@@ -6993,7 +6800,6 @@ class TranscriberApp(tk.Tk):
             self.job_status_var.set("Failed.")
             self.current_phase_var.set("Failed")
             self._last_job_wall = wall_seconds
-            self._refresh_breathing_lines()
             self.update_overall_summary()
             # Start is a control inside the plan card, so the window has to
             # be handed back the same way a finished run hands it back.
@@ -7017,7 +6823,6 @@ class TranscriberApp(tk.Tk):
             self.job_status_var.set("Failed.")
             self.current_phase_var.set("Failed")
             self._last_job_wall = wall_seconds
-            self._refresh_breathing_lines()
             self.update_overall_summary()
             self._hide_run_card()
             self._show_plan_card()
@@ -7121,16 +6926,7 @@ class TranscriberApp(tk.Tk):
         if not p.exists():
             messagebox.showerror("Folder not found", "Output folder does not exist.", parent=self)
             return
-        try:
-            _open_path(p)
-        except Exception:
-            logger.debug("Could not open folder %s", p, exc_info=True)
-            messagebox.showerror(
-                "Could not open the output folder",
-                "HebrewScribe could not hand this folder to the file manager. "
-                "The transcripts are here:\n\n"
-                f"{p}",
-                parent=self)
+        self._hand_to_file_manager(p, "Could not open the output folder")
 
     def log(self, message: str, level: str = "info") -> None:
         """Write one line of the run's account of itself to the log file.
