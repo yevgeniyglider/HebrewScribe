@@ -48,6 +48,9 @@ class _LiveThread:
     def is_alive():
         return True
 
+    def join(self, timeout=None):
+        """A quit waits for the run it just cancelled."""
+
 
 # ---------------------------------------------------------------------------
 # Escape confirmation
@@ -1127,6 +1130,33 @@ class _ClosingRecorder:
         self.stopped.append(wait)
 
 
+class _FakeSession:
+    """Records what quitting asks of the run."""
+
+    def __init__(self):
+        self.cancelled = 0
+
+    def cancel(self):
+        self.cancelled += 1
+
+
+class _JoinableThread(_LiveThread):
+    """A run that stops when it is asked to, and records the wait."""
+
+    def __init__(self, stops=True):
+        self.joins = []
+        self._stops = stops
+        self._alive = True
+
+    def is_alive(self):
+        return self._alive
+
+    def join(self, timeout=None):
+        self.joins.append(timeout)
+        if self._stops:
+            self._alive = False
+
+
 class _QuitHarness(_PlanCardStub):
     """Carries only what _on_close reads on its way out."""
 
@@ -1134,8 +1164,10 @@ class _QuitHarness(_PlanCardStub):
     _unsaved_dictation = TranscriberApp._unsaved_dictation
     _show_recording_panel = TranscriberApp._show_recording_panel
 
-    def __init__(self, running=False, text="", saved=""):
-        self.worker_thread = _LiveThread() if running else _DeadThread()
+    def __init__(self, running=False, text="", saved="", thread=None):
+        self._session = _FakeSession()
+        self.worker_thread = thread or (
+            _LiveThread() if running else _DeadThread())
         self._rec_text = _FakeText(text)
         self._rec_saved_text = saved
         self._recorder = None
@@ -1184,6 +1216,49 @@ class TestQuittingConfirmsWhatItWouldDestroy:
         # back when a run follows, and widening again would drop it.
         assert app.widened == 0
         assert ask.call_count == 1
+        assert app.destroyed is True
+
+    def test_quitting_a_run_stops_it_before_the_window_goes(self):
+        """The prompt asks; this is the acting on the answer.
+
+        The worker is a daemon thread, so a window that closes without
+        cancelling leaves it transcribing until the interpreter exits and
+        then kills it wherever it is — including part way through writing a
+        transcript, which leaves a file that looks finished and is not.
+        """
+        thread = _JoinableThread()
+        app = _QuitHarness(thread=thread)
+        with patch.object(app_mod.messagebox, "askyesno", return_value=True):
+            app._on_close()
+        assert app._session.cancelled == 1
+        assert thread.joins and thread.joins[0] > 0
+        assert app.destroyed is True
+
+    def test_a_run_that_will_not_stop_does_not_trap_the_window(self):
+        """Model load cannot be interrupted, so the wait is bounded: the
+        window still closes rather than hanging on a thread that is not
+        looking at the flag yet."""
+        thread = _JoinableThread(stops=False)
+        app = _QuitHarness(thread=thread)
+        with patch.object(app_mod.messagebox, "askyesno", return_value=True):
+            app._on_close()
+        assert app._session.cancelled == 1
+        assert app.destroyed is True
+
+    def test_declining_the_quit_leaves_the_run_alone(self):
+        thread = _JoinableThread()
+        app = _QuitHarness(thread=thread)
+        with patch.object(app_mod.messagebox, "askyesno", return_value=False):
+            app._on_close()
+        assert app._session.cancelled == 0
+        assert thread.joins == []
+        assert app.destroyed is False
+
+    def test_a_quiet_quit_cancels_nothing(self):
+        app = _QuitHarness()
+        with patch.object(app_mod.messagebox, "askyesno", return_value=True):
+            app._on_close()
+        assert app._session.cancelled == 0
         assert app.destroyed is True
 
     def test_the_pane_is_not_dragged_over_a_running_transcription(self):

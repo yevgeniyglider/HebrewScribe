@@ -100,6 +100,11 @@ QUEUE_COLUMNS = {
 # says what the display is doing, and only a finished file can be read.
 READING = "reading"
 
+# How long a quit waits for a cancelled run to put its file down. Loading a
+# model cannot be interrupted, so the wait is bounded rather than open: a run
+# still inside that is writing nothing a quit could damage.
+QUIT_STOP_TIMEOUT_S = 5.0
+
 # The value columns, in the order the tree carries them — "#0" is the tree
 # column and holds the file name.
 QUEUE_VALUE_COLUMNS = tuple(key for key in QUEUE_COLUMNS if key != "#0")
@@ -1402,6 +1407,17 @@ class TranscriberApp(tk.Tk):
                 parent=self,
             ):
                 return
+        if self.worker_thread and self.worker_thread.is_alive():
+            # The prompt above asked; this acts on the answer. The worker is
+            # a daemon thread, so a window that simply went would leave it
+            # transcribing until the interpreter exits and then kill it
+            # wherever it stood — including part way through writing a
+            # transcript, which leaves a file that looks finished and is not.
+            # The wait is bounded because loading a model cannot be
+            # interrupted: a run still inside that never sees the flag, and
+            # is writing nothing that a quit could damage.
+            self._session.cancel()
+            self.worker_thread.join(timeout=QUIT_STOP_TIMEOUT_S)
         if self._recorder is not None:
             # wait=False: never join recorder threads on the main thread
             # while closing — they are daemons, process exit reaps them.
