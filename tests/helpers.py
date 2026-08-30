@@ -86,6 +86,10 @@ def install_file_queue(host, paths=(), statuses=None):
     host._queue_lock = q.lock
     host._claimed_paths = q.claimed
     host._run_started_paths = q.run_started
+    # Display-only, and empty unless a test puts something in it: the files
+    # whose length the probe could not read. A row consults it for the word
+    # it shows, so every harness that renders a row needs it to exist.
+    host.file_unreadable = set()
     return q
 
 

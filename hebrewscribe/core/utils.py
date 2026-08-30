@@ -475,6 +475,10 @@ def probe_duration_seconds(path: Path) -> Optional[float]:
     carries, and callers size transcription work, which follows the audio.
     Containers that report no stream duration print "N/A", so the container
     value is the fallback.
+
+    A file with no audio stream at all has no length to report, and says so.
+    The container would happily answer for its video track, which is how a
+    silent recording came to sit in the queue reading like ordinary speech.
     """
     try:
         completed = subprocess.run(
@@ -482,7 +486,10 @@ def probe_duration_seconds(path: Path) -> Optional[float]:
                 _bundled_bin("ffprobe"),
                 "-v", "error",
                 "-select_streams", "a:0",
-                "-show_entries", "stream=duration:format=duration",
+                # codec_type comes back only when a first audio stream exists,
+                # which is what separates "no audio" from "audio of unknown
+                # length" — the container answers the same way for both.
+                "-show_entries", "stream=duration,codec_type:format=duration",
                 "-of", "default=noprint_wrappers=1:nokey=1",
                 str(path),
             ],
@@ -493,12 +500,16 @@ def probe_duration_seconds(path: Path) -> Optional[float]:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if completed.returncode == 0:
+            lines = [raw.strip() for raw in (completed.stdout or "").splitlines()
+                     if raw.strip()]
+            if "audio" not in lines:
+                # No audio stream. The container's duration belongs to the
+                # video, and reporting it would describe a file that carries
+                # nothing to transcribe as if it did.
+                return None
             # ffprobe prints the stream section before the format section, so
             # the first value that parses is the stream's where one exists.
-            for raw in (completed.stdout or "").splitlines():
-                raw = raw.strip()
-                if not raw:
-                    continue
+            for raw in lines:
                 try:
                     value = float(raw)
                 except ValueError:

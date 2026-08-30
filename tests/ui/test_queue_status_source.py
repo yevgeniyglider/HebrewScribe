@@ -19,7 +19,7 @@ from pathlib import Path
 
 from hebrewscribe.core.session import CANCELLED, DONE, FAILED, QUEUED, RUNNING
 from hebrewscribe.ui import presenter
-from hebrewscribe.ui.app import TranscriberApp
+from hebrewscribe.ui.app import UNREADABLE, TranscriberApp
 from tests.helpers import install_file_queue
 from tests.ui.test_app_reorder import MockTreeview
 
@@ -161,6 +161,62 @@ class TestSetTreeRowRecordsTheStatus(unittest.TestCase):
         h = StatusHarness(["a.wav"])
         h.set_tree_row("gone.wav", status=DONE)
         self.assertNotIn("gone.wav", h.file_status)
+
+
+class TestAFileThatCannotBeRead(unittest.TestCase):
+    """A file the probe could not measure says so on its row.
+
+    Before this, a file with no bytes, no audio stream, or no longer at the
+    path it was added from drew exactly the row of a healthy file whose probe
+    had not landed yet — same word, same colour, same empty duration — and
+    stayed that way until a run reached it and failed.
+
+    It is a display state, not an engine status: the queue still holds the
+    file as Queued, because the run is what decides whether it can be
+    transcribed. Only the word changes.
+    """
+
+    def test_the_row_says_the_file_cannot_be_read(self):
+        h = StatusHarness(["a.wav", "b.wav"])
+        h.file_unreadable.add("b.wav")
+        h.refresh_file_tree()
+        self.assertEqual(h.cell_status("a.wav"),
+                         presenter.status_text(QUEUED))
+        self.assertEqual(h.cell_status("b.wav"),
+                         presenter.status_text(UNREADABLE))
+
+    def test_the_colour_follows_the_word(self):
+        h = StatusHarness(["a.wav"])
+        h.file_unreadable.add("a.wav")
+        h.refresh_file_tree()
+        tags = h.file_tree.item(h.file_items["a.wav"], "tags")
+        self.assertIn(UNREADABLE, tags)
+
+    def test_the_queue_still_holds_it_as_waiting(self):
+        """The run decides what can be transcribed; the probe only reports."""
+        h = StatusHarness(["a.wav"], statuses={"a.wav": QUEUED})
+        h.file_unreadable.add("a.wav")
+        h.refresh_file_tree()
+        self.assertEqual(h.file_status["a.wav"], QUEUED)
+        self.assertTrue(h._is_queued("a.wav"))
+        self.assertEqual(h._count_by_status()[QUEUED], 1)
+
+    def test_a_file_the_run_has_reached_keeps_the_run_s_word(self):
+        """Once a run has an answer, it outranks the probe's."""
+        for status in (RUNNING, DONE, FAILED, CANCELLED):
+            with self.subTest(status=status):
+                h = StatusHarness(["a.wav"], statuses={"a.wav": status})
+                h.file_unreadable.add("a.wav")
+                h.refresh_file_tree()
+                self.assertEqual(h.cell_status("a.wav"),
+                                 presenter.status_text(status))
+
+    def test_a_measured_file_is_never_marked(self):
+        h = StatusHarness(["a.wav"])
+        h.file_durations["a.wav"] = 5.9
+        h.refresh_file_tree()
+        self.assertEqual(h.cell_status("a.wav"),
+                         presenter.status_text(QUEUED))
 
 
 if __name__ == "__main__":

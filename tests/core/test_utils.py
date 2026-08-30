@@ -388,32 +388,40 @@ class TestProbeDurationSeconds(unittest.TestCase):
 
     def test_prefers_the_audio_stream_over_the_container(self):
         with patch("hebrewscribe.core.utils.subprocess.run",
-                   return_value=_Completed(0, "3.0\n12.0\n")):
+                   return_value=_Completed(0, "3.0\naudio\n12.0\n")):
             self.assertAlmostEqual(probe_duration_seconds(Path("clip.mov")), 3.0)
 
     def test_falls_back_to_the_container_when_the_stream_says_na(self):
         with patch("hebrewscribe.core.utils.subprocess.run",
-                   return_value=_Completed(0, "N/A\n12.0\n")):
+                   return_value=_Completed(0, "N/A\naudio\n12.0\n")):
             self.assertAlmostEqual(probe_duration_seconds(Path("clip.mkv")), 12.0)
 
     def test_falls_back_to_the_container_when_there_is_no_stream_line(self):
         with patch("hebrewscribe.core.utils.subprocess.run",
-                   return_value=_Completed(0, "42.5\n")):
+                   return_value=_Completed(0, "N/A\naudio\n42.5\n")):
             self.assertAlmostEqual(probe_duration_seconds(Path("a.mp3")), 42.5)
+
+    def test_a_file_with_no_audio_stream_has_no_length(self):
+        """A silent screen recording carries nothing to transcribe. The
+        container answers for its video track, so taking that answer put a
+        file in the queue reading like ordinary speech."""
+        with patch("hebrewscribe.core.utils.subprocess.run",
+                   return_value=_Completed(0, "8.0\n")):
+            self.assertIsNone(probe_duration_seconds(Path("silent.mp4")))
 
     def test_zero_and_negative_values_are_skipped(self):
         with patch("hebrewscribe.core.utils.subprocess.run",
-                   return_value=_Completed(0, "0.0\n8.0\n")):
+                   return_value=_Completed(0, "0.0\naudio\n8.0\n")):
             self.assertAlmostEqual(probe_duration_seconds(Path("a.mp4")), 8.0)
 
     def test_asks_for_both_durations_in_one_call(self):
         # One call per file: the queue probes each file as it is added.
         with patch("hebrewscribe.core.utils.subprocess.run",
-                   return_value=_Completed(0, "3.0\n12.0\n")) as run:
+                   return_value=_Completed(0, "3.0\naudio\n12.0\n")) as run:
             probe_duration_seconds(Path("clip.mov"))
         self.assertEqual(run.call_count, 1)
         argv = run.call_args[0][0]
-        self.assertIn("stream=duration:format=duration", argv)
+        self.assertIn("stream=duration,codec_type:format=duration", argv)
         self.assertIn("a:0", argv)
 
     def test_wav_fallback_when_ffprobe_is_unusable(self):

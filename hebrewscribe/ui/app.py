@@ -100,6 +100,12 @@ QUEUE_COLUMNS = {
 # says what the display is doing, and only a finished file can be read.
 READING = "reading"
 
+# A file whose length could not be read at all: no audio stream, no bytes,
+# or no longer where it was. Not an engine status either — the run has not
+# reached it — but a row that looks exactly like a file still being probed
+# tells the user nothing until a run fails on it.
+UNREADABLE = "unreadable"
+
 # How long a quit waits for a cancelled run to put its file down. Loading a
 # model cannot be interrupted, so the wait is bounded rather than open: a run
 # still inside that is writing nothing a quit could damage.
@@ -323,6 +329,8 @@ class TranscriberApp(tk.Tk):
         # Where each offered label's model comes from, "local" or "hub",
         # recorded the same way and for the same reason.
         self.model_sources: Dict[str, str] = {}
+        # Files the duration probe could not read at all.
+        self.file_unreadable: set = set()
         self.file_items: Dict[str, str] = {}
         self.file_errors: Dict[str, str] = {}  # path -> error message for failed files
         # path -> the transcripts the run wrote for it, in the order they
@@ -864,6 +872,7 @@ class TranscriberApp(tk.Tk):
         self.file_tree.tag_configure("done", foreground=self.CLR_SUCCESS_FG)
         self.file_tree.tag_configure("failed", foreground=self.CLR_ERROR_FG)
         self.file_tree.tag_configure("cancelled", foreground=self.CLR_WARNING_FG)
+        self.file_tree.tag_configure("unreadable", foreground=self.CLR_WARNING_FG)
         # The row whose transcript is open, marked the way the running
         # row is: this is the file the pane is about.
         self.file_tree.tag_configure("reading",
@@ -5390,8 +5399,11 @@ class TranscriberApp(tk.Tk):
         """Probe audio durations in a background thread; post results via event queue."""
         for path_str in paths:
             dur = probe_duration_seconds(Path(path_str))
-            if dur is not None:
-                self.event_queue.put(("file_duration", {"path": path_str, "duration": dur}))
+            # Posted either way. A probe that found nothing is the only sign
+            # the queue gets that a file cannot be transcribed, and a row that
+            # simply never updated is indistinguishable from one still being
+            # measured.
+            self.event_queue.put(("file_duration", {"path": path_str, "duration": dur}))
 
     @staticmethod
     def _status_tag(status: str) -> str:
@@ -5400,7 +5412,7 @@ class TranscriberApp(tk.Tk):
         One tag per status the row can show, and anything else falls back to
         the queued colour rather than leaving the row untagged.
         """
-        return status if status in (*STATUS_CODES, READING) else QUEUED
+        return status if status in (*STATUS_CODES, READING, UNREADABLE) else QUEUED
 
     def _transcript_cell(self, path_str: str, status: str) -> str:
         """What *path_str*'s Transcript column offers."""
@@ -5415,8 +5427,11 @@ class TranscriberApp(tk.Tk):
         and the colour both read this, so they can never disagree.
         """
         status = self.file_status.get(path_str, QUEUED)
-        return READING if (status == DONE
-                           and path_str == self._reading_path) else status
+        if status == DONE and path_str == self._reading_path:
+            return READING
+        if status == QUEUED and path_str in self.file_unreadable:
+            return UNREADABLE
+        return status
 
     def _row_cells(self, path_str: str) -> tuple:
         """One row's three value cells, each from the state that owns it: the
@@ -5609,6 +5624,7 @@ class TranscriberApp(tk.Tk):
             self.file_errors.pop(path_str, None)
             self.file_outputs.pop(path_str, None)
             self.file_previews.pop(path_str, None)
+            self.file_unreadable.discard(path_str)
         self._refresh_failure_strip(self._failed_paths())
         self.refresh_file_tree()
         self._refresh_run_total()
@@ -5639,6 +5655,7 @@ class TranscriberApp(tk.Tk):
         self.file_errors.clear()
         self.file_outputs.clear()
         self.file_previews.clear()
+        self.file_unreadable.clear()
         # The panel goes with the queue: its text belongs to a file that is
         # no longer in the session, and nothing on screen would say so.
         self._reset_preview()
@@ -6582,7 +6599,11 @@ class TranscriberApp(tk.Tk):
         elif kind == "file_duration":
             path_str = payload["path"]
             dur = payload["duration"]
-            self.file_durations[path_str] = dur
+            if dur is None:
+                self.file_unreadable.add(path_str)
+            else:
+                self.file_durations[path_str] = dur
+                self.file_unreadable.discard(path_str)
             self.set_tree_row(path_str)
             self._update_batch_duration_summary()
         elif kind == "device_probe_ready":

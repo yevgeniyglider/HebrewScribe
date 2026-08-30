@@ -159,6 +159,9 @@ _QUEUE_STATUS = {
     "cancelled": "Cancelled",
     # Not an engine status: the row whose transcript the pane is showing.
     "reading": "✓ Reading",
+    # Not an engine status either: a file whose length could not be read,
+    # which is how the app finds out there is nothing here to transcribe.
+    "unreadable": "Can’t be read",
 }
 
 
