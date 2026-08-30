@@ -187,6 +187,12 @@ class ReorderHarness:
         from hebrewscribe.ui.app import TranscriberApp
         return TranscriberApp._run_active(self)
 
+    def _reordered(self, direction):
+        # The order a move would produce, computed and not applied — the one
+        # place that decides whether a direction is open at all.
+        from hebrewscribe.ui.app import TranscriberApp
+        return TranscriberApp._reordered(self, direction)
+
     def _move_selected(self, direction):
         # Import the actual method logic — we bind it from the real class
         from hebrewscribe.ui.app import TranscriberApp

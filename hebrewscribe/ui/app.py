@@ -4417,6 +4417,10 @@ class TranscriberApp(tk.Tk):
     def _move_selection_bottom(self) -> None:
         self._move_selected("bottom")
 
+    # Every route into a move — the context menu, the keyboard shortcuts and
+    # the drag — goes through _move_selected, which asks _reordered whether
+    # the direction is open. Nothing needs to re-decide that for itself.
+
     def _is_queued(self, path_str: str) -> bool:
         """Whether *path_str* may still change places in the queue.
 
@@ -4557,17 +4561,19 @@ class TranscriberApp(tk.Tk):
                               height=self._s(2))
         self._drag_line.lift()
 
-    def _move_selected(self, direction: str) -> None:
-        """Move selected Queued rows in the given direction.
+    def _reordered(self, direction: str):
+        """The order the queue would take, and the rows that would move.
 
-        direction: 'top', 'up', 'down', 'bottom'.
-        Non-Queued rows are silently ignored. Immovable rows block movement.
-        Works while a run is going, for the files it has not reached: the
-        queue has the final say on which those are.
+        Pure: it works on a copy and applies nothing. One owner for the
+        question "can the selection move this way?" — the menu greys itself
+        by asking, the keys refuse by asking, and the move itself is this
+        answer applied, so the three cannot disagree.
+
+        Returns ``(order, moving_paths)``, or ``None`` when nothing moves.
         """
         selected = self.file_tree.selection()
         if not selected:
-            return
+            return None
 
         # Map selected item_ids to their indices in file_paths
         item_to_path = {v: k for k, v in self.file_items.items()}
@@ -4586,7 +4592,7 @@ class TranscriberApp(tk.Tk):
                 movable_indices.append(idx)
 
         if not movable_indices:
-            return
+            return None
 
         movable_indices.sort()
         movable_set = set(movable_indices)
@@ -4650,7 +4656,23 @@ class TranscriberApp(tk.Tk):
                 insert_at = i
             order[:] = remaining[:insert_at] + moving_paths + remaining[insert_at:]
         else:
+            return None
+        if order == list(self.file_paths):
+            return None
+        return order, moving_paths
+
+    def _move_selected(self, direction: str) -> None:
+        """Move the selected rows, if that direction is open to them.
+
+        Non-Queued rows are ignored and immovable rows block movement; the
+        rule for both lives in _reordered. Works while a run is going, for
+        the files it has not reached — the queue has the final say on which
+        those are.
+        """
+        computed = self._reordered(direction)
+        if computed is None:
             return
+        order, moving_paths = computed
         # The queue has the last word: it checks the order against what the
         # run holds at this moment, which may have moved on since the list
         # above was composed. A refusal still redraws, so what is on screen
@@ -4679,73 +4701,17 @@ class TranscriberApp(tk.Tk):
                                  "down": False, "bottom": False}
 
     def _update_move_button_state(self) -> None:
-        """Work out which way the selection can move, if any."""
+        """Work out which way the selection can move, if any.
 
-        selected = self.file_tree.selection()
-        if not selected:
-            self._clear_move_capability()
-            return
-
-        # Map selected items to indices
-        item_to_path = {v: k for k, v in self.file_items.items()}
-        path_to_idx = {p: i for i, p in enumerate(self.file_paths)}
-        queued_indices = []
-        for item_id in selected:
-            path = item_to_path.get(item_id)
-            if path is None:
-                continue
-            idx = path_to_idx.get(path)
-            if idx is not None and self._is_movable_index(idx):
-                queued_indices.append(idx)
-
-        if not queued_indices:
-            self._clear_move_capability()
-            return
-
-        queued_indices.sort()
-
-        # Check top boundary: can any selected queued row move up?
-        can_up = False
-        for qi in queued_indices:
-            if qi > 0 and (self._is_movable_index(qi - 1) or (qi - 1) in queued_indices):
-                # Not already at top or blocked
-                can_up = True
-                break
-            elif qi > 0 and not self._is_movable_index(qi - 1) and (qi - 1) not in queued_indices:
-                # Blocked by immovable wall
-                continue
-            # At index 0 — can't move up
-        # Check top boundary more precisely: is the block already at the topmost possible position?
-        first_possible = 0
-        for i in range(len(self.file_paths)):
-            if self._is_movable_index(i):
-                first_possible = i
-                break
-            first_possible = i + 1
-        at_top = queued_indices[0] <= first_possible
-
-        # Check bottom boundary
-        last_possible = len(self.file_paths) - 1
-        for i in range(len(self.file_paths) - 1, -1, -1):
-            if self._is_movable_index(i):
-                last_possible = i
-                break
-            last_possible = i - 1
-        at_bottom = queued_indices[-1] >= last_possible
-
-        can_down = False
-        for qi in reversed(queued_indices):
-            if qi < len(self.file_paths) - 1 and (self._is_movable_index(qi + 1) or (qi + 1) in queued_indices):
-                can_down = True
-                break
-
-        top = not at_top
-        up = can_up and not at_top
-        down = can_down and not at_bottom
-        bottom = not at_bottom
-        # Read by the context menu, so it offers exactly what can happen.
-        self._move_capability = {"top": top, "up": up,
-                                 "down": down, "bottom": bottom}
+        Each direction is asked of the move itself: a direction is open
+        exactly when performing it would change the order. The menu and the
+        keyboard shortcuts read this same answer, so a direction the menu
+        greys out is one the keys refuse.
+        """
+        self._move_capability = {
+            direction: self._reordered(direction) is not None
+            for direction in ("top", "up", "down", "bottom")
+        }
 
     # -- queue facade: the FileQueue's pieces under the app's names ---------
 
