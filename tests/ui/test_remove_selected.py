@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
+from hebrewscribe.ui.app import TranscriberApp
 from tests.ui.test_app_reorder import MockTreeview
 from tests.helpers import install_file_queue
 
@@ -77,6 +78,8 @@ class RemoveHarness:
     """Mimics the subset of TranscriberApp needed by remove_selected_files."""
 
     APP_TITLE = "HebrewScribe"
+    # The real rule for which rows the amber strip names.
+    _failed_paths = TranscriberApp._failed_paths
 
     def __init__(self, paths, statuses=None):
         install_file_queue(self, paths)
@@ -97,7 +100,8 @@ class RemoveHarness:
         self._last_banner_state = "idle"
         self.start_button = _FakeBtn()
         self._taskbar = _FakeTaskbar()
-        self.done_controls_shown = None
+        # The files the amber strip is currently naming.
+        self.strip_named = []
 
         # Session stats
         self._session_audio_total = 0.0
@@ -157,8 +161,8 @@ class RemoveHarness:
     def _update_contextual_banner(self):
         pass
 
-    def _show_done_controls(self, has_failures=False):
-        self.done_controls_shown = bool(has_failures)
+    def _refresh_failure_strip(self, failed_paths):
+        self.strip_named = list(failed_paths)
 
     def _update_queue_button_state(self):
         pass
@@ -689,33 +693,6 @@ def test_removing_a_clean_row_leaves_other_errors_alone():
     assert h.file_errors == {"a.wav": "no audio stream"}
 
 
-def test_removing_the_last_failed_row_takes_the_retry_bar_with_it():
-    """The bar is driven by file_errors. Emptying that map without asking the
-    bar again left "Retry failed" on screen with nothing to retry."""
-    from hebrewscribe.ui.app import TranscriberApp
-
-    h = RemoveHarness(["a.wav"], statuses={"a.wav": "failed"})
-    h.file_errors["a.wav"] = "no audio stream"
-    h.file_tree.selection_set(h.file_items["a.wav"])
-
-    TranscriberApp.remove_selected_files(h)
-
-    assert h.done_controls_shown is False
-
-
-def test_removing_one_of_two_failures_keeps_the_bar():
-    from hebrewscribe.ui.app import TranscriberApp
-
-    h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "failed",
-                                                    "b.wav": "failed"})
-    h.file_errors.update({"a.wav": "x", "b.wav": "y"})
-    h.file_tree.selection_set(h.file_items["a.wav"])
-
-    TranscriberApp.remove_selected_files(h)
-
-    assert h.done_controls_shown is True
-
-
 def _handed_to_the_worker(harness, path):
     """Drive the real claim: the worker has taken *path* mid-run, and the
     row will not say so until the GUI drains file_started."""
@@ -813,9 +790,9 @@ def test_removing_a_clean_row_leaves_other_errors_alone():
     assert h.file_errors == {"a.wav": "no audio stream"}
 
 
-def test_removing_the_last_failed_row_takes_the_retry_bar_with_it():
-    """The bar is driven by file_errors. Emptying that map without asking the
-    bar again left "Retry failed" on screen with nothing to retry."""
+def test_removing_the_last_failed_row_takes_the_amber_strip_with_it():
+    """The strip names the row it offers a retry for. Removing that row
+    without asking the strip again leaves it naming a file that is gone."""
     from hebrewscribe.ui.app import TranscriberApp
 
     h = RemoveHarness(["a.wav"], statuses={"a.wav": "failed"})
@@ -824,10 +801,10 @@ def test_removing_the_last_failed_row_takes_the_retry_bar_with_it():
 
     TranscriberApp.remove_selected_files(h)
 
-    assert h.done_controls_shown is False
+    assert h.strip_named == []
 
 
-def test_removing_one_of_two_failures_keeps_the_bar():
+def test_removing_one_of_two_failures_keeps_the_strip():
     from hebrewscribe.ui.app import TranscriberApp
 
     h = RemoveHarness(["a.wav", "b.wav"], statuses={"a.wav": "failed",
@@ -837,4 +814,4 @@ def test_removing_one_of_two_failures_keeps_the_bar():
 
     TranscriberApp.remove_selected_files(h)
 
-    assert h.done_controls_shown is True
+    assert h.strip_named == ["b.wav"]

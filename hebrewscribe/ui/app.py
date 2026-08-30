@@ -755,61 +755,6 @@ class TranscriberApp(tk.Tk):
                                            font=self.FONT_LABEL, foreground=C.TEXT_SECONDARY)
         self._statusbar_right.pack(side="left", padx=(16, 0))
 
-        # === ACTION BAR (pinned above status bar) ===
-        # Action bar shadow (3-frame gradient for depth)
-        for shadow_color in (C.SHADOW_LIGHT, C.SHADOW_MED, C.SHADOW_DARK):
-            tk.Frame(self, background=shadow_color, height=1).pack(side="bottom", fill="x")
-        action_bar = ttk.Frame(self, padding=(16, 10))
-        action_bar.pack(side="bottom", fill="x")
-
-        # Record button — live mic transcription (experimental, opt-in via Settings)
-        if _HAS_SOUNDDEVICE:
-            self.record_button = self._make_button(
-                action_bar, text="  Record  ",
-                command=self._toggle_recording, variant="secondary",
-                font=self.FONT_START, pady=10, padx=16,
-            )
-            if self._experimental_recording_var.get():
-                self.record_button.pack(side="left", padx=(0, 8))
-        else:
-            self.record_button = None
-
-        # Run controls — hidden when idle, shown when running
-        self._run_controls = ttk.Frame(action_bar)
-        # NOT packed initially — shown by _show_run_controls()
-        self.pause_button = self._make_button(self._run_controls, text="Pause", command=self.pause_processing)
-        self.pause_button.pack(side="left")
-        self.resume_button = self._make_button(self._run_controls, text="Resume", command=self.resume_processing)
-        self.resume_button.pack(side="left", padx=(6, 0))
-        self.stop_button = self._make_button(self._run_controls, text="Stop after current", command=self.request_stop_after_current)
-        self.stop_button.pack(side="left", padx=(6, 0))
-
-        # Cancel button — separated from safe controls with extra gap
-        self.cancel_button = self._make_button(action_bar, text="Cancel", command=self.request_cancel_now, variant="destructive")
-        # NOT packed initially — shown alongside _run_controls when running
-
-        # Post-completion controls — hidden until batch finishes
-        self._done_controls = ttk.Frame(action_bar)
-        # NOT packed initially — shown after batch completes
-        self._retry_btn = self._make_button(self._done_controls, text="Retry failed", command=self._retry_failed)
-        self._retry_btn.pack(side="left", padx=(0, 6))
-
-        self._open_out_btn = self._make_button(
-            action_bar, text="Open output folder", command=self.open_output_folder)
-        self._open_out_btn.pack(side="right")
-        # No output folder is set until the first file is added; keep the
-        # button disabled until there is something to open.
-        self._set_button_enabled(self._open_out_btn, False)
-        self.output_dir_var.trace_add(
-            "write",
-            lambda *_: self._set_button_enabled(
-                self._open_out_btn, bool(self.output_dir_var.get().strip())))
-        # Seed from the current value: output_dir_var is restored from config
-        # before the UI is built, so the trace never fires for a returning
-        # user and the button would stay dead all session.
-        self._set_button_enabled(
-            self._open_out_btn, bool(self.output_dir_var.get().strip()))
-
         # === MAIN CONTENT ===
         self._root_frame = ttk.Frame(self, padding=(16, 12, 16, 0))
         self._root_frame.pack(fill="both", expand=True)
@@ -961,6 +906,17 @@ class TranscriberApp(tk.Tk):
         # Remove/Clear start disabled (no files, no selection)
         self._set_button_enabled(self._btn_remove, False)
         self._set_button_enabled(self._btn_clear, False)
+
+        # Record — dictation straight into the app, at the end of the row
+        # and only while the setting that offers it is on.
+        if _HAS_SOUNDDEVICE:
+            self.record_button = self._make_button(
+                toolbar, text="Record", command=self._toggle_recording)
+            if self._experimental_recording_var.get():
+                self.record_button.pack(side="left",
+                                        padx=(PAD_TOOLBAR_GAP, 0))
+        else:
+            self.record_button = None
 
         # Reorder buttons live in the toolbar (right-aligned cluster) so the
         # tree's left edge aligns with the toolbar instead of an off-grid
@@ -3377,6 +3333,15 @@ class TranscriberApp(tk.Tk):
             self._result_card_edge.pack(
                 fill="x", pady=(0, self._s(2)),
                 **self._pane_position(before=self._plan_card))
+        self._refresh_failure_strip(failed_paths)
+
+    def _refresh_failure_strip(self, failed_paths: List[str]) -> None:
+        """Name what did not work — and take the strip down when nothing did.
+
+        The strip names files by row, so removing the row it names has to
+        reach it too, or it keeps offering a retry for a file the queue no
+        longer holds.
+        """
         self._failure_strip_var.set(presenter.failure_strip(
             [Path(p).name for p in failed_paths]))
         if failed_paths:
@@ -4968,10 +4933,8 @@ class TranscriberApp(tk.Tk):
         """Freeze/unfreeze every control that must not be used mid-run.
 
         One owner for the whole set. Add, Clear, Remove, the empty-state Add
-        button, "Retry failed" and the Settings dialog all answer to this method
-        rather than deciding for themselves, so they cannot disagree — and
-        "Retry failed" in particular can never re-queue rows into a running
-        batch.
+        button and the Settings dialog all answer to this method rather than
+        deciding for themselves, so they cannot disagree.
         """
         self._run_locked = locked
         self._update_queue_button_state()
@@ -4980,8 +4943,6 @@ class TranscriberApp(tk.Tk):
         self._update_add_button_state()
         if getattr(self, "_empty_add_btn", None) is not None:
             self._set_button_enabled(self._empty_add_btn, not locked)
-        if getattr(self, "_retry_btn", None) is not None:
-            self._set_button_enabled(self._retry_btn, not locked)
         if getattr(self, "_adv_btn", None) is not None:
             self._set_button_enabled(self._adv_btn, not locked)
 
@@ -5543,15 +5504,13 @@ class TranscriberApp(tk.Tk):
                 parent=self)
             return
         self._queue.remove(selected_paths)
-        # The error goes with the row. Left behind, it keeps "Retry failed"
+        # The error goes with the row. Left behind, it keeps the amber strip
         # on screen after a later run in which nothing failed.
         for path_str in selected_paths:
             self.file_errors.pop(path_str, None)
             self.file_outputs.pop(path_str, None)
             self.file_previews.pop(path_str, None)
-        # The bar is driven by file_errors, which may have just emptied.
-        if not self._run_active():
-            self._show_done_controls(bool(self.file_errors))
+        self._refresh_failure_strip(self._failed_paths())
         self.refresh_file_tree()
         self._refresh_run_total()
         self.update_overall_summary()
@@ -5585,10 +5544,6 @@ class TranscriberApp(tk.Tk):
         self._reading_path = None
         self._hide_result_card()
         self.file_durations.clear()
-        # The "Retry failed" bar is driven by file_errors, which we just
-        # emptied; leaving it up gave an enabled button whose only reply was
-        # "No failed or cancelled files in the queue."
-        self._hide_done_controls()
         # Reset session accumulators — this is the explicit "start over"
         self._session_audio_total = 0.0
         self._session_wall_total = 0.0
@@ -5791,22 +5746,9 @@ class TranscriberApp(tk.Tk):
         if self.cancel_button.winfo_manager():
             self.cancel_button.pack_forget()
 
-    def _show_done_controls(self, has_failures: bool = False) -> None:
-        """Show post-completion controls."""
-        if has_failures and not self._done_controls.winfo_manager():
-            self._done_controls.pack(side="left", padx=(16, 0))
-        elif not has_failures and self._done_controls.winfo_manager():
-            self._done_controls.pack_forget()
-
-    def _hide_done_controls(self) -> None:
-        """Hide post-completion controls."""
-        if self._done_controls.winfo_manager():
-            self._done_controls.pack_forget()
-
     def set_controls_running(self, is_running: bool) -> None:
         if is_running:
             self._show_run_controls()
-            self._hide_done_controls()
             self._set_button_enabled(self.pause_button, True)
             self._set_button_enabled(self.resume_button, False)
             self._set_button_enabled(self.stop_button, True)
@@ -5830,8 +5772,6 @@ class TranscriberApp(tk.Tk):
             # Restore settings panel in the footer area
             if not self._settings_container.winfo_manager():
                 self._settings_container.pack(fill="x", in_=self._footer_frame)
-            has_failures = bool(self.file_errors)
-            self._show_done_controls(has_failures)
             self._set_run_locked(False)
             # worker_finished: like the banner call below, this branch runs
             # from the terminal-event handlers, where the thread may still be
@@ -6168,7 +6108,8 @@ class TranscriberApp(tk.Tk):
         if enabled:
             # Show Record button (if deps available and not already packed)
             if self.record_button and not self.record_button.winfo_manager():
-                self.record_button.pack(side="left", padx=(0, 8))
+                self.record_button.pack(side="left",
+                                        padx=(PAD_TOOLBAR_GAP, 0))
         else:
             # Stop any active recording
             if self._recording_active():

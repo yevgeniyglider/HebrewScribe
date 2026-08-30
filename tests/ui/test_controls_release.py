@@ -57,7 +57,6 @@ class _ReleaseHarness:
         self.start_button = object()
         self._btn_add_files = object()
         self._empty_add_btn = None
-        self._retry_btn = None
         self._adv_btn = None
         self.record_button = None
         self.file_errors = {}
