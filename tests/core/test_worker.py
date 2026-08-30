@@ -274,7 +274,14 @@ class TestWorkerFileError(unittest.TestCase):
             self.assertEqual(done_event[1]["failed_count"], 1)
             failed_events = [e for e in app.events if e[0] == "file_failed"]
             self.assertEqual(len(failed_events), 1)
-            self.assertIn("error_message", failed_events[0][1])
+            message = failed_events[0][1]["error_message"]
+            # The window shows this text to the user as it stands. A stack
+            # belongs in the log, which already gets one.
+            self.assertNotIn("Traceback (most recent call last)", message)
+            self.assertIn("Simulated transcription error", message)
+            logged = "\n".join(e[1]["message"] for e in app.events
+                               if e[0] == "log")
+            self.assertIn("Traceback (most recent call last)", logged)
 
     def test_all_files_fail(self):
         with tempfile.TemporaryDirectory() as tmpdir:

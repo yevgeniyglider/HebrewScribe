@@ -1596,8 +1596,11 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
                                                 f"{retry_exc}")
 
                 failed_count += 1
-                error_detail = f"{file_exc}\n\n{traceback.format_exc()}"
-                host.post_event("file_failed", path=file_path, status=FAILED, error_message=error_detail)
+                # What the window puts in front of the user, as it stands.
+                # The stack goes to the log two lines below, where someone
+                # diagnosing the failure can find it.
+                host.post_event("file_failed", path=file_path, status=FAILED,
+                                error_message=str(file_exc))
                 host.post_event("overall_progress", value=done_count)
                 host.post_event("log", message=f"ERROR in {p.name}: {file_exc}")
                 host.post_event("log", message=traceback.format_exc())
