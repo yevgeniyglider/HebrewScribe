@@ -38,6 +38,7 @@ class ResultHarness:
         paths = list(statuses)
         install_file_queue(self, paths, dict(statuses))
         self.language_var = _Var("he")
+        self.task_var = _Var("transcribe")
         self.speed_preset_var = _Var("quality")
         self.diarize_var = _Var(False)
         self.num_speakers_var = _Var("0")

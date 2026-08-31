@@ -277,6 +277,15 @@ def install_modern_theme(dpi_scale: float = 1.0) -> None:
                 },
             },
 
+            # A checkbox standing on a card rather than on the window
+            # ground. Only the fill differs: a checkbox that keeps the
+            # window's background inside a card shows as a pale patch
+            # around itself.
+            "Card.TCheckbutton": {
+                "configure": {"background": Colors.BG_CARD},
+                "map": {"background": [("active", Colors.BG_CARD_ALT)]},
+            },
+
             # --- Notebook (tabs) ---
             "TNotebook": {
                 "configure": {

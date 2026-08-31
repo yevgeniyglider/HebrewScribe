@@ -268,6 +268,14 @@ class TestPlanCard:
     """The plan card states what a Start would do, in the words the design
     settled on."""
 
+    def test_the_language_row(self):
+        assert presenter.language_row("Hebrew") == "Hebrew"
+        assert presenter.language_row("Hebrew", False) == "Hebrew"
+
+    def test_the_language_row_names_a_translated_transcript(self):
+        assert presenter.language_row("Hebrew", True) == \
+            "Hebrew, translated to English"
+
     def test_the_accuracy_row(self):
         assert presenter.accuracy_row("fast") == "As fast as possible"
         assert presenter.accuracy_row("balanced") == \

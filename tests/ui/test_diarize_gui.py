@@ -561,16 +561,10 @@ class TestASavedSpeakerCountSurvives:
     def test_zero_stays_automatic(self):
         assert self._within(0) == "0"
 
-    def test_the_sentence_and_the_value_agree_out_of_range(self):
-        from hebrewscribe.ui.app import TranscriberApp
+    def test_the_card_and_the_value_agree_out_of_range(self):
+        """The chip says the number that was set, even where its menu has
+        no row for it — the menu then ticks nothing rather than claiming
+        a count the chip does not say."""
+        from hebrewscribe.ui import presenter
 
-        class _App:
-            _speakers_phrase = TranscriberApp._speakers_phrase
-            _speakers_within_menu = TranscriberApp._speakers_within_menu
-
-            class num_speakers_var:
-                @staticmethod
-                def get():
-                    return "12"
-
-        assert "12" in _App()._speakers_phrase()
+        assert "12" in presenter.speakers_row(True, int(self._within(12)))

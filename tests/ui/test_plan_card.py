@@ -39,12 +39,13 @@ class PlanHarness:
 
     def __init__(self, paths=(), durations=None, language="he",
                  preset="quality", diarize=False, speakers=0,
-                 formats=("txt", "srt"),
+                 formats=("txt", "srt"), task="transcribe",
                  output_dir="", model="★ ivrit-ai turbo v3 [local] — Hebrew · 1.6 GB",
                  source="local"):
         install_file_queue(self, paths, {p: "queued" for p in paths})
         self.file_durations = dict(durations or {})
         self.language_var = _Var(language)
+        self.task_var = _Var(task)
         self.speed_preset_var = _Var(preset)
         self.diarize_var = _Var(diarize)
         self.num_speakers_var = _Var(str(speakers))
@@ -72,6 +73,13 @@ class TestTheRowsReadTheLiveSettings(unittest.TestCase):
                          "Hebrew")
         self.assertEqual(PlanHarness(language="en").values()["Language"],
                          "English")
+
+    def test_the_language_row_names_a_translated_transcript(self):
+        """Translation is a fact about the language the run produces, so the
+        row that names the language names it too."""
+        h = PlanHarness(language="he", task="translate")
+        self.assertEqual(h.values()["Language"],
+                         "Hebrew, translated to English")
 
     def test_the_accuracy_row_follows_the_preset(self):
         self.assertEqual(PlanHarness(preset="fast").values()["Accuracy"],

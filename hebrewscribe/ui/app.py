@@ -194,10 +194,9 @@ def order_after_drop(paths: List[str], source: int, target: int) -> List[str]:
     order.insert(target - 1 if target > source else target, path)
     return order
 
-# The plan card's rows, and the chip key each one's value carries. The keys
-# are the card's own: the settings sentence rebuilds its chips whenever a
-# setting changes, so a key shared between the two surfaces would leave one
-# of them pointing at a widget that no longer exists.
+# The plan card's rows, and the chip key each one's value carries. Every
+# everyday choice a run reads is on this card and nowhere else, so this
+# table is the whole list of them.
 PLAN_CHIPS = {
     "Language": "plan_language",
     "Accuracy": "plan_accuracy",
@@ -1681,14 +1680,17 @@ class TranscriberApp(tk.Tk):
     def _plan_row_values(self) -> List[tuple]:
         """The five settings the plan card states, as (label, value).
 
-        Each reads the tk var the Settings dialog drives, so the card and the
-        dialog can only agree; the words themselves come from the presenter.
+        These five are every everyday choice a run makes; the Settings
+        window holds none of them. Each reads its tk var directly, and the
+        words themselves come from the presenter.
         """
         formats = [f for f, var in self.format_vars.items() if var.get()]
         out_dir = self.output_dir_var.get().strip()
         language = self.language_var.get()
         return [
-            ("Language", LANGUAGE_DISPLAY.get(language, language)),
+            ("Language", presenter.language_row(
+                LANGUAGE_DISPLAY.get(language, language),
+                self.task_var.get() == "translate")),
             ("Accuracy", presenter.accuracy_row(self.speed_preset_var.get())),
             ("Speakers", presenter.speakers_row(
                 bool(self.diarize_var.get()),
@@ -2187,11 +2189,11 @@ class TranscriberApp(tk.Tk):
     def _build_advanced_dialog(self) -> None:
         """Create the Settings dialog.
 
-        The everyday choices read as two sentences that state what will
-        happen; each underlined phrase opens a small menu of the
-        alternatives, described in plain words, with a recommended choice
-        marked where the menu has one. The technical controls live in two
-        sections that open on demand.
+        The window's subject is the computer: what it transcribes with,
+        whether it may sleep, and where its models are kept. What a run
+        does is stated on the card in the main window, and no setting
+        appears in both places. Two sections open on demand for the
+        choices that are only reached when something is wrong.
         """
         _s = self._s
         self._adv_dialog = tk.Toplevel(self)
@@ -2214,8 +2216,11 @@ class TranscriberApp(tk.Tk):
         ttk.Label(self._adv_header, text="Settings",
                   font=self.FONT_SECTION).pack(anchor="w")
         self._adv_subtitle = ttk.Label(
-            self._adv_header, text="Click any underlined phrase to change it.",
-            font=self.FONT_SMALL, foreground=C.TEXT_TERTIARY)
+            self._adv_header,
+            text="How HebrewScribe uses this computer. What a run does is "
+                 "on the card in the main window.",
+            font=self.FONT_SMALL, foreground=C.TEXT_TERTIARY,
+            wraplength=_s(560), justify="left")
         self._adv_subtitle.pack(anchor="w", pady=(0, _s(4)))
 
         # Shown only while a run is going: what it took, it keeps.
@@ -2237,14 +2242,16 @@ class TranscriberApp(tk.Tk):
             side="bottom", fill="x", padx=_s(20))
 
         self._reset_btn = self._make_button(
-            footer, text="Reset to recommended",
+            footer, text="Reset all settings",
             command=self._reset_to_recommended)
         self._reset_btn.pack(side="left")
-        # The engine and the live-recording opt-in are deliberately outside
-        # this button's reach, so the tooltip names what it does cover.
+        # Its reach is wider than this window, so the tooltip says so: the
+        # choices on the run card move too. The engine and the
+        # live-recording opt-in stay where the user put them.
         ToolTip(self._reset_btn,
-                "Return the transcription choices in this window to the\n"
-                "values HebrewScribe ships with.")
+                "Return every transcription choice to the values\n"
+                "HebrewScribe ships with, including the ones on the\n"
+                "run card in the main window.")
         # OK closes; changes apply as they are made.
         self._make_button(
             footer, text="    OK    ", variant="primary",
@@ -2277,13 +2284,37 @@ class TranscriberApp(tk.Tk):
 
         wrap = _s(520)
 
-        def hint(parent, text: str, indent: int = 0, pady=(0, 0)):
+        def hint(parent, text: str, indent: int = 0, pady=(0, 0),
+                 bg: str = C.BG_PRIMARY):
             lbl = tk.Label(parent, text=text, font=self.FONT_SMALL,
-                           background=C.BG_PRIMARY, foreground=C.TEXT_TERTIARY,
+                           background=bg, foreground=C.TEXT_TERTIARY,
                            justify="left", anchor="w", wraplength=wrap - indent,
                            borderwidth=0, padx=0)
             lbl.pack(anchor="w", padx=(indent, 0), pady=pady)
             return lbl
+
+        def card(top: int) -> tk.Frame:
+            """One card, in the run card's own language: the panel fill, a
+            hairline border, and the padding its rows sit in."""
+            box = tk.Frame(body, background=C.BG_CARD,
+                           highlightbackground=C.BORDER_CARD,
+                           highlightthickness=1)
+            box.pack(fill="x", pady=(top, 0))
+            inner = tk.Frame(box, background=C.BG_CARD,
+                             padx=_s(14), pady=_s(12))
+            inner.pack(fill="x")
+            return inner
+
+        def card_row(parent: tk.Frame, label: str) -> tk.Frame:
+            """A labelled row inside a card: the name in the quiet type the
+            run card uses for its own labels, the control beside it."""
+            row = tk.Frame(parent, background=C.BG_CARD)
+            row.pack(fill="x", pady=_s(3))
+            tk.Label(row, text=label, font=self.FONT_SMALL,
+                     background=C.BG_CARD, foreground=C.TEXT_TERTIARY,
+                     width=17, anchor="w", borderwidth=0, padx=0).pack(
+                side="left")
+            return row
 
         def collapsed_header(key: str, title: str, preview: str, top: int):
             """One disclosure row: a marker, a bold title, then a contents
@@ -2331,35 +2362,68 @@ class TranscriberApp(tk.Tk):
             self._adv_sections[key] = (row, marker, preview_lbl, panel)
             return panel
 
-        # ── The sentences ──
-        # The everyday layer is two sentences; each underlined phrase is a
-        # chip whose menu offers the alternatives. The frames are rendered
-        # by _update_sentence_settings, which the var traces below keep
-        # current.
-        self._sentence1_frame = tk.Frame(body, background=C.BG_PRIMARY)
-        self._sentence1_frame.pack(anchor="w", fill="x", pady=(_s(10), 0))
-        self._sentence2_frame = tk.Frame(body, background=C.BG_PRIMARY)
-        self._sentence2_frame.pack(anchor="w", fill="x", pady=(_s(6), 0))
+        # ── This computer ──
+        # The window's subject: the machine, and what it can be asked to do
+        # overnight. What a run does is stated on the card in the main
+        # window, and is not repeated here.
+        self._adv_sections = {}
+        computer = card(_s(10))
+        dev_row = card_row(computer, "This computer")
+        tk.Label(dev_row, textvariable=self.device_info_var,
+                 font=self.FONT_SMALL, background=C.BG_CARD,
+                 foreground=C.TEXT_SECONDARY, anchor="w",
+                 borderwidth=0, padx=0).pack(side="left")
 
-        # ── Keep the computer awake ──
+        check_row = card_row(computer, "Check it works")
+        self._selftest_btn = self._make_button(
+            check_row, text="▶ Run check", command=self._run_selftest,
+            font=self.FONT_SMALL, padx=8, pady=4,
+            highlightbackground=C.BG_CARD)
+        self._selftest_btn.pack(side="left")
+        self._selftest_status = tk.Label(
+            check_row, text="", font=self.FONT_SMALL,
+            background=C.BG_CARD, foreground=C.TEXT_TERTIARY,
+            borderwidth=0, padx=0)
+        self._selftest_status.pack(side="left", padx=(_s(8), 0))
+        hint(computer, "Transcribes a short sample to confirm this computer "
+                       "can do it.", pady=(_s(2), 0), bg=C.BG_CARD)
+
+        tk.Frame(computer, height=1, background=C.BORDER_CARD).pack(
+            fill="x", pady=(_s(11), _s(9)))
         self._keep_awake_check = ttk.Checkbutton(
-            body, text="Prevent the computer from sleeping during the run",
-            variable=self.prevent_sleep_var)
-        self._keep_awake_check.pack(anchor="w", pady=(_s(14), 0))
-        hint(body, "A batch left running overnight finishes.",
-             indent=_s(20), pady=(0, _s(6)))
+            computer, text="Prevent the computer from sleeping during the run",
+            variable=self.prevent_sleep_var, style="Card.TCheckbutton")
+        self._keep_awake_check.pack(anchor="w")
+        hint(computer, "A batch left running overnight finishes.",
+             indent=_s(20), pady=(_s(2), 0), bg=C.BG_CARD)
+
+        # ── Downloaded models ──
+        models = card(_s(12))
+        md_row = card_row(models, "Downloaded models")
+        self._open_model_dir_btn = self._make_button(
+            md_row, text="Open model folder",
+            command=self._open_model_cache_dir,
+            font=self.FONT_SMALL, padx=8, pady=4,
+            highlightbackground=C.BG_CARD)
+        self._open_model_dir_btn.pack(side="left")
+        self._update_model_dir_button_state()
+        ToolTip(self._open_model_dir_btn,
+                "Open the folder where downloaded transcription models are stored.\n"
+                "You can delete models here to free disk space.")
+        hint(models, "Language models are kept on this computer. Delete old "
+                     "ones there to free disk space.",
+             pady=(_s(2), 0), bg=C.BG_CARD)
 
         # ── Fine-tune (collapsed) ──
-        self._adv_sections = {}
         ft_panel = collapsed_header(
             "finetune", "Fine-tune (advanced)",
             "beam size, batch size, silence skipping, sentence context",
             top=_s(22))
         ft_inner = tk.Frame(ft_panel, background=C.BG_PRIMARY)
         ft_inner.pack(fill="x", padx=(_s(16), 0), pady=(_s(4), _s(2)))
-        hint(ft_inner, "Changing these makes the sentence above read "
-                       "“with custom fine-tune settings”. "
-                       "“Reset to recommended” undoes it.",
+        hint(ft_inner, "Changing these makes the run card’s Accuracy "
+                       "row read “Custom settings”. “Reset all settings” "
+                       "undoes it.",
              pady=(0, _s(6)))
         ft_grid = tk.Frame(ft_inner, background=C.BG_PRIMARY)
         ft_grid.pack(anchor="w", fill="x")
@@ -2402,46 +2466,17 @@ class TranscriberApp(tk.Tk):
         hint(ft_inner, "Can improve flow, but may repeat a mistake down "
                        "the page.", indent=_s(20))
 
-        # ── Troubleshooting & storage (collapsed) ──
-        ts_preview = ("computer check, engine, device, precision, "
-                      "downloaded models")
+        # ── Engine and device (collapsed) ──
+        ts_preview = "engine, processing device, precision"
         if sys.platform == "darwin":
-            ts_preview = ("computer check, engine, device, precision, "
-                          "speaker ID, downloaded models")
+            ts_preview = ("engine, processing device, precision, "
+                          "speaker ID")
         ts_panel = collapsed_header(
-            "trouble", "Troubleshooting & storage", ts_preview, top=_s(8))
+            "trouble", "Engine and device", ts_preview, top=_s(8))
         ts_inner = tk.Frame(ts_panel, background=C.BG_PRIMARY)
         ts_inner.pack(fill="x", padx=(_s(16), 0), pady=(_s(4), 0))
         hint(ts_inner, "Only needed when something isn’t working. Every "
                        "setting here has a safe automatic choice.",
-             pady=(0, _s(6)))
-
-        # What this computer transcribes with, as the app detected it.
-        dev_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
-        dev_row.pack(fill="x", pady=(0, _s(10)))
-        tk.Label(dev_row, text="This computer", font=self.FONT_LABEL,
-                 background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
-                 width=18, anchor="w", borderwidth=0, padx=0).pack(side="left")
-        tk.Label(dev_row, textvariable=self.device_info_var,
-                 font=self.FONT_SMALL, background=C.BG_PRIMARY,
-                 foreground=C.TEXT_SECONDARY, anchor="w",
-                 borderwidth=0, padx=0).pack(side="left")
-
-        st_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
-        st_row.pack(fill="x")
-        tk.Label(st_row, text="Check this computer", font=self.FONT_LABEL,
-                 background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
-                 width=18, anchor="w", borderwidth=0, padx=0).pack(side="left")
-        self._selftest_btn = self._make_button(
-            st_row, text="▶ Run check", command=self._run_selftest,
-            font=self.FONT_SMALL, padx=8, pady=4)
-        self._selftest_btn.pack(side="left")
-        self._selftest_status = tk.Label(
-            st_row, text="", font=self.FONT_SMALL,
-            background=C.BG_PRIMARY, foreground=C.TEXT_TERTIARY,
-            borderwidth=0, padx=0)
-        self._selftest_status.pack(side="left", padx=(_s(8), 0))
-        hint(ts_inner, "Verifies that transcription works on this computer.",
              pady=(0, _s(6)))
 
         be_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
@@ -2516,29 +2551,11 @@ class TranscriberApp(tk.Tk):
             if not _HAS_PYANNOTE:
                 self.diarize_device_combo.configure(state="disabled")
             hint(ts_inner, "Where speaker identification runs. Automatic "
-                           "is right for this Mac.", pady=(0, _s(6)))
+                           "is right for this Mac.", pady=(0, _s(4)))
         else:
             # Non-mac platforms have no device choice: the worker's "auto"
             # resolves to CUDA-if-available, else CPU.
             self.diarize_device_combo = None
-
-        md_row = tk.Frame(ts_inner, background=C.BG_PRIMARY)
-        md_row.pack(fill="x")
-        tk.Label(md_row, text="Downloaded models", font=self.FONT_LABEL,
-                 background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
-                 width=18, anchor="w", borderwidth=0, padx=0).pack(side="left")
-        self._open_model_dir_btn = self._make_button(
-            md_row, text="Open model folder",
-            command=self._open_model_cache_dir,
-            font=self.FONT_SMALL, padx=8, pady=4)
-        self._open_model_dir_btn.pack(side="left")
-        self._update_model_dir_button_state()
-        ToolTip(self._open_model_dir_btn,
-                "Open the folder where downloaded transcription models are stored.\n"
-                "You can delete models here to free disk space.")
-        hint(ts_inner, "Language models are stored on this computer. Delete "
-                       "old ones there to free disk space.",
-             pady=(0, _s(4)))
 
         # ── Experimental ──
         self._exp_rec_check = ttk.Checkbutton(
@@ -2559,18 +2576,6 @@ class TranscriberApp(tk.Tk):
             exp_desc += "\n" + self._install_hint(
                 "pip install sounddevice silero-vad faster-whisper")
         hint(body, exp_desc, indent=_s(20), pady=(0, _s(6)))
-
-        # The sentences follow every choice they name — a manual fine-tune
-        # edit flips the preset var to "custom" through its traces, and the
-        # first phrase rewords itself. Seeded right after registering: the
-        # vars already hold the saved choices, and the trace alone would
-        # never fire for them.
-        for var in (self.speed_preset_var, self.task_var,
-                    self.num_speakers_var, self.overwrite_outputs_var,
-                    *self.format_vars.values()):
-            var.trace_add("write",
-                          lambda *_: self._update_sentence_settings())
-        self._update_sentence_settings()
 
         # Everything a run reads its options from. A run fixes them, so
         # while one is going they are shown rather than offered.
@@ -2609,85 +2614,9 @@ class TranscriberApp(tk.Tk):
         self.speed_preset_var.set(name)
         self._apply_speed_preset()
 
-    def _update_sentence_settings(self) -> None:
-        """Recompose both sentences (a no-op until the dialog builds — the
-        traced vars exist before the widgets do)."""
-        if not hasattr(self, "_sentence1_frame"):
-            return
-        self._render_sentence(self._sentence1_frame,
-                              self._sentence1_segments())
-        self._render_sentence(self._sentence2_frame,
-                              self._sentence2_segments())
-
-    def _render_sentence(self, container: tk.Frame, segments: list) -> None:
-        """Lay one sentence out as flowed rows of labels.
-
-        A chip never breaks internally and punctuation right after a chip
-        stays glued to it, so lines break only between words. The wrap
-        width is fixed, which keeps the flow independent of when the
-        dialog is mapped.
-        """
-        _s = self._s
-        for child in container.winfo_children():
-            child.destroy()
-        # Tokens: [chip-key or None, text, glued trailing punctuation].
-        tokens: list = []
-        for text, chip in segments:
-            if chip is not None:
-                tokens.append([chip, text, ""])
-                continue
-            for word in text.split():
-                if word[0] in ",.;:" and tokens:
-                    tokens[-1][2] += word
-                else:
-                    tokens.append([None, word, ""])
-        body_font = tkfont.Font(font=self.FONT_SENTENCE)
-        chip_font = tkfont.Font(font=self.FONT_SENTENCE_CHIP)
-        space = body_font.measure(" ")
-        max_w = _s(520)
-        row = None
-        row_w = 0
-        for chip, text, suffix in tokens:
-            if chip is None:
-                width = body_font.measure(text + suffix)
-            else:
-                width = (chip_font.measure(text) + _s(3) + _s(8)
-                         + body_font.measure(suffix))
-            if row is None or (row_w and row_w + width > max_w):
-                row = tk.Frame(container, background=C.BG_PRIMARY)
-                row.pack(anchor="w", pady=(0, _s(5)))
-                row_w = 0
-            self._render_sentence_token(row, chip, text, suffix, space)
-            row_w += width + space
-
-    def _render_sentence_token(self, row: tk.Frame, chip: Optional[str],
-                               text: str, suffix: str, space: int) -> None:
-        """One word or one chip, with the chip's underline and chevron."""
-        _s = self._s
-        tok = tk.Frame(row, background=C.BG_PRIMARY)
-        tok.pack(side="left", padx=(0, space))
-        if chip is None:
-            tk.Label(tok, text=text + suffix, font=self.FONT_SENTENCE,
-                     background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
-                     borderwidth=0, padx=0, pady=0).grid(
-                row=0, column=0, sticky="w")
-            # A transparent bar mirrors the chip underline, so every token
-            # is the same height and the row's centering keeps baselines
-            # level.
-            tk.Frame(tok, background=C.BG_PRIMARY, height=_s(2)).grid(
-                row=1, column=0, sticky="ew")
-            return
-        self._fill_chip(tok, chip, text, font=self.FONT_SENTENCE_CHIP,
-                        background=C.BG_PRIMARY)
-        if suffix:
-            tk.Label(tok, text=suffix, font=self.FONT_SENTENCE,
-                     background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
-                     borderwidth=0, padx=0, pady=0).grid(
-                row=0, column=2, sticky="w")
-
     def _make_chip(self, parent: tk.Frame, key: str, text: str, *,
                    font, background: str) -> tk.Frame:
-        """A chip of its own, for a caller that is not building a sentence."""
+        """One chip, ready to be placed: the run card builds its five here."""
         tok = tk.Frame(parent, background=background)
         self._fill_chip(tok, key, text, font=font, background=background)
         return tok
@@ -2761,9 +2690,8 @@ class TranscriberApp(tk.Tk):
     def _new_chip_menu(self, anchor: tk.Widget) -> tk.Toplevel:
         """The popup window, owned by the window the chip is in.
 
-        Chips appear in the main window and in the Settings dialog, so the
-        owner comes from the anchor: a popup owned by a window that is not on
-        screen is not guaranteed to map.
+        The owner comes from the anchor rather than from the app: a popup
+        owned by a window that is not on screen is not guaranteed to map.
         """
         return tk.Toplevel(anchor.winfo_toplevel())
 
@@ -2866,12 +2794,15 @@ class TranscriberApp(tk.Tk):
         self._fill_chip_menu(self._chip_menu_inner, self._chip_menu_key)
 
     def _chip_menu_rows(self, key: str) -> list:
-        """One chip menu's rows: (label, trade-off, badge, ticked, action).
+        """One chip menu's contents, in the order it shows them.
 
-        Both surfaces that carry chips — the settings sentence and the plan
-        card — build their menus here, so a row can only offer what the chip
-        beside it states. A key with no table offers nothing rather than
-        raising: an unbuilt chip must never take a window down.
+        A row is (label, trade-off, badge, ticked, action). A bare string is
+        a group heading: a chip that answers two questions at once says
+        which rows answer which, and a heading is never selectable.
+
+        Every chip builds its menu here, so a row can only offer what the
+        chip beside it states. A key with no table offers nothing rather
+        than raising: an unbuilt chip must never take a window down.
         """
         rows: list = []
 
@@ -2880,16 +2811,19 @@ class TranscriberApp(tk.Tk):
                 rows.append((label, desc, rec, value == current,
                              lambda v=value: self._pick_from_menu(action, v)))
 
-        if key == "accuracy":
-            offer(self._ACCURACY_MENU, self.speed_preset_var.get(),
-                  self._select_speed_preset)
-        elif key == "plan_accuracy":
+        if key == "plan_accuracy":
             offer(tuple((value, presenter.accuracy_row(value), desc, rec)
-                        for value, _label, desc, rec in self._ACCURACY_MENU),
+                        for value, desc, rec in self._ACCURACY_MENU),
                   self.speed_preset_var.get(), self._select_speed_preset)
         elif key == "plan_language":
+            # The language spoken and the language written, under one chip:
+            # the row states both, so its menu has to offer both.
+            rows.append("Language of the audio")
             offer(self._LANGUAGE_MENU, self.language_var.get(),
                   self._choose_language)
+            rows.append("The transcript")
+            offer(self._TRANSLATION_MENU, self.task_var.get(),
+                  self._choose_translation)
         elif key == "plan_speakers":
             # Without the speaker engine there is nothing to arm, so the menu
             # offers only the run that can actually happen.
@@ -2897,30 +2831,18 @@ class TranscriberApp(tk.Tk):
                 else self._SPEAKER_LABELS_MENU[:1]
             offer(table, self._plan_speakers_value(),
                   self._choose_speaker_labels)
-        elif key in ("formats", "plan_formats"):
+        elif key == "plan_formats":
             for value, label, desc in self._FORMATS_MENU:
                 rows.append((label, desc, False,
                              bool(self.format_vars[value].get()),
                              lambda v=value:
                              self._toggle_format_from_menu(v)))
-        elif key == "translation":
-            offer(self._TRANSLATION_MENU, self.task_var.get(),
-                  self._choose_translation)
-        elif key == "speakers":
-            # A count this menu does not list leaves every row unticked
-            # rather than ticking "Automatic": the sentence beside it says
-            # the real number, and the menu must not contradict it.
-            offer(self._SPEAKERS_MENU,
-                  str(self.num_speakers_var.get()).strip(),
-                  self._choose_speakers)
-        elif key == "overwrite":
-            offer(self._OVERWRITE_MENU, bool(self.overwrite_outputs_var.get()),
-                  self._choose_overwrite)
         elif key == "plan_save_to":
             # Actions rather than values: a folder is picked in a chooser,
             # and this is the way to the one already chosen. The row names
             # the whole path, which the chip has only room to end with.
             folder = self.output_dir_var.get().strip()
+            rows.append("Where the transcripts go")
             rows.append(("Choose another folder…" if folder
                          else "Choose a folder…", "", False, False,
                          lambda: self._run_from_menu(self.choose_output_dir)))
@@ -2928,20 +2850,35 @@ class TranscriberApp(tk.Tk):
                 rows.append(("Open this folder", folder, False, False,
                              lambda: self._run_from_menu(
                                  self.open_output_folder)))
+            # What a transcript does to one already on disk is part of where
+            # it is saved, so it is settled here rather than in a window of
+            # its own.
+            rows.append("If a transcript is already there")
+            offer(self._OVERWRITE_MENU, bool(self.overwrite_outputs_var.get()),
+                  self._choose_overwrite)
         return rows
 
     def _fill_chip_menu(self, inner: tk.Frame, key: str) -> None:
-        """Build one chip menu's rows from its table."""
+        """Build one chip menu's contents from its table.
+
+        A rule separates one row from the next, and one group from the next
+        — never a heading from the rows it introduces, which belong to it.
+        """
         _s = self._s
         tk.Frame(inner, width=_s(330), height=1,
                  background=C.BG_ELEVATED).pack()
-        rows = self._chip_menu_rows(key)
-        for index, spec in enumerate(rows):
-            if index:
+        previous_was_heading = True     # nothing above the first entry
+        for spec in self._chip_menu_rows(key):
+            heading = isinstance(spec, str)
+            if not previous_was_heading:
                 tk.Frame(inner, background=C.MENU_SEPARATOR, height=1).pack(
                     fill="x")
-            self._chip_menu_row(inner, *spec)
-        if key in ("speakers", "plan_speakers") and not _HAS_PYANNOTE:
+            if heading:
+                self._chip_menu_heading(inner, spec)
+            else:
+                self._chip_menu_row(inner, *spec)
+            previous_was_heading = heading
+        if key == "plan_speakers" and not _HAS_PYANNOTE:
             tk.Frame(inner, background=C.MENU_SEPARATOR, height=1).pack(
                 fill="x")
             tk.Label(inner, text=self._install_hint(
@@ -2951,6 +2888,18 @@ class TranscriberApp(tk.Tk):
                      foreground=C.TEXT_TERTIARY, justify="left", anchor="w",
                      wraplength=_s(300)).pack(
                 fill="x", padx=_s(10), pady=_s(6))
+
+    def _chip_menu_heading(self, parent: tk.Frame, text: str) -> None:
+        """One group heading inside a chip menu.
+
+        A label rather than a row: it has no check column, no hover and no
+        cursor, so nothing about it offers to be picked.
+        """
+        _s = self._s
+        tk.Label(parent, text=text, font=self.FONT_LABEL_BOLD,
+                 background=C.BG_ELEVATED, foreground=C.TEXT_TERTIARY,
+                 anchor="w", justify="left", borderwidth=0, padx=0).pack(
+            fill="x", padx=(_s(10), _s(10)), pady=(_s(9), _s(4)))
 
     def _chip_menu_row(self, parent: tk.Frame, label: str, desc: str,
                        recommended: bool, current: bool, command) -> None:
@@ -3056,12 +3005,17 @@ class TranscriberApp(tk.Tk):
             self._adv_canvas.yview_scroll(int(step), "units")
 
     def _reset_to_recommended(self) -> None:
-        """Return the transcription choices here to a fresh install's values.
+        """Return every transcription choice to a fresh install's values.
 
-        Three controls stay where the user put them. Live recording is a
+        Its reach is wider than the window holding the button: the run
+        card's own rows move too, and they move on screen as they are
+        written, because the card follows these vars by trace.
+
+        Four choices stay where the user put them. Live recording is a
         feature opt-in rather than a quality setting; the transcription
-        engine describes what is installed on this machine; and the main
-        window, not this one, owns language and output folder.
+        engine describes what is installed on this machine; and the
+        language and the output folder are facts about the audio and the
+        computer, not preferences a default can improve on.
         """
         d = CONFIG_DEFAULTS
         self.speed_preset_var.set(d["last_speed_preset"])
@@ -3079,7 +3033,11 @@ class TranscriberApp(tk.Tk):
                                               d["last_compute_type"]))
         for fmt, var in self.format_vars.items():
             var.set(fmt in d["last_formats"])
+        # The count and the toggle it belongs to are one choice on the card,
+        # so they reset together: a count set back to automatic under
+        # labelling still switched on is a state nothing offered.
         self.num_speakers_var.set(str(d["last_num_speakers"]))
+        self.diarize_var.set(d["last_diarize"])
         self.diarize_device_var.set(d["diarize_device"])
         if getattr(self, "_diarize_device_display_var", None) is not None:
             self._diarize_device_display_var.set(
@@ -3783,37 +3741,25 @@ class TranscriberApp(tk.Tk):
     # defaults they seed; only the wording below is the dialog's own.
     SPEED_PRESETS = ENGINE_SPEED_PRESETS
 
-    # Output formats as the sentence names them.
-    _FORMAT_SHORT = {"txt": "Text", "srt": "Subtitles", "json": "Data file"}
-
-    # --- The sentence layer -----------------------------------------------
-    # The everyday choices read as two sentences; each underlined phrase is
-    # a chip that opens a small menu of the alternatives. The tk variables
-    # stay the single model — the sentence is a view over them, recomposed
-    # by traces, so Reset to recommended and the Fine-tune interplay work
-    # exactly as they do for any other control.
-
-    # One phrase per preset — the sentence and the accuracy menu both read
-    # this table (a test holds the menu labels to it), so they cannot drift.
-    _PRESET_PHRASES = {
-        "fast": "as fast as possible",
-        "balanced": "with balanced speed and accuracy",
-        "quality": "as accurately as possible",
-        "custom": "with custom fine-tune settings",
-    }
+    # --- The chip layer ---------------------------------------------------
+    # Every everyday choice is a chip on the run card: the row states the
+    # setting and the chip opens a menu of the alternatives. The tk
+    # variables stay the single model — a chip is a view over them,
+    # restated by traces, so Reset and the Fine-tune interplay work exactly
+    # as they do for any other control.
 
     # Menu tables: (value, label, trade-off, recommended). The recommended
     # badge marks the shipped default from CONFIG_DEFAULTS.
     # Best transcript first, quickest last: the menu opens on the choice most
-    # runs should make, and reads down towards the compromise.
+    # runs should make, and reads down towards the compromise. Accuracy is
+    # the exception with no label of its own — its rows read as the card's
+    # own Accuracy row does, composed by the presenter, so the two cannot
+    # drift apart.
     _ACCURACY_MENU = (
-        ("quality", "As accurately as possible",
-         "The best transcript it can produce. Slower.", True),
-        ("balanced", "With balanced speed and accuracy",
-         "Good accuracy at a sensible speed.", False),
-        ("fast", "As fast as possible",
-         "Quickest results, rougher text. Good for drafts and very long "
-         "recordings.", False),
+        ("quality", "The best transcript it can produce. Slower.", True),
+        ("balanced", "Good accuracy at a sensible speed.", False),
+        ("fast", "Quickest results, rougher text. Good for drafts and very "
+         "long recordings.", False),
     )
 
     _FORMATS_MENU = (
@@ -3831,12 +3777,6 @@ class TranscriberApp(tk.Tk):
         ("translate", "Translate the transcript to English",
          "English comes out, whatever language is spoken.", False),
     )
-
-    _SPEAKERS_MENU = tuple(
-        [("0", "Automatic",
-          "HebrewScribe counts the speakers itself.", True)]
-        + [(str(n), plural(n, "speaker"), "", False)
-           for n in range(1, 11)])
 
     _OVERWRITE_MENU = (
         (False, "Keep both copies",
@@ -3873,23 +3813,6 @@ class TranscriberApp(tk.Tk):
         (code, LANGUAGE_DISPLAY.get(code, code), "", False)
         for code in LANGUAGE_OPTIONS)
 
-    def _accuracy_phrase(self) -> str:
-        """The speed-vs-accuracy choice as the sentence says it."""
-        return self._PRESET_PHRASES.get(self.speed_preset_var.get(),
-                                        self._PRESET_PHRASES["custom"])
-
-    def _formats_phrase(self) -> str:
-        """The checked output formats as the sentence says them."""
-        chosen = [self._FORMAT_SHORT[fmt]
-                  for fmt, var in self.format_vars.items() if var.get()]
-        return " + ".join(chosen) if chosen else "no output files"
-
-    def _translation_phrase(self) -> str:
-        """The translation choice as the sentence says it."""
-        return ("translating it to English"
-                if self.task_var.get() == "translate"
-                else "keeping the spoken language")
-
     @classmethod
     def _speakers_within_menu(cls, value) -> str:
         """A saved speaker count, as a string this app can work with.
@@ -3899,55 +3822,14 @@ class TranscriberApp(tk.Tk):
         kept: an earlier version took this as free text, the pipeline accepts
         any count, and someone who set 12 for a twelve-person meeting meant
         it. What was wrong was the menu claiming "Automatic" underneath a
-        sentence that said twelve; _fill_chip_menu now ticks nothing when the
-        value is not one of its own.
+        chip that said twelve; the menu now ticks nothing when the value is
+        not one of its own.
         """
         try:
             n = int(str(value).strip())
         except (ValueError, TypeError):
             return "0"
         return str(n) if n > 0 else "0"
-
-    def _speakers_phrase(self) -> str:
-        """The speaker-count choice as the sentence says it.
-
-        Reads the count through _speakers_within_menu so the sentence and the
-        menu beside it can only agree: one rule for what a saved value means,
-        applied in both places.
-        """
-        n = int(self._speakers_within_menu(self.num_speakers_var.get()))
-        return plural(n, "speaker") if n > 0 else (
-            "speakers counted automatically")
-
-    def _overwrite_phrase(self) -> str:
-        """The existing-transcript choice as the sentence says it."""
-        return ("replace the old one" if self.overwrite_outputs_var.get()
-                else "keep both copies")
-
-    def _sentence1_segments(self) -> list:
-        """The first sentence as (text, chip-key) segments, in reading
-        order. The tail is static on purpose: speaker identification runs
-        only when the main window's toggle says so, and the sentence must
-        not claim otherwise."""
-        return [
-            ("Transcribe ", None),
-            (self._accuracy_phrase(), "accuracy"),
-            (" into ", None),
-            (self._formats_phrase(), "formats"),
-            (", ", None),
-            (self._translation_phrase(), "translation"),
-            (", with ", None),
-            (self._speakers_phrase(), "speakers"),
-            (" when “Identify speakers” is on.", None),
-        ]
-
-    def _sentence2_segments(self) -> list:
-        """The second sentence: what happens to an existing transcript."""
-        return [
-            ("If a transcript already exists, ", None),
-            (self._overwrite_phrase(), "overwrite"),
-            (".", None),
-        ]
 
     def _choose_language(self, code: str) -> None:
         """Language menu items land here.
@@ -3986,10 +3868,6 @@ class TranscriberApp(tk.Tk):
     def _choose_translation(self, value: str) -> None:
         """Translation menu items land here."""
         self.task_var.set(value)
-
-    def _choose_speakers(self, value: str) -> None:
-        """Speaker-count menu items land here."""
-        self.num_speakers_var.set(value)
 
     def _choose_overwrite(self, value: bool) -> None:
         """Overwrite menu items land here; saved immediately because the
@@ -5385,7 +5263,8 @@ class TranscriberApp(tk.Tk):
 
         The window opens during a run — a user checking what is running
         should not be turned away — so the values the run took are shown
-        and cannot be edited until it finishes.
+        and cannot be edited until it finishes. The subtitle stays: it
+        says what the window is for, which a run does not change.
         """
         note = getattr(self, "_adv_locked_note", None)
         if note is None:
@@ -5393,11 +5272,8 @@ class TranscriberApp(tk.Tk):
         if locked and not note.winfo_manager():
             note.pack(fill="x", padx=self._s(20), pady=(self._s(8), 0),
                       after=self._adv_header)
-            # Nothing here can be clicked to change it while the run holds it.
-            self._adv_subtitle.pack_forget()
         elif not locked and note.winfo_manager():
             note.pack_forget()
-            self._adv_subtitle.pack(anchor="w", pady=(0, self._s(4)))
         fg = C.TEXT_DISABLED if locked else C.ACCENT_PRESS
         rule = C.BORDER_LIGHT if locked else C.CHIP_UNDERLINE
         cursor = "" if locked else "hand2"
@@ -5456,8 +5332,10 @@ class TranscriberApp(tk.Tk):
             var.trace_add("write", lambda *_: self._check_readiness())
         for fmt_var in self.format_vars.values():
             fmt_var.trace_add("write", lambda *_: self._check_readiness())
-        # The plan card states these same choices, so it follows them.
-        for var in (self.language_var, self.speed_preset_var,
+        # The plan card states these same choices, so it follows them. The
+        # task belongs here because the Language row names the translation:
+        # a chip that states a choice has to follow it.
+        for var in (self.language_var, self.task_var, self.speed_preset_var,
                     self.diarize_var, self.num_speakers_var,
                     self.output_dir_var, self.model_var):
             var.trace_add("write", lambda *_: self._refresh_plan_card())

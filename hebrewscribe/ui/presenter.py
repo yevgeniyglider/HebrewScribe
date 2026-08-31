@@ -271,6 +271,18 @@ _ACCURACY_ROW = {
 _FORMAT_ROW = {"txt": "Text", "srt": "Subtitles", "json": "Data"}
 
 
+def language_row(language: str, translate: bool = False) -> str:
+    """The language the run reads, and the language it writes.
+
+    One row rather than two: the language spoken and the language written
+    are the same question asked twice, and a transcript that comes out in
+    English is a fact about the language, not a separate setting.
+    """
+    if translate:
+        return f"{language}, translated to English"
+    return language
+
+
 def accuracy_row(preset: str) -> str:
     """The speed-vs-accuracy choice, as the plan card states it."""
     return _ACCURACY_ROW.get(preset, "Custom settings")
