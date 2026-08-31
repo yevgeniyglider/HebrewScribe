@@ -720,15 +720,13 @@ class TranscriberApp(tk.Tk):
         btn = tk.Button(parent, text=text, command=command, **defaults)
         btn._btn_colors = colors  # type: ignore[attr-defined]
 
-        # Load icon if requested
+        # The icon's name is kept on the button, because which rendering of
+        # it the button wears follows the variant, and the variant can change
+        # after this call.
         if icon_name:
-            img = load_icon(icon_name, self._dpi_scale)
-            if img is not None:
-                compound = "left" if text else "center"
-                btn.configure(image=img, compound=compound)
-                if text:
-                    btn.configure(padx=8)  # tighter padding with icon
-                btn._icon_ref = img  # type: ignore[attr-defined]  # prevent GC
+            btn._icon_name = icon_name  # type: ignore[attr-defined]
+            if self._apply_button_icon(btn, variant) and text:
+                btn.configure(padx=8)  # tighter padding with icon
 
         # The colours are read off the button, not off the table this call
         # picked: a button whose variant changes later must hover and settle
@@ -746,12 +744,44 @@ class TranscriberApp(tk.Tk):
 
         return btn
 
+    def _apply_button_icon(self, btn: tk.Button, variant: str) -> bool:
+        """Give a button the rendering of its icon that *variant* needs.
+
+        A filled button carries white text, so it takes the white rendering
+        of its icon; every other variant takes the dark one. Where a variant
+        has no rendering the button shows its text alone — the dark glyph on
+        the accent is the thing this avoids, so it is never the fallback.
+
+        Returns whether an icon is now on the button. A button built without
+        one is left alone.
+        """
+        name = getattr(btn, "_icon_name", "")
+        if not name:
+            return False
+        img = None
+        if variant == "primary":
+            img = load_icon(f"{name}-white", self._dpi_scale)
+        else:
+            img = load_icon(name, self._dpi_scale)
+        if img is None:
+            btn.configure(image="", compound="none")
+            btn._icon_ref = None  # type: ignore[attr-defined]
+            return False
+        btn.configure(image=img,
+                      compound="left" if btn.cget("text") else "center")
+        # Tk collects an image nothing else refers to, and the button goes
+        # blank; the reference lives on the button that shows it.
+        btn._icon_ref = img  # type: ignore[attr-defined]
+        return True
+
     def _set_button_variant(self, btn: tk.Button, variant: str) -> None:
         """Restyle a button as *variant*, keeping whether it is enabled.
 
         The colours a button answers to are recorded on it at build time, so
         a variant change replaces that record as well — the next enable
-        reads it, and paints the variant the button now carries.
+        reads it, and paints the variant the button now carries. The icon
+        follows, because the ink that reads on one variant disappears into
+        another.
         """
         colors = self._BTN_STYLES.get(variant, self._BTN_STYLES["secondary"])
         if getattr(btn, "_btn_colors", None) is colors:
@@ -761,6 +791,7 @@ class TranscriberApp(tk.Tk):
         btn.configure(activebackground=colors["press_bg"],
                       activeforeground=colors["fg"],
                       disabledforeground=colors["disabled_fg"])
+        self._apply_button_icon(btn, variant)
         self._set_button_enabled(btn, enabled)
 
     def _set_button_enabled(self, btn: tk.Button, enabled: bool) -> None:

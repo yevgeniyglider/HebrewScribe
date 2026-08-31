@@ -18,6 +18,7 @@ from unittest.mock import patch
 from hebrewscribe.core.utils import unique_stem
 from hebrewscribe.core.models import get_cache_dirs
 from hebrewscribe.ui.app import TranscriberApp
+import hebrewscribe.ui.icons
 from hebrewscribe.ui.icons import _SCALES
 from tests.helpers import MockApp, fake_cuda_torch
 from tests.core.test_recorder import _make_recorder
@@ -1648,6 +1649,7 @@ class TestAButtonHoversInTheColoursItWearsNow(unittest.TestCase):
         _dpi_scale = 1.0
         _set_button_enabled = TranscriberApp._set_button_enabled
         _set_button_variant = TranscriberApp._set_button_variant
+        _apply_button_icon = TranscriberApp._apply_button_icon
         _make_button = TranscriberApp._make_button
 
     class _Fake:
@@ -1693,3 +1695,67 @@ class TestAButtonHoversInTheColoursItWearsNow(unittest.TestCase):
         self.assertEqual(button.cget("background"), disabled)
         button.bindings["<Leave>"](None)
         self.assertEqual(button.cget("background"), disabled)
+
+
+class TestAnIconIsReadableOnTheButtonItSitsOn(unittest.TestCase):
+    """A filled button carries white text, and its icon is white with it.
+
+    The dark rendering measures 1.3:1 against the accent - present, and not
+    readable. The white one measures 5.8:1.
+    """
+
+    ICON_DIR = Path(hebrewscribe.ui.icons.__file__).parent
+
+    @staticmethod
+    def _asked_for(variant):
+        """The icon name a button of this variant loads."""
+        import hebrewscribe.ui.app as app_mod
+
+        asked = []
+
+        class _Button:
+            def __init__(self, _parent, **kwargs):
+                self._kwargs = dict(kwargs)
+
+            def bind(self, *_a, **_k):
+                pass
+
+            def configure(self, **kwargs):
+                self._kwargs.update(kwargs)
+
+            def cget(self, key):
+                return self._kwargs.get(key, "")
+
+        def _load(name, _scale):
+            asked.append(name)
+            return object()
+
+        host = types.SimpleNamespace(
+            _BTN_STYLES=TranscriberApp._BTN_STYLES,
+            FONT_BUTTON=("Segoe UI", 10),
+            _dpi_scale=1.0,
+        )
+        host._apply_button_icon = types.MethodType(
+            TranscriberApp._apply_button_icon, host)
+        with patch.object(app_mod.tk, "Button", _Button):
+            with patch.object(app_mod, "load_icon", _load):
+                TranscriberApp._make_button(
+                    host, None, "Add files", lambda: None,
+                    variant=variant, icon_name="add-file")
+        return asked
+
+    def test_a_filled_button_asks_for_the_white_rendering(self):
+        self.assertEqual(self._asked_for("primary"), ["add-file-white"])
+
+    def test_every_other_button_asks_for_the_dark_one(self):
+        self.assertEqual(self._asked_for("secondary"), ["add-file"])
+
+    def test_the_white_rendering_exists_at_every_scale_the_dark_one_has(self):
+        """A variant with no rendering shows no icon, so a missing file here
+        is the accent button losing its icon on that display."""
+        dark = sorted(p.name for p in self.ICON_DIR.glob("add-file_*.png"))
+        self.assertTrue(dark)
+        for name in dark:
+            white = name.replace("add-file_", "add-file-white_")
+            self.assertTrue((self.ICON_DIR / white).exists(),
+                            f"{white} is missing beside {name}")
