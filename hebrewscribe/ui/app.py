@@ -3757,14 +3757,16 @@ class TranscriberApp(tk.Tk):
 
     # Menu tables: (value, label, trade-off, recommended). The recommended
     # badge marks the shipped default from CONFIG_DEFAULTS.
+    # Best transcript first, quickest last: the menu opens on the choice most
+    # runs should make, and reads down towards the compromise.
     _ACCURACY_MENU = (
+        ("quality", "As accurately as possible",
+         "The best transcript it can produce. Slower.", True),
+        ("balanced", "With balanced speed and accuracy",
+         "Good accuracy at a sensible speed.", False),
         ("fast", "As fast as possible",
          "Quickest results, rougher text. Good for drafts and very long "
          "recordings.", False),
-        ("balanced", "With balanced speed and accuracy",
-         "Good accuracy at a sensible speed.", False),
-        ("quality", "As accurately as possible",
-         "The best transcript it can produce. Slower.", True),
     )
 
     _FORMATS_MENU = (

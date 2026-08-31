@@ -333,8 +333,14 @@ class TestSentenceComposition(unittest.TestCase):
 
 class TestChipMenuTables(unittest.TestCase):
     def test_accuracy_menu_covers_exactly_the_presets(self):
+        self.assertCountEqual([key for key, *_ in
+                               TranscriberApp._ACCURACY_MENU],
+                              list(TranscriberApp.SPEED_PRESETS))
+
+    def test_the_accuracy_menu_reads_from_most_accurate_down(self):
+        """The menu opens on the choice most runs should make."""
         self.assertEqual([key for key, *_ in TranscriberApp._ACCURACY_MENU],
-                         list(TranscriberApp.SPEED_PRESETS))
+                         ["quality", "balanced", "fast"])
 
     def test_accuracy_menu_labels_are_the_sentence_phrases(self):
         for key, label, _desc, _rec in TranscriberApp._ACCURACY_MENU:
