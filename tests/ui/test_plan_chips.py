@@ -53,15 +53,17 @@ class ChipHarness:
     _toggle_format = TranscriberApp._toggle_format
     _toggle_format_from_menu = TranscriberApp._toggle_format_from_menu
     _open_chip_menu = TranscriberApp._open_chip_menu
+    _plan_speakers_value = TranscriberApp._plan_speakers_value
+    _SPEAKERS_OFF = TranscriberApp._SPEAKERS_OFF
 
     def __init__(self, language="he", preset="quality", diarize=False,
-                 formats=("txt", "srt"), output_dir=""):
+                 speakers=0, formats=("txt", "srt"), output_dir=""):
         self.output_dir_var = _Var(output_dir)
         self.language_var = _Var(language)
         self._lang_display_var = _Var(LANGUAGE_DISPLAY.get(language, language))
         self.speed_preset_var = _Var(preset)
         self.diarize_var = _Var(diarize)
-        self.num_speakers_var = _Var("0")
+        self.num_speakers_var = _Var(str(speakers))
         self.task_var = _Var("transcribe")
         self.overwrite_outputs_var = _Var(False)
         self.format_vars = {f: _Var(f in formats)
@@ -136,12 +138,14 @@ class _PlanRowHarness:
     """Just enough of the app for _plan_row_values to name its rows."""
 
     _output_is_beside_audio = TranscriberApp._output_is_beside_audio
+    _speakers_within_menu = TranscriberApp._speakers_within_menu
 
     def __init__(self):
         self.file_paths = []
         self.language_var = _Var("he")
         self.speed_preset_var = _Var("quality")
         self.diarize_var = _Var(False)
+        self.num_speakers_var = _Var("0")
         self.format_vars = {f: _Var(f == "txt")
                             for f in ("txt", "srt", "json")}
         self.output_dir_var = _Var("")
@@ -205,27 +209,57 @@ class TestTheSpeakersChip(unittest.TestCase):
     """The menu below is the one an installed speaker-identification engine
     earns; the last test states what is offered without one."""
 
-    def test_it_offers_the_two_the_card_states(self):
+    def test_it_offers_no_labels_then_automatic_then_the_counts(self):
         h = ChipHarness()
-        self.assertEqual(h.labels("plan_speakers"),
-                         [presenter.speakers_row(False),
-                          presenter.speakers_row(True)])
+        self.assertEqual(
+            h.labels("plan_speakers"),
+            [presenter.speakers_row(False), presenter.speakers_row(True)]
+            + [presenter.speakers_row(True, n) for n in range(1, 11)])
+
+    def test_only_the_first_row_carries_the_recommended_badge(self):
+        h = ChipHarness()
+        self.assertEqual(
+            [rec for _l, _d, rec, _c, _cmd in h.rows("plan_speakers")],
+            [True] + [False] * 11)
 
     def test_the_ticked_row_is_the_value_the_chip_shows(self):
-        self.assertEqual(ChipHarness(diarize=True).ticked("plan_speakers"),
-                         [presenter.speakers_row(True)])
         self.assertEqual(ChipHarness(diarize=False).ticked("plan_speakers"),
                          [presenter.speakers_row(False)])
+        self.assertEqual(ChipHarness(diarize=True).ticked("plan_speakers"),
+                         [presenter.speakers_row(True)])
+        self.assertEqual(
+            ChipHarness(diarize=True, speakers=3).ticked("plan_speakers"),
+            [presenter.speakers_row(True, 3)])
 
-    def test_picking_identify_arms_the_toggle_the_run_reads(self):
-        h = ChipHarness(diarize=False)
+    def test_a_count_the_menu_does_not_list_ticks_nothing(self):
+        self.assertEqual(
+            ChipHarness(diarize=True, speakers=12).ticked("plan_speakers"),
+            [])
+
+    def test_a_stored_count_is_not_ticked_while_labelling_is_off(self):
+        self.assertEqual(
+            ChipHarness(diarize=False, speakers=3).ticked("plan_speakers"),
+            [presenter.speakers_row(False)])
+
+    def test_picking_automatic_arms_the_toggle_the_run_reads(self):
+        h = ChipHarness(diarize=False, speakers=3)
         h.pick("plan_speakers", presenter.speakers_row(True))
         self.assertTrue(h.diarize_var.get())
+        self.assertEqual(h.num_speakers_var.get(), "0")
 
-    def test_picking_the_other_clears_it(self):
-        h = ChipHarness(diarize=True)
+    def test_picking_a_count_arms_the_toggle_and_sets_the_number(self):
+        h = ChipHarness(diarize=False)
+        h.pick("plan_speakers", presenter.speakers_row(True, 4))
+        self.assertTrue(h.diarize_var.get())
+        self.assertEqual(h.num_speakers_var.get(), "4")
+
+    def test_picking_no_labels_clears_the_toggle_and_keeps_the_count(self):
+        """The count is left where it was: turning labelling back on should
+        not lose the number that was chosen for it."""
+        h = ChipHarness(diarize=True, speakers=4)
         h.pick("plan_speakers", presenter.speakers_row(False))
         self.assertFalse(h.diarize_var.get())
+        self.assertEqual(h.num_speakers_var.get(), "4")
 
     def test_without_the_engine_it_offers_only_what_can_be_run(self):
         with patch("hebrewscribe.ui.app._HAS_PYANNOTE", False):

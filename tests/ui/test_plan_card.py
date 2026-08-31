@@ -35,9 +35,11 @@ class PlanHarness:
     _batch_duration_str = TranscriberApp._batch_duration_str
     _estimate_output_size_str = TranscriberApp._estimate_output_size_str
     _output_is_beside_audio = TranscriberApp._output_is_beside_audio
+    _speakers_within_menu = TranscriberApp._speakers_within_menu
 
     def __init__(self, paths=(), durations=None, language="he",
-                 preset="quality", diarize=False, formats=("txt", "srt"),
+                 preset="quality", diarize=False, speakers=0,
+                 formats=("txt", "srt"),
                  output_dir="", model="★ ivrit-ai turbo v3 [local] — Hebrew · 1.6 GB",
                  source="local"):
         install_file_queue(self, paths, {p: "queued" for p in paths})
@@ -45,6 +47,7 @@ class PlanHarness:
         self.language_var = _Var(language)
         self.speed_preset_var = _Var(preset)
         self.diarize_var = _Var(diarize)
+        self.num_speakers_var = _Var(str(speakers))
         self.format_vars = {f: _Var(f in formats)
                             for f in ("txt", "srt", "json")}
         self.output_dir_var = _Var(output_dir)
@@ -79,6 +82,18 @@ class TestTheRowsReadTheLiveSettings(unittest.TestCase):
                          presenter.speakers_row(True))
         self.assertEqual(PlanHarness(diarize=False).values()["Speakers"],
                          presenter.speakers_row(False))
+
+    def test_the_speakers_row_names_a_chosen_count(self):
+        self.assertEqual(
+            PlanHarness(diarize=True, speakers=3).values()["Speakers"],
+            presenter.speakers_row(True, 3))
+
+    def test_a_count_behind_an_unlabelled_run_is_not_stated(self):
+        """The stored count survives the run that ignores it; the row that
+        says nobody is labelled must not read as though it does."""
+        self.assertEqual(
+            PlanHarness(diarize=False, speakers=3).values()["Speakers"],
+            presenter.speakers_row(False))
 
     def test_the_save_as_row_follows_the_formats(self):
         self.assertEqual(PlanHarness(formats=("txt",)).values()["Save as"],

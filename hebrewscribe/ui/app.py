@@ -1645,7 +1645,9 @@ class TranscriberApp(tk.Tk):
         return [
             ("Language", LANGUAGE_DISPLAY.get(language, language)),
             ("Accuracy", presenter.accuracy_row(self.speed_preset_var.get())),
-            ("Speakers", presenter.speakers_row(bool(self.diarize_var.get()))),
+            ("Speakers", presenter.speakers_row(
+                bool(self.diarize_var.get()),
+                int(self._speakers_within_menu(self.num_speakers_var.get())))),
             ("Save as", presenter.formats_row(formats)),
             ("Save to", presenter.save_to_row(
                 Path(out_dir).name if out_dir else "",
@@ -2848,7 +2850,7 @@ class TranscriberApp(tk.Tk):
             # offers only the run that can actually happen.
             table = self._SPEAKER_LABELS_MENU if _HAS_PYANNOTE \
                 else self._SPEAKER_LABELS_MENU[:1]
-            offer(table, bool(self.diarize_var.get()),
+            offer(table, self._plan_speakers_value(),
                   self._choose_speaker_labels)
         elif key in ("formats", "plan_formats"):
             for value, label, desc in self._FORMATS_MENU:
@@ -3800,15 +3802,25 @@ class TranscriberApp(tk.Tk):
          False),
     )
 
-    # The plan card's Speakers chip. Its labels are the card's own words, so
-    # the ticked row reads exactly as the chip above it.
-    _SPEAKER_LABELS_MENU = (
-        (False, presenter.speakers_row(False),
-         "The transcript reads straight through, and the run is quicker.",
-         True),
-        (True, presenter.speakers_row(True),
-         "Each speaker's turns are labelled. The run takes longer.", False),
-    )
+    # The value the Speakers menu carries for a run that labels nobody. Not
+    # a count, because it is not one: it is the choice that makes every
+    # count below it moot.
+    _SPEAKERS_OFF = "off"
+
+    # The plan card's Speakers chip: whether the run labels who is speaking,
+    # and how many voices it should expect. One menu rather than two,
+    # because a count means nothing until labelling is on — picking a count
+    # arms it. Its labels are the card's own words, so the ticked row reads
+    # exactly as the chip above it.
+    _SPEAKER_LABELS_MENU = tuple(
+        [(_SPEAKERS_OFF, presenter.speakers_row(False),
+          "One transcript with no speaker separation. Select this for a "
+          "quicker run.", True),
+         ("0", presenter.speakers_row(True),
+          "HebrewScribe counts the speakers and labels them "
+          "automatically.", False)]
+        + [(str(n), presenter.speakers_row(True, n), "", False)
+           for n in range(1, 11)])
 
     # The plan card's Language chip. A language is a fact about the audio
     # rather than a preference, so no row carries a recommended badge.
@@ -3902,13 +3914,29 @@ class TranscriberApp(tk.Tk):
         self._lang_display_var.set(LANGUAGE_DISPLAY.get(code, code))
         self._on_language_display_changed()
 
-    def _choose_speaker_labels(self, value: bool) -> None:
+    def _plan_speakers_value(self) -> str:
+        """The Speakers row the plan card's chip stands on.
+
+        Read through _speakers_within_menu, so a stored count the menu does
+        not list leaves every row unticked rather than ticking a number the
+        chip does not say.
+        """
+        if not self.diarize_var.get():
+            return self._SPEAKERS_OFF
+        return self._speakers_within_menu(self.num_speakers_var.get())
+
+    def _choose_speaker_labels(self, value: str) -> None:
         """The plan card's Speakers menu items land here.
 
-        This is the toggle a run reads, so the card states what the next run
-        will do rather than a count it may never use.
+        One menu drives both the toggle a run reads and the count it passes
+        on, and the count is written first, so the trace that redraws the
+        card sees the whole choice at once.
         """
-        self.diarize_var.set(value)
+        if value == self._SPEAKERS_OFF:
+            self.diarize_var.set(False)
+            return
+        self.num_speakers_var.set(value)
+        self.diarize_var.set(True)
 
     def _choose_translation(self, value: str) -> None:
         """Translation menu items land here."""
@@ -5361,7 +5389,8 @@ class TranscriberApp(tk.Tk):
             fmt_var.trace_add("write", lambda *_: self._check_readiness())
         # The plan card states these same choices, so it follows them.
         for var in (self.language_var, self.speed_preset_var,
-                    self.diarize_var, self.output_dir_var, self.model_var):
+                    self.diarize_var, self.num_speakers_var,
+                    self.output_dir_var, self.model_var):
             var.trace_add("write", lambda *_: self._refresh_plan_card())
         for fmt_var in self.format_vars.values():
             fmt_var.trace_add("write", lambda *_: self._refresh_plan_card())

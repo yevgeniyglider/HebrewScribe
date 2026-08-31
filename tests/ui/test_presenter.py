@@ -276,9 +276,13 @@ class TestPlanCard:
         assert presenter.accuracy_row("custom") == "Custom settings"
 
     def test_the_speakers_row(self):
-        assert presenter.speakers_row(True) == "Identify who is speaking"
-        assert presenter.speakers_row(False) == \
-            "One transcript, no speaker labels"
+        assert presenter.speakers_row(False) == "No speaker labels"
+        assert presenter.speakers_row(True) == "Automatic speaker labels"
+        assert presenter.speakers_row(True, 1) == "1 speaker"
+        assert presenter.speakers_row(True, 4) == "4 speakers"
+
+    def test_a_count_is_only_read_where_labelling_is_on(self):
+        assert presenter.speakers_row(False, 4) == "No speaker labels"
 
     def test_the_formats_row(self):
         assert presenter.formats_row(["txt"]) == "Text"

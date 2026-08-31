@@ -32,6 +32,7 @@ class ResultHarness:
     _count_by_status = TranscriberApp._count_by_status
     _plan_row_values = TranscriberApp._plan_row_values
     _output_is_beside_audio = TranscriberApp._output_is_beside_audio
+    _speakers_within_menu = TranscriberApp._speakers_within_menu
 
     def __init__(self, statuses, output_dir=""):
         paths = list(statuses)
@@ -39,6 +40,7 @@ class ResultHarness:
         self.language_var = _Var("he")
         self.speed_preset_var = _Var("quality")
         self.diarize_var = _Var(False)
+        self.num_speakers_var = _Var("0")
         self.format_vars = {f: _Var(f in ("txt", "srt"))
                             for f in ("txt", "srt", "json")}
         self.output_dir_var = _Var(output_dir)

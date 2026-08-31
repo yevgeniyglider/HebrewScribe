@@ -11,6 +11,7 @@ must degrade to something visible, never to a dead run.
 
 from typing import Optional
 
+from hebrewscribe.core.utils import plural
 from hebrewscribe.ui.format import bidi_name
 
 # -- phases ----------------------------------------------------------------
@@ -275,10 +276,17 @@ def accuracy_row(preset: str) -> str:
     return _ACCURACY_ROW.get(preset, "Custom settings")
 
 
-def speakers_row(identify: bool) -> str:
-    """Whether the run will label who is speaking."""
-    return ("Identify who is speaking" if identify
-            else "One transcript, no speaker labels")
+def speakers_row(identify: bool, speakers: int = 0) -> str:
+    """Whether the run will label who is speaking, and how many voices.
+
+    A count is only ever part of the answer once labelling is on, so an
+    unlabelled run reads the same whatever number is stored behind it.
+    """
+    if not identify:
+        return "No speaker labels"
+    if speakers > 0:
+        return plural(speakers, "speaker")
+    return "Automatic speaker labels"
 
 
 def formats_row(formats) -> str:
