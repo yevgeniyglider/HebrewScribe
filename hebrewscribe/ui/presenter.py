@@ -417,6 +417,20 @@ def failure_strip(names: "list[str]") -> str:
     return f"{len(names)} files could not be transcribed."
 
 
+def run_error_strip(message: str) -> str:
+    """The red strip: why a run ended before it reached a file.
+
+    A run that fails while loading or downloading the model names no file,
+    so nothing in the queue carries the reason. The message is whatever the
+    engine said, and the engine says it in one line followed by the detail
+    the log file keeps — so the strip takes the line and leaves the rest.
+    """
+    first = message.strip().split("\n", 1)[0].strip()
+    if not first:
+        return "The run stopped. No reason was reported."
+    return f"The run stopped: {first}"
+
+
 def run_summary(done: int, failed: int, cancelled: bool = False,
                 stopped: bool = False) -> str:
     if cancelled:

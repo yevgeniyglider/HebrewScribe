@@ -499,6 +499,9 @@ class _AppendHost:
     def _refresh_queue_subtitle(self, added=0):
         pass
 
+    def _hide_result_card(self):
+        self._result_card_edge = _NotPacked()
+
     _run_active = None       # bound below
     run_total = None
     _refresh_run_total = None

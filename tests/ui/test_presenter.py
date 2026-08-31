@@ -425,6 +425,25 @@ class TestTheResultCard:
         assert presenter.failure_strip([]) == ""
 
 
+class TestTheRunErrorStrip:
+    """A run that stops before it reaches a file names no file, so the
+    reason is stated on its own."""
+
+    def test_the_reason_is_quoted(self):
+        assert presenter.run_error_strip("CUDA out of memory") == \
+            "The run stopped: CUDA out of memory"
+
+    def test_the_traceback_under_it_is_left_to_the_log(self):
+        message = ("Connection timed out\n\n"
+                   "Traceback (most recent call last):\n  File ...")
+        assert presenter.run_error_strip(message) == \
+            "The run stopped: Connection timed out"
+
+    def test_a_message_that_says_nothing_still_says_the_run_stopped(self):
+        assert presenter.run_error_strip("  \n  ") == \
+            "The run stopped. No reason was reported."
+
+
 class TestRunSummary:
     def test_finished(self):
         assert presenter.run_summary(3, 1) == \

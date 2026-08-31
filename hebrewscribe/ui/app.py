@@ -1141,6 +1141,28 @@ class TranscriberApp(tk.Tk):
         self._retry_link.pack(side="right")
         self._retry_link.bind("<Button-1>", lambda _e: self._retry_failed())
 
+        # The red strip: why a run stopped before it reached a file. The
+        # amber strip names files, and a run that fails while loading or
+        # downloading the model has none to name — so the reason has a
+        # place of its own, and stays on screen to be read.
+        self._run_error_edge = tk.Frame(details_frame,
+                                        background=self.CLR_ERROR_FG)
+        # NOT packed — shown by _show_run_error()
+        error_box = tk.Frame(self._run_error_edge,
+                             background=self.CLR_ERROR_BG,
+                             highlightbackground=self.CLR_ERROR_FG,
+                             highlightthickness=1)
+        error_box.pack(fill="both", padx=(_s(4), 0))
+        error_inner = tk.Frame(error_box, background=self.CLR_ERROR_BG,
+                               padx=_s(12), pady=_s(7))
+        error_inner.pack(fill="x")
+        self._run_error_var = tk.StringVar(value="")
+        tk.Label(error_inner, textvariable=self._run_error_var,
+                 font=self.FONT_SMALL, background=self.CLR_ERROR_BG,
+                 foreground=self.CLR_ERROR_FG, anchor="w", justify="left",
+                 wraplength=_s(PANEL_TEXT_WRAP_PX),
+                 borderwidth=0, padx=0).pack(fill="x")
+
         # --- Plan card: what a Start would do, stated before it is pressed ---
         self._plan_card = tk.Frame(details_frame, background=C.BG_PRIMARY)
         self._plan_card.pack(fill="x")
@@ -3447,9 +3469,23 @@ class TranscriberApp(tk.Tk):
         elif self._failure_strip_edge.winfo_manager():
             self._failure_strip_edge.pack_forget()
 
+    def _show_run_error(self, message: str) -> None:
+        """State why the run stopped, above the plan that would run it again.
+
+        The one place the reason is readable when the run never reached a
+        file: no row carries an error, and a focused window is told the run
+        ended without being told what ended it.
+        """
+        self._run_error_var.set(presenter.run_error_strip(message))
+        if not self._run_error_edge.winfo_manager():
+            self._run_error_edge.pack(
+                fill="x", pady=(0, self._s(8)),
+                **self._pane_position(before=self._plan_card))
+
     def _hide_result_card(self) -> None:
         """Take the last run's outcome down."""
-        for widget in (self._result_card_edge, self._failure_strip_edge):
+        for widget in (self._result_card_edge, self._failure_strip_edge,
+                       self._run_error_edge):
             if widget.winfo_manager():
                 widget.pack_forget()
 
@@ -5609,7 +5645,9 @@ class TranscriberApp(tk.Tk):
                 self._queue.add(f)
                 existing.add(f)
                 added += 1
-        if added and self._result_card_edge.winfo_manager():
+        if added:
+            # The last run's outcome — its result, and the reason it stopped
+            # — describes a queue this one no longer is.
             self._hide_result_card()
         if new_files and added == 0:
             # Everything was a duplicate — say so visibly (the log pane may
@@ -7165,6 +7203,7 @@ class TranscriberApp(tk.Tk):
             # Start is a control inside the plan card, so the window has to
             # be handed back the same way a finished run hands it back.
             self._hide_run_card()
+            self._show_run_error(payload["message"])
             self._show_plan_card()
             self._apply_app_state("failed",
                                   message=f"Transcription failed: {payload['message']}",
@@ -7186,8 +7225,9 @@ class TranscriberApp(tk.Tk):
             self._last_job_wall = wall_seconds
             self.update_overall_summary()
             self._hide_run_card()
-            self._show_plan_card()
             msg = payload.get("message", "Unexpected internal error.")
+            self._show_run_error(msg)
+            self._show_plan_card()
             self._apply_app_state("failed", message=msg, wall_seconds=wall_seconds)
             self.log(f"Fatal error: {msg}")
 

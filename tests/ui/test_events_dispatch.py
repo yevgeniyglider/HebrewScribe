@@ -93,6 +93,14 @@ class TestEveryWayARunEndsReturnsTheWindow(unittest.TestCase):
         for kind in self.ENDINGS:
             self.assertIn("set_controls_running", _branch_calls(kind))
 
+    def test_a_run_that_died_before_a_file_says_why(self):
+        # Nothing in the queue carries the reason: no file was reached, so
+        # no row can be opened for it. The panel states it instead, and
+        # keeps stating it — a focused window is only rung, not told.
+        for kind in ("failed", "fatal_error"):
+            self.assertIn("_show_run_error", _branch_calls(kind),
+                          f"a {kind} run gives no reason on screen")
+
 
 class TestStoppingDictationRestoresThePanel(unittest.TestCase):
     """Dictation replaces the plan card, and Start lives inside it. The
