@@ -730,13 +730,16 @@ class TranscriberApp(tk.Tk):
                     btn.configure(padx=8)  # tighter padding with icon
                 btn._icon_ref = img  # type: ignore[attr-defined]  # prevent GC
 
+        # The colours are read off the button, not off the table this call
+        # picked: a button whose variant changes later must hover and settle
+        # in the colours it carries now.
         def on_enter(e):
             if str(btn.cget("state")) != "disabled":
-                btn.configure(background=colors["hover_bg"])
+                btn.configure(background=btn._btn_colors["hover_bg"])
 
         def on_leave(e):
             if str(btn.cget("state")) != "disabled":
-                btn.configure(background=colors["bg"])
+                btn.configure(background=btn._btn_colors["bg"])
 
         btn.bind("<Enter>", on_enter)
         btn.bind("<Leave>", on_leave)

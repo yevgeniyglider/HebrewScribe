@@ -1632,3 +1632,64 @@ class TestEveryButtonAnswersToTheKeyboard(unittest.TestCase):
 
     def test_a_caller_can_still_decide_otherwise(self):
         self.assertEqual(self._built(takefocus=0).get("takefocus"), 0)
+
+
+class TestAButtonHoversInTheColoursItWearsNow(unittest.TestCase):
+    """A button whose variant changes hovers, and settles, in the new one.
+
+    The toolbar's Add files carries the accent while the queue is empty, so
+    its colours are decided after it is built. The pointer must give that
+    accent back on the way out.
+    """
+
+    class _Host:
+        _BTN_STYLES = TranscriberApp._BTN_STYLES
+        FONT_BUTTON = ("Segoe UI", 10)
+        _dpi_scale = 1.0
+        _set_button_enabled = TranscriberApp._set_button_enabled
+        _set_button_variant = TranscriberApp._set_button_variant
+        _make_button = TranscriberApp._make_button
+
+    class _Fake:
+        """A widget that remembers what was configured on it."""
+
+        def __init__(self, _parent, **kwargs):
+            self._kwargs = dict(kwargs)
+            self.bindings = {}
+
+        def bind(self, sequence, func, *_a, **_k):
+            self.bindings[sequence] = func
+
+        def configure(self, **kwargs):
+            self._kwargs.update(kwargs)
+
+        def cget(self, key):
+            return self._kwargs.get(key, "normal")
+
+    def _accent_button(self):
+        """Add files as the empty queue leaves it: built plain, then
+        restyled as the accent button."""
+        import hebrewscribe.ui.app as app_mod
+
+        host = self._Host()
+        with patch.object(app_mod.tk, "Button", self._Fake):
+            button = host._make_button(None, "Add files", lambda: None)
+        host._set_button_variant(button, "primary")
+        return button
+
+    def test_the_pointer_leaves_it_in_the_accent_it_now_wears(self):
+        primary = TranscriberApp._BTN_STYLES["primary"]
+        button = self._accent_button()
+        button.bindings["<Enter>"](None)
+        self.assertEqual(button.cget("background"), primary["hover_bg"])
+        button.bindings["<Leave>"](None)
+        self.assertEqual(button.cget("background"), primary["bg"])
+
+    def test_a_disabled_button_is_not_repainted_by_the_pointer(self):
+        button = self._accent_button()
+        self._Host()._set_button_enabled(button, False)
+        disabled = TranscriberApp._BTN_STYLES["primary"]["disabled_bg"]
+        button.bindings["<Enter>"](None)
+        self.assertEqual(button.cget("background"), disabled)
+        button.bindings["<Leave>"](None)
+        self.assertEqual(button.cget("background"), disabled)
