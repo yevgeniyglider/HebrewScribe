@@ -192,6 +192,11 @@ PLAN_CHIPS = {
     "Save to": "plan_save_to",
 }
 
+# How wide a sentence in the right-hand panel may run before it wraps, at
+# 100% DPI. The panel holds 40% of the window, and its cards measure 388 px
+# across at the app's minimum width — this leaves their padding clear.
+PANEL_TEXT_WRAP_PX = 340
+
 
 def hidden_scroll_px(first: float, last: float, viewport_px: int) -> float:
     """Pixels of content outside a scrollbar's visible span.
@@ -1159,10 +1164,12 @@ class TranscriberApp(tk.Tk):
         tk.Frame(plan_inner, height=1, background=C.BORDER_CARD).grid(
             row=len(rows), column=0, columnspan=2, sticky="ew",
             pady=(_s(11), _s(9)))
+        # Wrapped: several problems can hold Start back at once, and the
+        # line names every one of them.
         self._plan_readiness_label = tk.Label(
             plan_inner, text="", font=self.FONT_SMALL, background=C.BG_CARD,
             foreground=self.CLR_SUCCESS_FG, anchor="w", justify="left",
-            borderwidth=0, padx=0)
+            wraplength=_s(PANEL_TEXT_WRAP_PX), borderwidth=0, padx=0)
         self._plan_readiness_label.grid(row=len(rows) + 1, column=0,
                                         columnspan=2, sticky="w")
         # Start sits in the footer of the plan it starts, full width.
@@ -3518,10 +3525,15 @@ class TranscriberApp(tk.Tk):
             parts = self._chip_parts.get(PLAN_CHIPS[key])
             if parts is not None:
                 parts[0].configure(text=value)
+        # Whatever holds Start back is what the line beside it says. A model
+        # still to be downloaded does not hold Start back, so it is the line
+        # only while nothing else does — and the green is for the one state
+        # where a press would run: nothing blocking, and the model in hand.
+        blocking = self.readiness_var.get()
         self._plan_readiness_label.configure(
-            text=self._plan_readiness_line(),
-            foreground=self.CLR_SUCCESS_FG if self._model_is_ready()
-            else C.TEXT_SECONDARY)
+            text=blocking or self._plan_readiness_line(),
+            foreground=self.CLR_SUCCESS_FG
+            if not blocking and self._model_is_ready() else C.TEXT_SECONDARY)
         # The line describes what the pane leads with. While the result card
         # is up that is the run just finished, not the next one.
         if not self._result_card_edge.winfo_manager():
@@ -5368,6 +5380,12 @@ class TranscriberApp(tk.Tk):
         else:
             self.readiness_var.set("")
             self._set_button_enabled(self.start_button, True)
+        # The plan card states the same answer in words, beside the button.
+        # Last, and inside this method, so every input that can disable Start
+        # updates both — the two early returns above skip it as well, which
+        # is what keeps a run's or a dictation's hold on the controls from
+        # being described away.
+        self._refresh_plan_card()
 
     def _sync_preset_from_values(self) -> None:
         """Update the preset dropdown to reflect whether current values match a preset."""

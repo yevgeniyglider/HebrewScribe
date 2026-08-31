@@ -241,5 +241,158 @@ class TestTheCardFollowsTheQueue(unittest.TestCase):
         self.assertEqual(h.overall_summary_var.get(), "0 files queued")
 
 
+class _Label:
+    """A label that keeps the last thing it was asked to show."""
+
+    def __init__(self):
+        self.text = ""
+        self.foreground = ""
+
+    def configure(self, **kw):
+        self.text = kw.get("text", self.text)
+        self.foreground = kw.get("foreground", self.foreground)
+
+
+class _Packed:
+    @staticmethod
+    def winfo_manager():
+        return "pack"
+
+
+class _NotPacked:
+    @staticmethod
+    def winfo_manager():
+        return ""
+
+
+class ReadinessLineHarness(PlanHarness):
+    """The plan card and the readiness check, wired the way the app wires
+    them: one method decides whether Start can be pressed, and the card
+    states that decision beside the button."""
+
+    _check_readiness = TranscriberApp._check_readiness
+    _refresh_plan_card = TranscriberApp._refresh_plan_card
+    _run_active = TranscriberApp._run_active
+    _recording_active = TranscriberApp._recording_active
+    CLR_SUCCESS_FG = "#166534"
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.model_map = {self.model_var.get(): "ivrit-ai/whisper-turbo-ct2"}
+        self.beam_size_var = _Var("5")
+        self.batch_size_var = _Var("0")
+        self.num_speakers_var = _Var("0")
+        self.readiness_var = _Var("")
+        self.start_button = object()
+        self.enabled = None
+        self._run_locked = False
+        self._recording_locked = False
+        self._recorder = None
+        self.worker_thread = None
+        self._plan_readiness_label = _Label()
+        self._plan_card = _Packed()
+        self._result_card_edge = _NotPacked()
+        self._run_subtitle = _Label()
+        self._chip_parts = {}
+
+    def _set_button_enabled(self, _button, enabled):
+        self.enabled = enabled
+
+    def line(self):
+        self._check_readiness()
+        return self._plan_readiness_label.text
+
+
+def _ready_harness(**kw):
+    """A harness with nothing holding Start back."""
+    return ReadinessLineHarness(paths=["a.wav"],
+                                output_dir=str(Path("/work/out")), **kw)
+
+
+class TestTheLineSaysWhyStartIsDisabled(unittest.TestCase):
+    """Start is disabled for a beam size of 0, a batch size of -1, a missing
+    engine and more. Whichever it is, the line beside the button names it —
+    a model already downloaded is not a reason a run can begin."""
+
+    def test_a_beam_size_of_zero_is_named(self):
+        h = _ready_harness()
+        h.beam_size_var.set("0")
+        self.assertEqual(h.line(), "Beam size must be >= 1")
+        self.assertIs(h.enabled, False)
+
+    def test_a_beam_size_that_is_not_a_number_is_named(self):
+        h = _ready_harness()
+        h.beam_size_var.set("five")
+        self.assertEqual(h.line(), "Beam size must be an integer")
+
+    def test_a_negative_batch_size_is_named(self):
+        h = _ready_harness()
+        h.batch_size_var.set("-1")
+        self.assertEqual(h.line(), "Batch size must be >= 0")
+
+    def test_a_missing_engine_is_named(self):
+        h = _ready_harness()
+        h._no_engine_installed = True
+        self.assertIn("No transcription engine installed", h.line())
+
+    def test_an_empty_queue_is_named(self):
+        h = ReadinessLineHarness(output_dir=str(Path("/work/out")))
+        self.assertEqual(h.line(), "No audio files added")
+
+    def test_every_problem_is_named_at_once(self):
+        h = _ready_harness()
+        h.beam_size_var.set("0")
+        h.batch_size_var.set("-1")
+        line = h.line()
+        self.assertIn("Beam size must be >= 1", line)
+        self.assertIn("Batch size must be >= 0", line)
+
+    def test_correcting_it_gives_the_model_line_back(self):
+        h = _ready_harness()
+        h.beam_size_var.set("0")
+        h.line()
+        h.beam_size_var.set("5")
+        self.assertEqual(h.line(),
+                         "The Hebrew model is ready on this computer.")
+        self.assertIs(h.enabled, True)
+
+    def test_only_a_run_that_could_start_reads_as_ready(self):
+        h = _ready_harness()
+        self.assertEqual(h._plan_readiness_label.foreground, "")
+        h.line()
+        self.assertEqual(h._plan_readiness_label.foreground,
+                         h.CLR_SUCCESS_FG)
+        h.beam_size_var.set("0")
+        h.line()
+        self.assertNotEqual(h._plan_readiness_label.foreground,
+                            h.CLR_SUCCESS_FG)
+
+
+class TestTheHeldControlsAreNotDescribedAway(unittest.TestCase):
+    """A run and a dictation each hold Start down, and the check returns
+    before it can undo them. The card is refreshed inside that check, so it
+    is skipped in the same breath."""
+
+    def test_a_running_batch_leaves_the_card_alone(self):
+        h = _ready_harness()
+        h.line()
+        h._run_locked = True
+        h.beam_size_var.set("0")
+        h._check_readiness()
+        self.assertEqual(h._plan_readiness_label.text,
+                         "The Hebrew model is ready on this computer.")
+        self.assertIs(h.enabled, True)
+
+    def test_a_live_dictation_leaves_the_card_alone(self):
+        h = _ready_harness()
+        h.line()
+        h._recording_locked = True
+        h.beam_size_var.set("0")
+        h._check_readiness()
+        self.assertEqual(h._plan_readiness_label.text,
+                         "The Hebrew model is ready on this computer.")
+        self.assertIs(h.enabled, True)
+
+
 if __name__ == "__main__":
     unittest.main()

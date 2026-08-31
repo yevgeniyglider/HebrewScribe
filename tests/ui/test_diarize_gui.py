@@ -114,6 +114,9 @@ class _FakeLabel:
 
 
 _ReadinessHarness._check_readiness = TranscriberApp._check_readiness
+# The check states the same answer on the plan card; the harness has no
+# card, and the method returns on the widget it cannot find.
+_ReadinessHarness._refresh_plan_card = TranscriberApp._refresh_plan_card
 _ReadinessHarness._run_active = TranscriberApp._run_active
 _ReadinessHarness._recording_active = TranscriberApp._recording_active
 

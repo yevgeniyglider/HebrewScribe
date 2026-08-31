@@ -105,6 +105,9 @@ class _ReleaseHarness:
 _ReleaseHarness.set_controls_running = TranscriberApp.set_controls_running
 _ReleaseHarness._set_run_locked = TranscriberApp._set_run_locked
 _ReleaseHarness._check_readiness = TranscriberApp._check_readiness
+# The check states the same answer on the plan card; the harness has no
+# card, and the method returns on the widget it cannot find.
+_ReleaseHarness._refresh_plan_card = TranscriberApp._refresh_plan_card
 _ReleaseHarness._run_active = TranscriberApp._run_active
 _ReleaseHarness._recording_active = TranscriberApp._recording_active
 
