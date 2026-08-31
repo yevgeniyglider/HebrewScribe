@@ -21,7 +21,8 @@ from hebrewscribe.core.utils import (
     format_hms, get_log_dir, setup_logging,
 )
 from hebrewscribe.ui.format import (
-    LANGUAGE_DISPLAY, SYSTEM_FONT, _open_path, bidi_name, reveal_path,
+    LANGUAGE_DISPLAY, SYSTEM_FONT, _open_path, bidi_name, file_kind,
+    reveal_path,
 )
 from hebrewscribe.core.events import EVENT_KINDS
 from hebrewscribe.core.outputs import write_atomic
@@ -90,7 +91,9 @@ logger = logging.getLogger(APP_TITLE)
 # stretch column: it takes whatever the panel has left over, and the rest
 # form a fixed budget.
 QUEUE_COLUMNS = {
-    "#0": (232, 120),
+    # File's minimum covers the row's picture — grip, file-type mark and the
+    # gaps around them — and still leaves a name worth reading beside it.
+    "#0": (232, 150),
     "length": (80, 60),
     "status": (120, 100),
     "transcript": (80, 70),
@@ -142,6 +145,17 @@ QUEUE_OVERFLOW_SLACK_PX = 8
 # it the press is a click, which is what selects a row and what opens a
 # finished file's transcripts.
 DRAG_THRESHOLD_PX = 5
+
+# The clear space either side of a queue row's file-type mark, in pixels at
+# 100% DPI: it separates the mark from the drag grip on its left and from the
+# file name on its right. Tk sets the name flush against the row's image, so
+# the second gap is part of the picture rather than padding the tree applies.
+QUEUE_ICON_GAP_PX = 8
+
+# What a row's picture takes from the File column before its name starts:
+# the picture itself, the inset the tree column draws it at, and a couple of
+# pixels so an elided name never touches the column's edge.
+QUEUE_NAME_INSET_PX = 18
 
 
 def movable_span(movable: "list[bool]", index: int) -> "tuple[int, int]":
@@ -1080,7 +1094,7 @@ class TranscriberApp(tk.Tk):
             highlightbackground=C.CHIP_UNDERLINE, highlightthickness=1,
             anchor="w", padx=self._s(10), pady=self._s(3))
         self._drag_line = tk.Frame(self.file_tree, background=C.ACCENT)
-        self._build_grip_images()
+        self._build_row_images()
         self.file_tree.bind("<Button-1>", self._drag_press, add="+")
         self.file_tree.bind("<B1-Motion>", self._drag_motion, add="+")
         self.file_tree.bind("<ButtonRelease-1>", self._drag_release, add="+")
@@ -4777,31 +4791,55 @@ class TranscriberApp(tk.Tk):
         """Which rows may still change places, in queue order."""
         return [self._is_queued(p) for p in self.file_paths]
 
-    def _build_grip_images(self) -> None:
-        """The grip a movable row carries, and a blank of the same size.
+    def _build_row_images(self) -> None:
+        """The picture every queue row carries: a drag grip, then the mark for
+        the file's kind, then the gap the name begins after.
 
-        Drawn rather than loaded: a row has one image slot and this one
-        has to line up with the names beside it at every scale. Unpainted
-        pixels stay transparent, so both images take the row's own colour.
+        A Treeview cell has one image slot and Tk sets the name flush against
+        whatever is in it, so the grip, the mark and the spacing between them
+        are composed into a single picture — one per kind, and one per
+        movability, since a row that cannot move keeps the grip's width as
+        blank space and no file name shifts as the run advances.
         """
-        dot = max(1, self._s(2))
-        width, height = dot * 5, dot * 7
-        self._grip_image = tk.PhotoImage(width=width, height=height)
-        self._grip_blank = tk.PhotoImage(width=width, height=height)
-        for column in (0, dot * 3):
-            for row in (0, dot * 3, dot * 6):
-                self._grip_image.put(
-                    C.TEXT_PLACEHOLDER,
-                    to=(column, row, column + dot, row + dot))
+        gap = self._s(QUEUE_ICON_GAP_PX)
+        grip = load_icon("grip", self._dpi_scale)
+        grip_w = grip.width() if grip else self._s(10)
+        marks = {kind: load_icon(kind, self._dpi_scale)
+                 for kind in ("audio", "video")}
+        mark_w = max((m.width() for m in marks.values() if m),
+                     default=self._s(15))
+        height = max([grip.height() if grip else 0]
+                     + [m.height() for m in marks.values() if m]
+                     + [self._s(15)])
+        self._row_image_width = grip_w + gap + mark_w + gap
 
-    def _row_grip(self, path_str: str):
-        """A grip on a row that can be dragged, a spacer on one that cannot.
+        self._row_images = {}
+        for kind, mark in marks.items():
+            for movable in (False, True):
+                image = tk.PhotoImage(width=self._row_image_width,
+                                      height=height)
+                if movable and grip:
+                    self._paste_icon(image, grip, 0,
+                                     (height - grip.height()) // 2)
+                if mark:
+                    self._paste_icon(image, mark, grip_w + gap,
+                                     (height - mark.height()) // 2)
+                self._row_images[(kind, movable)] = image
 
-        The spacer is the grip's own size: without it every file name would
-        shift sideways as the run reached its row.
+    def _paste_icon(self, target, source, x: int, y: int) -> None:
+        """Draw *source* onto *target* at (x, y), keeping its soft edges.
+
+        Tkinter's own copy() has no compositing rule, and the default one
+        replaces the destination outright — which would square off every
+        anti-aliased pixel against a transparent ground.
         """
-        return (self._grip_image if self._is_queued(path_str)
-                else self._grip_blank)
+        self.tk.call(str(target), "copy", str(source), "-to", x, y,
+                     "-compositingrule", "overlay")
+
+    def _row_image(self, path_str: str):
+        """The picture for one row: its file kind, and whether it can move."""
+        return self._row_images[(file_kind(path_str),
+                                 self._is_queued(path_str))]
 
     # --- Dragging a row to reorder it -------------------------------------
 
@@ -5812,7 +5850,9 @@ class TranscriberApp(tk.Tk):
     def _elide_middle(self, name: str) -> str:
         """Middle-ellipsize a filename to fit the current File column width."""
         try:
-            width = int(self.file_tree.column("#0", "width")) - self._s(28)
+            width = (int(self.file_tree.column("#0", "width"))
+                     - self._row_image_width
+                     - self._s(QUEUE_NAME_INSET_PX))
             if width <= 40:
                 return name
             if not hasattr(self, "_tree_font"):
@@ -5856,7 +5896,7 @@ class TranscriberApp(tk.Tk):
             item_id = self.file_tree.insert(
                 "", "end",
                 text=self._tree_file_display(Path(path_str).name),
-                image=self._row_grip(path_str),
+                image=self._row_image(path_str),
                 values=self._row_cells(path_str),
                 tags=self._row_tags(path_str, idx))
             self.file_items[path_str] = item_id
@@ -5880,7 +5920,7 @@ class TranscriberApp(tk.Tk):
             self._queue.set_status(path_str, status)
         self.file_tree.item(
             item_id, values=self._row_cells(path_str),
-            image=self._row_grip(path_str),
+            image=self._row_image(path_str),
             tags=self._row_tags(path_str, self.file_tree.index(item_id),
                                 self.file_tree.item(item_id, "tags")))
 

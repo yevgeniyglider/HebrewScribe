@@ -294,6 +294,15 @@ AUDIO_EXTENSIONS = {
     ".mov", ".avi", ".wmv", ".mpg", ".m4v", ".3gp", ".flv",
 }
 
+# The subset of the above that carries a picture as well as the sound. It
+# decides one thing only: which mark a queue row shows beside its name. Both
+# kinds are accepted and transcribed the same way, and a container that is
+# audio-only in practice (.m4a, .mpga, .ogg, .opus) belongs on the audio side.
+VIDEO_EXTENSIONS = {
+    ".mp4", ".mpeg", ".mpg", ".m4v", ".mov", ".avi", ".wmv", ".webm",
+    ".mkv", ".3gp", ".flv",
+}
+
 LANGUAGE_OPTIONS = [
     "he", "en", "ru", "fr", "pl", "zh",
 ]

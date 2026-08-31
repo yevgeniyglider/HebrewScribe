@@ -12,6 +12,7 @@ from hebrewscribe.core.session import DONE, FAILED, QUEUED, RUNNING
 from hebrewscribe.ui.app import (
     DRAG_THRESHOLD_PX, drop_index, movable_span, order_after_drop,
 )
+from tests.helpers import install_row_images
 
 
 class TestWhereARowMayLand(unittest.TestCase):
@@ -265,27 +266,31 @@ class TestWhichRowsCanMove(unittest.TestCase):
         self.assertEqual(h._movable_flags(), [False, False, True])
 
 
-class TestTheGripMarksWhatCanMove(unittest.TestCase):
-    """A grip appears on a row only while it can actually be moved, and
-    every other row keeps its width so no file name shifts as a run goes."""
+class TestThePictureARowCarries(unittest.TestCase):
+    """One picture per row says two things: whether the file can be moved,
+    and what kind of file it is. A row that cannot move keeps the grip's
+    width, so no file name shifts as a run goes."""
 
     def _harness(self, statuses):
         from hebrewscribe.ui.app import TranscriberApp
         h = DragHarness(list(statuses), statuses)
-        h._row_grip = TranscriberApp._row_grip.__get__(h)
-        h._grip_image = "grip"
-        h._grip_blank = "spacer"
+        h._row_image = TranscriberApp._row_image.__get__(h)
+        install_row_images(h)
         return h
 
     def test_a_waiting_row_carries_the_grip(self):
-        h = self._harness({"a": QUEUED})
-        self.assertEqual(h._row_grip("a"), "grip")
+        h = self._harness({"talk.mp3": QUEUED})
+        self.assertEqual(h._row_image("talk.mp3"), "audio+grip")
 
     def test_no_other_status_does(self):
         for status in (RUNNING, DONE, FAILED, "cancelled"):
-            h = self._harness({"a": status})
-            self.assertEqual(h._row_grip("a"), "spacer",
+            h = self._harness({"talk.mp3": status})
+            self.assertEqual(h._row_image("talk.mp3"), "audio+spacer",
                              f"{status} offered a grip")
+
+    def test_a_video_file_is_marked_as_one(self):
+        h = self._harness({"lecture.mov": QUEUED})
+        self.assertEqual(h._row_image("lecture.mov"), "video+grip")
 
 
 if __name__ == "__main__":

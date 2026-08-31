@@ -1,4 +1,5 @@
-"""Icon loader for toolbar PNG icons.
+"""Icon loader for the app's PNG icons: the toolbar's, and the marks a
+queue row carries beside a file name.
 
 Loads pre-rendered PNG icons at the appropriate DPI scale.
 Falls back gracefully to None if icons are missing (callers

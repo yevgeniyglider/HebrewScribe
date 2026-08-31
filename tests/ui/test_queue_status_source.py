@@ -21,7 +21,7 @@ from hebrewscribe.core.session import CANCELLED, DONE, FAILED, QUEUED, RUNNING
 from hebrewscribe.ui import presenter
 from hebrewscribe.ui.app import (PAUSED, TRANSCRIPT_COLUMN,
                                  UNREADABLE, TranscriberApp)
-from tests.helpers import install_file_queue
+from tests.helpers import install_file_queue, install_row_images
 from tests.ui.test_app_reorder import MockTreeview
 
 
@@ -33,7 +33,7 @@ class StatusHarness:
     _is_movable_index = TranscriberApp._is_movable_index
     _retryable_paths = TranscriberApp._retryable_paths
     _is_queued = TranscriberApp._is_queued
-    _row_grip = TranscriberApp._row_grip
+    _row_image = TranscriberApp._row_image
     _row_cells = TranscriberApp._row_cells
     _shown_status = TranscriberApp._shown_status
     _transcript_cell = TranscriberApp._transcript_cell
@@ -48,8 +48,7 @@ class StatusHarness:
         self.file_tree = MockTreeview()
         self.file_durations = {}
         self.file_errors = {}
-        self._grip_image = "grip"
-        self._grip_blank = "spacer"
+        install_row_images(self)
         self.file_outputs = {}
         self._reading_path = None
         self._run_paused = False

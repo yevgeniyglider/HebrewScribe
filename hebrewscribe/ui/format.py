@@ -12,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from hebrewscribe.core.utils import VIDEO_EXTENSIONS
+
 logger = logging.getLogger("HebrewScribe")
 
 # Platform-native UI font family.
@@ -56,6 +58,17 @@ def bidi_name(name: str) -> str:
         if (0x41 <= o <= 0x5A) or (0x61 <= o <= 0x7A) or o >= 0xC0:
             return name  # first strong character is LTR
     return name
+
+
+def file_kind(path_str: str) -> str:
+    """Which mark a queue row shows beside a file's name: "video" or "audio".
+
+    Read off the extension, which is all the queue knows before a run opens
+    the file, and audio is the answer for anything unrecognised — the mark
+    says what the file looks like, and a sound file is the safe reading.
+    """
+    return ("video" if Path(path_str).suffix.lower() in VIDEO_EXTENSIONS
+            else "audio")
 
 
 def _open_path(path: Path) -> None:

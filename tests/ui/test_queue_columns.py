@@ -13,11 +13,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from hebrewscribe.core.session import DONE, FAILED, QUEUED, RUNNING
+from hebrewscribe.core.utils import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS
 from hebrewscribe.ui import presenter
+from hebrewscribe.ui.format import file_kind
 from hebrewscribe.ui.app import (
     QUEUE_COLUMNS, QUEUE_COLUMN_BUDGET_PX, TRANSCRIPT_COLUMN, TranscriberApp,
 )
-from tests.helpers import install_file_queue
+from tests.helpers import install_file_queue, install_row_images
 from tests.ui.test_app_reorder import MockTreeview
 
 
@@ -33,7 +35,7 @@ class ColumnHarness:
 
     _status_tag = staticmethod(TranscriberApp._status_tag)
     _is_queued = TranscriberApp._is_queued
-    _row_grip = TranscriberApp._row_grip
+    _row_image = TranscriberApp._row_image
     _row_cells = TranscriberApp._row_cells
     _shown_status = TranscriberApp._shown_status
     _transcript_cell = TranscriberApp._transcript_cell
@@ -57,8 +59,7 @@ class ColumnHarness:
         self.errors_shown = []
         self._reading_path = None
         self.file_previews = {}
-        self._grip_image = "grip"
-        self._grip_blank = "spacer"
+        install_row_images(self)
         self.refresh_file_tree()
 
     def _show_file_error(self, path_str):
@@ -109,6 +110,27 @@ class TestTheColumnSet(unittest.TestCase):
         self.assertEqual(QUEUE_COLUMNS["length"][0], 80)
         self.assertEqual(QUEUE_COLUMNS["status"][0], 120)
         self.assertEqual(QUEUE_COLUMNS["transcript"][0], 80)
+
+
+class TestTheMarkBesideAName(unittest.TestCase):
+    """Every row shows what kind of file it holds, read off the extension."""
+
+    def test_a_video_container_is_marked_as_video(self):
+        for name in ("board_meeting.mp4", "lecture.MOV", "clip.webm",
+                     "tape.avi", "reel.mkv"):
+            self.assertEqual(file_kind(name), "video", name)
+
+    def test_a_sound_file_is_marked_as_audio(self):
+        for name in ("voice_memo.wav", "interview_2026.m4a", "talk.mp3",
+                     "podcast.ogg", "note.opus"):
+            self.assertEqual(file_kind(name), "audio", name)
+
+    def test_an_unfamiliar_name_is_marked_as_audio(self):
+        self.assertEqual(file_kind("recording"), "audio")
+
+    def test_every_video_extension_is_one_the_queue_accepts(self):
+        self.assertTrue(VIDEO_EXTENSIONS <= AUDIO_EXTENSIONS,
+                        "the queue cannot mark a file it will not take")
 
 
 class TestARowIsDrawnFromItsOwnState(unittest.TestCase):

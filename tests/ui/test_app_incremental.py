@@ -14,7 +14,7 @@ import pytest
 
 # Reuse the MockTreeview from reorder tests
 from tests.ui.test_app_reorder import MockTreeview
-from tests.helpers import install_file_queue
+from tests.helpers import install_file_queue, install_row_images
 
 
 # ---------------------------------------------------------------------------
@@ -929,9 +929,8 @@ _FileStartedHost._row_tags = TranscriberApp._row_tags
 _FileStartedHost._row_cells = TranscriberApp._row_cells
 _FileStartedHost._shown_status = TranscriberApp._shown_status
 _FileStartedHost._is_queued = TranscriberApp._is_queued
-_FileStartedHost._row_grip = TranscriberApp._row_grip
-_FileStartedHost._grip_image = "grip"
-_FileStartedHost._grip_blank = "spacer"
+_FileStartedHost._row_image = TranscriberApp._row_image
+install_row_images(_FileStartedHost)
 _FileStartedHost._transcript_cell = TranscriberApp._transcript_cell
 _FileStartedHost._status_tag = staticmethod(TranscriberApp._status_tag)
 _FileStartedHost._paused_now = TranscriberApp._paused_now

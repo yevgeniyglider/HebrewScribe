@@ -96,6 +96,19 @@ def install_file_queue(host, paths=(), statuses=None):
     return q
 
 
+def install_row_images(host):
+    """Stand in for the pictures a queue row carries, named by what they are.
+
+    The real ones are composed from PNGs by ``_build_row_images``, which needs
+    a display; a harness only has to tell them apart, so each is the string
+    "<kind>+grip" or "<kind>+spacer".
+    """
+    host._row_images = {
+        (kind, movable): f"{kind}+{'grip' if movable else 'spacer'}"
+        for kind in ("audio", "video") for movable in (False, True)}
+    return host._row_images
+
+
 def as_result(payload):
     """Build a TranscriptionResult from a legacy result mapping.
 
