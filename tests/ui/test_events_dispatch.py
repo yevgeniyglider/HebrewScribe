@@ -94,6 +94,16 @@ class TestEveryWayARunEndsReturnsTheWindow(unittest.TestCase):
             self.assertIn("set_controls_running", _branch_calls(kind))
 
 
+class TestStoppingDictationRestoresThePanel(unittest.TestCase):
+    """Dictation replaces the plan card, and Start lives inside it. The
+    branch that ends a dictation session is the one that has to hand the
+    card back."""
+
+    def test_the_plan_comes_back_when_recording_stops(self):
+        self.assertIn("_show_plan_card", _branch_calls("rec_stopped"),
+                      "dictation ends with no Start button on screen")
+
+
 class TestDispatcherCoversTheRegistry(unittest.TestCase):
 
     def test_every_registered_kind_has_a_branch(self):

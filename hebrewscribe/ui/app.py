@@ -458,6 +458,11 @@ class TranscriberApp(tk.Tk):
         # The file the text panel is showing, when it is showing one file's
         # finished transcript rather than the run's live stream.
         self._reading_path: Optional[str] = None
+        # What the last run produced, in the words above the panel. Kept so
+        # the line can be put back: dictation writes its own line there, and
+        # the result card it covers is still the panel's lead when the
+        # dictation pane is done with.
+        self._outcome_subtitle: str = ""
         # Whether the run is holding. The row of the file in hand reads it,
         # so it lives beside the other display-only states rather than in
         # the queue, which goes on holding that file as running.
@@ -3399,8 +3404,9 @@ class TranscriberApp(tk.Tk):
         counts = self._count_by_status()
         covered = (counts[DONE] + counts[FAILED] + counts[CANCELLED]
                    + counts[RUNNING] + not_started)
-        self._run_subtitle.configure(
-            text=presenter.outcome_subtitle(done, max(covered, done)))
+        self._outcome_subtitle = presenter.outcome_subtitle(
+            done, max(covered, done))
+        self._run_subtitle.configure(text=self._outcome_subtitle)
         self._refresh_queue_subtitle()
         self._keep_a_transcript_on_screen()
 
@@ -3504,10 +3510,13 @@ class TranscriberApp(tk.Tk):
         """Put the plan card back and state what a Start would take on.
 
         The card is on screen whenever Start can be pressed, so a returning
-        user reads the plan beside the button.
+        user reads the plan beside the button. It goes above the dictation
+        pane where that is still open, so the plan leads the panel and the
+        dictated text keeps the rest of it.
         """
         if not self._plan_card.winfo_manager():
-            self._plan_card.pack(fill="x", **self._pane_position(None))
+            self._plan_card.pack(fill="x",
+                                 **self._pane_position(self._recording_panel))
         self._refresh_plan_card()
 
     def _refresh_plan_card(self) -> None:
@@ -3535,9 +3544,13 @@ class TranscriberApp(tk.Tk):
             foreground=self.CLR_SUCCESS_FG
             if not blocking and self._model_is_ready() else C.TEXT_SECONDARY)
         # The line describes what the pane leads with. While the result card
-        # is up that is the run just finished, not the next one.
-        if not self._result_card_edge.winfo_manager():
-            self._run_subtitle.configure(text=self._plan_subtitle())
+        # is up that is the run just finished, not the next one — and
+        # dictation writes its own line over both, so the run's line is put
+        # back rather than merely left alone.
+        self._run_subtitle.configure(
+            text=self._outcome_subtitle
+            if self._result_card_edge.winfo_manager()
+            else self._plan_subtitle())
 
     def _init_panel_ratio_once(self, _event=None) -> None:
         """One-shot: set the 60/40 split as soon as the paned window has
@@ -7228,6 +7241,11 @@ class TranscriberApp(tk.Tk):
             # so the next Record builds a fresh recorder.
             self._recorder = None
             self._set_recording_locked(False)
+            # Start is a control inside the plan card, and dictation took
+            # that card off the panel. It comes back above the dictation
+            # pane, which stays: the text is only in that pane, and nothing
+            # else on screen would offer it to copy or save.
+            self._show_plan_card()
             # Every non-error status is stale once recording has stopped —
             # including "● Transcribing…" from a segment still in flight at
             # Stop, which would otherwise stay on screen over an idle app. An

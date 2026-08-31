@@ -1258,7 +1258,11 @@ class TestStopKeepsTheSentenceStillArriving(unittest.TestCase):
             def _set_recording_locked(self, locked):
                 pass
 
+            def _show_plan_card(self):
+                self.plan_shown += 1
+
         app = _App()
+        app.plan_shown = 0
         app._recorder = object()
         app._rec_status_var = _FakeVar(status_text)
         app._rec_status_label = _FakeLabel(foreground)
@@ -1290,6 +1294,26 @@ class TestStopKeepsTheSentenceStillArriving(unittest.TestCase):
         app = self._app("Still finishing the last sentence.", "#333333")
         app._handle_event("rec_stopped", {"finished": False})
         self.assertIsNone(app._recorder)
+
+
+class TestStoppingDictationGivesTheStartButtonBack(unittest.TestCase):
+    """Dictation takes the plan card off the panel, and Start is a control
+    inside that card. Stopping has to put the card back, or the only way to
+    start a queued batch is a keyboard shortcut or a trip to Settings."""
+
+    def test_the_plan_comes_back_when_recording_stops(self):
+        app = TestStopKeepsTheSentenceStillArriving._app("● Transcribing…",
+                                                         "#333333")
+        app._handle_event("rec_stopped", {"finished": True})
+        self.assertEqual(app.plan_shown, 1)
+
+    def test_it_comes_back_after_a_recording_that_failed(self):
+        # A recorder that never reached the microphone reports the error and
+        # then reports the session over; the panel is handed back either way.
+        app = TestStopKeepsTheSentenceStillArriving._app(
+            "Error: no microphone", "#ff0000")
+        app._handle_event("rec_stopped", {})
+        self.assertEqual(app.plan_shown, 1)
 
 
 class TestATranscriptKeepsItsPermissions(_TempDirCase):

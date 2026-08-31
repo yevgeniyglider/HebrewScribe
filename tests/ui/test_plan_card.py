@@ -293,6 +293,7 @@ class ReadinessLineHarness(PlanHarness):
         self._plan_card = _Packed()
         self._result_card_edge = _NotPacked()
         self._run_subtitle = _Label()
+        self._outcome_subtitle = ""
         self._chip_parts = {}
 
     def _set_button_enabled(self, _button, enabled):
@@ -366,6 +367,26 @@ class TestTheLineSaysWhyStartIsDisabled(unittest.TestCase):
         h.line()
         self.assertNotEqual(h._plan_readiness_label.foreground,
                             h.CLR_SUCCESS_FG)
+
+
+class TestTheLineAboveThePanel(unittest.TestCase):
+    """The line names what the panel leads with. Dictation writes its own
+    line there, so the run's line has to be put back when the dictation
+    pane is done with — not merely left alone."""
+
+    def test_the_plan_names_what_a_start_would_take_on(self):
+        h = _ready_harness()
+        h._outcome_subtitle = "1 file of 1 transcribed"
+        h._check_readiness()
+        self.assertEqual(h._run_subtitle.text, h._plan_subtitle())
+
+    def test_a_finished_run_keeps_its_own_line(self):
+        h = _ready_harness()
+        h._outcome_subtitle = "1 file of 1 transcribed"
+        h._result_card_edge = _Packed()
+        h._run_subtitle.configure(text="Live speech-to-text")
+        h._check_readiness()
+        self.assertEqual(h._run_subtitle.text, "1 file of 1 transcribed")
 
 
 class TestTheHeldControlsAreNotDescribedAway(unittest.TestCase):
