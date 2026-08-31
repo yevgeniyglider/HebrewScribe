@@ -6972,6 +6972,13 @@ class TranscriberApp(tk.Tk):
             self._ensure_determinate_progress()
             path_str = payload["path"]
             self._current_file_path = path_str
+            # This attempt writes the file's transcript from the start, so
+            # whatever an earlier one left behind goes with it — the row
+            # would otherwise open one attempt after the other, and copy
+            # both. Cleared here, where an attempt is known to have begun:
+            # every other file keeps the text it produced.
+            self.file_previews.pop(path_str, None)
+            self.file_speakers.pop(path_str, None)
             self._file_wall_starts[path_str] = time.time()
             self._file_paused_starts[path_str] = self._paused_now()
             self.set_tree_row(path_str, status=RUNNING)

@@ -877,6 +877,8 @@ class _FileStartedHost:
             self.file_status[path] = "queued"
         self.file_durations = {}
         self.file_outputs = {}
+        self.file_previews = {}
+        self.file_speakers = {}
         self._file_wall_starts = {}
         self._file_paused_starts = {}
         self._run_started_paths = set()
@@ -961,3 +963,34 @@ class TestFileStartedHandsTheClaimBack:
         assert host.status_when_released == ["running"], (
             "the claim was let go while the row still read Queued, leaving "
             "the file free to be handed out twice")
+
+
+class TestARetryStartsTheFilesTranscriptAgain:
+    """A file cancelled or failed part way through keeps the text it
+    produced, so its row can still be opened. The next attempt on that file
+    writes the transcript from the start, and the row must open that
+    attempt alone — not one attempt after the other."""
+
+    def test_the_previous_attempts_text_goes(self):
+        host = _FileStartedHost()
+        host.file_previews["a.mp3"] = [("half a sentence\n", "ltr")]
+        host._queue.next_file()
+        _drain_file_started(host)
+        assert "a.mp3" not in host.file_previews
+
+    def test_the_previous_attempts_speakers_go_with_it(self):
+        host = _FileStartedHost()
+        host.file_speakers["a.mp3"] = {"Speaker 1", "Speaker 2"}
+        host._queue.next_file()
+        _drain_file_started(host)
+        assert "a.mp3" not in host.file_speakers
+
+    def test_every_other_file_keeps_its_transcript(self):
+        host = _FileStartedHost()
+        host.file_previews["a.mp3"] = [("half a sentence\n", "ltr")]
+        host.file_previews["b.mp3"] = [("a finished file\n", "ltr")]
+        host.file_speakers["b.mp3"] = {"Speaker 1"}
+        host._queue.next_file()
+        _drain_file_started(host)
+        assert host.file_previews["b.mp3"] == [("a finished file\n", "ltr")]
+        assert host.file_speakers["b.mp3"] == {"Speaker 1"}
