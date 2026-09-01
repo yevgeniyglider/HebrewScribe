@@ -289,8 +289,8 @@ class TestTheFormatsChip(unittest.TestCase):
 
 
 class TestTheSaveToChip(unittest.TestCase):
-    """The chip is the way to the output folder: it picks one, and it is
-    where the folder is opened now the action bar is gone."""
+    """The chip is the way to the output folder: it picks the folder,
+    and it opens it."""
 
     def test_with_no_folder_it_only_offers_to_choose_one(self):
         h = ChipHarness(output_dir="")

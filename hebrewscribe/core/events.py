@@ -51,8 +51,8 @@ REQUIRED_KEYS: Dict[str, FrozenSet[str]] = {
     CURRENT_PROGRESS: frozenset({"path", "phase", "percent",
                                  "elapsed", "speed", "eta"}),
     # No "n of N": which file this is, and how many the run covers, are read
-    # off the queue by whoever renders them. The worker fixed both when the
-    # file began, which left them wrong the moment the queue changed.
+    # off the queue by whoever renders them. Fixing them at file start
+    # would leave them wrong the moment the queue changed.
     FILE_STARTED: frozenset({"path", "name", "duration", "phase"}),
     FILE_FINISHED: frozenset({"path", "language", "audio_seconds"}),
     FILE_FAILED: frozenset({"path", "status"}),

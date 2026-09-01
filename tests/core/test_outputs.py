@@ -728,7 +728,7 @@ class TestTheUserIsToldWhereTheFileWent(unittest.TestCase):
     """A file written under a different name says so where it can be read.
 
     The terminal command prints a log line only at warning level, so a
-    collision rename posted without one renamed the file in silence.
+    collision rename posted without one would rename the file in silence.
     """
 
     def _events(self):

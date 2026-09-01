@@ -4,7 +4,7 @@ A removed control has to be gone from the source, not merely unpacked: an
 attribute nobody sets is still read by whatever kept a reference to it, and
 the window cannot build twice under a headless stub. So these read the
 module the way a reviewer would — every ``self.<name>`` it mentions — and
-name what must no longer appear.
+name what must not appear.
 """
 
 import ast
@@ -26,13 +26,13 @@ def _self_attributes() -> set:
 
 
 class TestTheBottomActionBarIsGone(unittest.TestCase):
-    """Start, Pause, Stop and Cancel live in the pane that owns them, so
-    the bar that used to carry them has nothing left to hold."""
+    """Start, Pause, Stop and Cancel live in the pane that owns them;
+    the window has no bottom action bar."""
 
     def setUp(self):
         self.attrs = _self_attributes()
 
-    def test_open_output_folder_is_no_longer_a_button(self):
+    def test_open_output_folder_is_not_a_button(self):
         self.assertTrue("_open_out_btn" not in self.attrs,
                         "the per-row Show, the result card and the "
                         "\"Save to\" chip all reach the folder")
@@ -40,19 +40,19 @@ class TestTheBottomActionBarIsGone(unittest.TestCase):
     def test_the_post_run_controls_are_gone(self):
         for gone in ("_done_controls", "_retry_btn"):
             self.assertTrue(gone not in self.attrs,
-                            f"{gone} outlived the action bar")
+                            f"{gone} is still referenced in the module")
 
-    def test_nothing_shows_or_hides_them_any_more(self):
+    def test_nothing_shows_or_hides_them(self):
         for gone in ("_show_done_controls", "_hide_done_controls"):
             self.assertFalse(hasattr(TranscriberApp, gone),
-                             f"{gone} outlived the action bar")
+                             f"{gone} is still referenced in the module")
 
-    def test_retrying_a_failed_file_is_still_offered(self):
+    def test_retrying_a_failed_file_is_offered(self):
         """The amber strip names the file and offers the retry beside it."""
         self.assertIn("_retry_link", self.attrs)
         self.assertTrue(hasattr(TranscriberApp, "_retry_failed"))
 
-    def test_the_folder_can_still_be_opened(self):
+    def test_the_folder_can_be_opened(self):
         self.assertTrue(hasattr(TranscriberApp, "open_output_folder"))
 
 
@@ -73,18 +73,18 @@ class TestTheTextPanelHasNoTabs(unittest.TestCase):
                      "_log_raw_btn", "_log_activity_btn",
                      "_activity_log_view", "_log_entries"):
             self.assertTrue(gone not in self.attrs,
-                            f"{gone} outlived the Log tab")
+                            f"{gone} is still referenced in the module")
 
     def test_no_method_switches_between_log_views(self):
         for gone in ("_switch_log_view", "_record_log", "_activity_insert",
                      "_activity_begin_run", "_activity_expand_all"):
             self.assertFalse(hasattr(TranscriberApp, gone),
-                             f"{gone} outlived the Log tab")
+                             f"{gone} is still referenced in the module")
 
     def test_the_transcript_panel_stays(self):
         self.assertIn("preview_text", self.attrs)
 
-    def test_a_file_that_did_not_work_still_says_why(self):
+    def test_a_file_that_did_not_work_says_why(self):
         self.assertTrue(hasattr(TranscriberApp, "_show_file_error"))
 
 
@@ -101,20 +101,21 @@ class TestTheWindowFoot(unittest.TestCase):
     def test_the_foot_names_the_app_and_its_version(self):
         self.assertIn("_version_link", self.attrs)
 
-    def test_keep_awake_is_a_setting_now(self):
-        """It moves into the dialog rather than going away."""
+    def test_keep_awake_is_a_setting(self):
+        """The dialog owns the toggle; the window keeps the variable it
+        reads."""
         self.assertIn("_keep_awake_check", self.attrs)
         self.assertIn("prevent_sleep_var", self.attrs)
 
-    def test_the_device_line_is_still_written(self):
+    def test_the_device_line_is_written(self):
         self.assertIn("device_info_var", self.attrs)
         self.assertTrue(hasattr(TranscriberApp, "_detect_device_info"))
 
 
 class TestTheToolbarIsWhatActsOnTheQueue(unittest.TestCase):
     """Add files, Add folder, Remove, Clear session — and Record at the end
-    when the setting that offers it is on. Reordering is a drag, so the four
-    arrows the toolbar used to carry are gone."""
+    when the setting that offers it is on. Reordering is a drag, so the
+    toolbar carries no move arrows."""
 
     def setUp(self):
         self.attrs = _self_attributes()
@@ -123,10 +124,10 @@ class TestTheToolbarIsWhatActsOnTheQueue(unittest.TestCase):
         for gone in ("_btn_move_top", "_btn_move_up", "_btn_move_down",
                      "_btn_move_bottom"):
             self.assertTrue(gone not in self.attrs,
-                            f"{gone} outlived the arrows")
+                            f"{gone} is still referenced in the module")
 
-    def test_what_can_move_is_still_worked_out(self):
-        """The context menu offers exactly what the arrows used to."""
+    def test_what_can_move_is_worked_out(self):
+        """The context menu offers every direction a selection can move."""
         self.assertIn("_move_capability", self.attrs)
         self.assertTrue(hasattr(TranscriberApp, "_update_move_button_state"))
 
@@ -136,14 +137,14 @@ class TestTheToolbarIsWhatActsOnTheQueue(unittest.TestCase):
             self.assertTrue(hasattr(TranscriberApp, kept),
                             f"{kept} is what Alt+arrow and the menu call")
 
-    def test_alt_and_an_arrow_still_moves_a_row(self):
-        """With the buttons gone it is the one route that is not a mouse
-        gesture, so the four accelerators have to stay bound."""
+    def test_alt_and_an_arrow_moves_a_row(self):
+        """It is the one route that is not a mouse gesture, so the four
+        accelerators must be bound."""
         source = Path(app_mod.__file__).read_text(encoding="utf-8")
         for sequence in ("<Alt-Home>", "<Alt-Up>", "<Alt-Down>",
                          "<Alt-End>"):
             self.assertIn(f'self.bind("{sequence}"', source,
-                          f"{sequence} is no longer bound")
+                          f"{sequence} is not bound")
 
 
 class _LogHarness:
@@ -201,6 +202,7 @@ class TestTheRunIsNarratedToTheLogFile(unittest.TestCase):
                          "warning")
 
 
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -210,9 +212,9 @@ class TestTheSplitIsTheUsers(unittest.TestCase):
     moves it but the user — and dictation, which puts it back."""
 
     def test_no_state_transition_reaches_the_sash(self):
-        """A run used to re-assert the split on every progress event, which
-        arrive every 120 ms: a sash the user dragged was pulled back before
-        they let go of it."""
+        """Progress events arrive every 120 ms; a state transition that
+        touched the sash would pull a dragged divider back before the
+        user lets go."""
         import inspect
         from hebrewscribe.ui.app import TranscriberApp
         source = inspect.getsource(TranscriberApp._apply_app_state)

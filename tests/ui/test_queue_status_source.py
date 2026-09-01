@@ -175,11 +175,6 @@ class TestSetTreeRowRecordsTheStatus(unittest.TestCase):
 class TestAFileThatCannotBeRead(unittest.TestCase):
     """A file the probe could not measure says so on its row.
 
-    Before this, a file with no bytes, no audio stream, or no longer at the
-    path it was added from drew exactly the row of a healthy file whose probe
-    had not landed yet — same word, same colour, same empty duration — and
-    stayed that way until a run reached it and failed.
-
     It is a display state, not an engine status: the queue still holds the
     file as Queued, because the run is what decides whether it can be
     transcribed. Only the word changes.
