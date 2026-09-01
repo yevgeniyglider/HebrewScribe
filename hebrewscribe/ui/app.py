@@ -480,6 +480,9 @@ class TranscriberApp(tk.Tk):
 
         # Batch-level ETA tracking
         self._batch_audio_done: float = 0.0    # cumulative audio seconds completed
+        # Audio seconds transcribed of the file in hand; folded into the
+        # figure above when the file finishes.
+        self._batch_audio_done_current: float = 0.0
         self._batch_wall_start: float = 0.0    # wall-clock start of batch
 
         # Session-level accumulators (across multiple runs)
@@ -6905,6 +6908,9 @@ class TranscriberApp(tk.Tk):
                 self.file_errors.pop(path_str, None)
         self._job_wall_start = time.time()
         self._batch_audio_done = 0.0
+        # A run cancelled mid-file leaves this holding that file's figure,
+        # which would inflate the next run's Details until its first event.
+        self._batch_audio_done_current = 0.0
         self._batch_wall_start = time.time()
         self._file_paused_starts.clear()
         self._current_file_pct = 0.0
@@ -7910,7 +7916,9 @@ class TranscriberApp(tk.Tk):
             file_audio = payload.get("audio_seconds", 0.0)
             if file_audio and file_audio > 0:
                 self._batch_audio_done += file_audio
-                self._batch_audio_done_current = 0.0
+            # Unconditional: a payload without audio seconds still ends
+            # the file, and its in-hand figure with it.
+            self._batch_audio_done_current = 0.0
         elif kind == "file_failed":
             path_str = payload["path"]
             self._run_files_failed += 1
@@ -7918,6 +7926,7 @@ class TranscriberApp(tk.Tk):
             # figures: the rate must price only what was produced.
             self._diarize_wall_current = 0.0
             self._transcribe_wall_current = 0.0
+            self._batch_audio_done_current = 0.0
             error_msg = payload.get("error_message", "")
             if error_msg:
                 self.file_errors[path_str] = error_msg
