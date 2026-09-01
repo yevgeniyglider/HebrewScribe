@@ -208,30 +208,24 @@ class TestDurationsInWords:
 
 
 class TestTheRunCardsProgress:
-    """The bar splits evenly when speakers are on, so a finished speaker
-    pass reads 50%."""
+    """The passes weigh evenly into the one figure until a measured
+    share says otherwise, so a finished speaker pass reads 50%."""
 
-    def test_with_speakers_off_transcription_has_the_whole_bar(self):
-        assert presenter.split_progress("transcribing", 42.0, False) == \
-            (None, 42.0)
+    def test_with_speakers_off_it_is_the_transcription(self):
         assert presenter.file_percent("transcribing", 42.0, False) == 42.0
 
-    def test_the_speaker_pass_fills_the_left_half(self):
-        assert presenter.split_progress(
-            "identifying_speakers", 60.0, True) == (60.0, 0.0)
+    def test_the_speaker_pass_is_the_figures_first_half(self):
         assert presenter.file_percent(
             "identifying_speakers", 60.0, True) == 30.0
 
-    def test_grouping_speakers_is_still_the_left_half(self):
-        assert presenter.split_progress(
-            "grouping_speakers", 95.0, True) == (95.0, 0.0)
+    def test_grouping_speakers_is_still_the_speaker_pass(self):
+        assert presenter.file_percent(
+            "grouping_speakers", 95.0, True) == 47.5
 
     def test_a_finished_speaker_pass_reads_half(self):
         assert presenter.file_percent("transcribing", 0.0, True) == 50.0
 
-    def test_transcription_fills_the_right_half(self):
-        assert presenter.split_progress("transcribing", 42.0, True) == \
-            (100.0, 42.0)
+    def test_transcription_carries_on_from_half(self):
         assert presenter.file_percent("transcribing", 42.0, True) == 71.0
 
     def test_a_measured_share_weights_the_halves(self):
@@ -252,10 +246,8 @@ class TestTheRunCardsProgress:
             "Ran for 4 minutes."]
 
     def test_a_percentage_outside_the_bar_is_clamped(self):
-        assert presenter.split_progress("transcribing", 140.0, False) == \
-            (None, 100.0)
-        assert presenter.split_progress("transcribing", -5.0, False) == \
-            (None, 0.0)
+        assert presenter.file_percent("transcribing", 140.0, False) == 100.0
+        assert presenter.file_percent("transcribing", -5.0, False) == 0.0
 
 
 class TestTheRunCardsDetails:

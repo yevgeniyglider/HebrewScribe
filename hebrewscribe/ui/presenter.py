@@ -75,22 +75,6 @@ def duration_words(seconds: Optional[float]) -> Optional[str]:
 SPEAKER_PHASES = frozenset({"identifying_speakers", "grouping_speakers"})
 
 
-def split_progress(phase: str, percent: float,
-                   speakers: bool) -> "tuple[Optional[float], float]":
-    """The run card's bar as (finding speakers, transcribing), each 0–100.
-
-    With speaker identification on the bar splits evenly, so the left half
-    is full the moment the speakers are known. With it off there is no left
-    half and transcription has the whole bar.
-    """
-    percent = clamp_percent(percent)
-    if not speakers:
-        return None, percent
-    if phase in SPEAKER_PHASES:
-        return percent, 0.0
-    return 100.0, percent
-
-
 def file_percent(phase: str, percent: float, speakers: bool,
                  speaker_share: Optional[float] = None) -> float:
     """The one figure the run card leads with, over the whole file.
@@ -100,13 +84,15 @@ def file_percent(phase: str, percent: float, speakers: bool,
     rather than letting the card refute its own clock. Without a measured
     share the passes split evenly, so a finished speaker pass reads 50%.
     """
-    left, right = split_progress(phase, percent, speakers)
-    if left is None:
-        return right
+    percent = clamp_percent(percent)
+    if not speakers:
+        return percent
     share = (speaker_share
              if speaker_share is not None and 0.0 < speaker_share < 1.0
              else 0.5)
-    return share * left + (1.0 - share) * right
+    if phase in SPEAKER_PHASES:
+        return share * percent
+    return share * 100.0 + (1.0 - share) * percent
 
 
 _FLOOR = "less than a minute"

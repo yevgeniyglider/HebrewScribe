@@ -1,8 +1,8 @@
 """The run card: one file's progress, stated once.
 
 The engine reports the speaker pass and the transcription on their own
-scales; the card turns them into the single figure it leads with, the two
-halves of its bar, and the line under them. A pause restyles the card — it
+scales; the card turns them into the single figure it leads with, the bar
+that follows it, and the line under them. A pause restyles the card — it
 never moves the figures.
 """
 
@@ -71,6 +71,9 @@ class RunCardHarness:
     _speaker_share = TranscriberApp._speaker_share
     _stored_hour_takes_s = TranscriberApp._stored_hour_takes_s
     _stored_hour_all_s = TranscriberApp._stored_hour_all_s
+    _note_phase = TranscriberApp._note_phase
+    _surface_phase = TranscriberApp._surface_phase
+    _ETA_WARMUP_TRANSCRIBE = TranscriberApp._ETA_WARMUP_TRANSCRIBE
     _CAL_HOLD_S = TranscriberApp._CAL_HOLD_S
     _batch_remaining_s = TranscriberApp._batch_remaining_s
     _overall_rate = TranscriberApp._overall_rate
@@ -84,6 +87,9 @@ class RunCardHarness:
 
     def _show_pause_or_resume(self, paused, enabled=True):
         self.pair = ("Resume" if paused else "Pause", enabled)
+
+    def _update_banner(self, state, text=""):
+        self.banner = (state, text)
 
     def set_tree_row(self, path_str, status=None):
         self.redrawn.append(path_str)
@@ -100,8 +106,9 @@ class RunCardHarness:
         self._run_paused = False
         self._run_pct_var = _Var("")
         self._run_time_left_var = _Var("")
-        self._speaker_progress = _Bar()
+        self._run_stage_var = _Var("")
         self.current_progress = _Bar()
+        self.banner = None
         self._run_card_edge = _Widget()
         self._run_pct_label = _Widget()
         self._current_file_pct = 0.0
@@ -113,6 +120,9 @@ class RunCardHarness:
         from hebrewscribe.ui.eta import EtaSmoother
         self._hour_takes_smoother = EtaSmoother()
         self._hour_all_smoother = EtaSmoother()
+        self._eta_smoother = EtaSmoother()
+        self._eta_phase_group = None
+        self._last_file_eta = None
         # No measured rates: these tests exercise the pass-scoped path.
         self._cal_rates = {}
         # What the Details sentences read.
@@ -151,18 +161,26 @@ class TestTheCardLeadsWithTheFilesPercentage(unittest.TestCase):
         self.assertEqual(h._run_pct_var.get(), "42%")
         self.assertEqual(h.current_progress["value"], 42.0)
 
-    def test_with_speakers_on_the_pass_fills_the_left_half(self):
+    def test_with_speakers_on_the_pass_is_the_figures_first_half(self):
         h = RunCardHarness(diarize=True)
         h._progress("identifying_speakers", 60.0)
         self.assertEqual(h._run_pct_var.get(), "30%")
-        self.assertEqual(h._speaker_progress["value"], 60.0)
-        self.assertEqual(h.current_progress["value"], 0.0)
+        self.assertEqual(h.current_progress["value"], 30.0)
 
     def test_with_speakers_on_transcription_starts_at_half(self):
         h = RunCardHarness(diarize=True)
         h._progress("transcribing", 0.0)
         self.assertEqual(h._run_pct_var.get(), "50%")
-        self.assertEqual(h._speaker_progress["value"], 100.0)
+        self.assertEqual(h.current_progress["value"], 50.0)
+
+    def test_the_stage_label_follows_the_run_through_its_stages(self):
+        h = RunCardHarness(diarize=True)
+        h._note_phase("identifying_speakers")
+        self.assertEqual(h._run_stage_var.get(), "Identifying speakers")
+        self.assertEqual(h.banner, ("running", "Identifying speakers"))
+        h._note_phase("transcribing")
+        self.assertEqual(h._run_stage_var.get(), "Transcribing")
+        self.assertEqual(h.banner, ("running", "Transcribing"))
 
     def test_the_card_reads_the_run_s_choice_not_the_live_one(self):
         # A user toggling the checkbox mid-run must not re-split the bar.
@@ -248,16 +266,15 @@ class TestAPauseRestylesTheCard(unittest.TestCase):
         self.assertEqual(h._run_pct_label.cget("foreground"),
                          h.CLR_RUNNING_FG)
 
-    def test_both_bars_take_the_paused_style(self):
+    def test_the_bar_takes_the_paused_style(self):
         """A bar left blue while frozen reads as work still going on."""
         h = RunCardHarness(diarize=True)
         h._show_run_paused(True)
-        for bar in (h._speaker_progress, h.current_progress):
-            self.assertEqual(bar.cget("style"),
-                             "Paused.Horizontal.TProgressbar")
+        self.assertEqual(h.current_progress.cget("style"),
+                         "Paused.Horizontal.TProgressbar")
         h._show_run_paused(False)
-        for bar in (h._speaker_progress, h.current_progress):
-            self.assertEqual(bar.cget("style"), "Horizontal.TProgressbar")
+        self.assertEqual(h.current_progress.cget("style"),
+                         "Horizontal.TProgressbar")
 
     def test_one_of_the_pair_is_shown_not_both(self):
         """The card follows the engine's report, not only the click that
@@ -522,15 +539,15 @@ class _DispatchHarness(RunCardHarness):
 
 
 class TestTheFilesBarIsDrawnOnce(unittest.TestCase):
-    """The card is the one writer on the transcription bar. A second
-    writer working from the raw per-pass figure lands after it, and the
-    bar swings between the two for the length of the pass."""
+    """The card is the one writer on the bar. A second writer working
+    from the raw per-pass figure lands after it, and the bar swings
+    between the two for the length of the pass."""
 
-    def test_the_speaker_pass_leaves_the_transcription_bar_empty(self):
+    def test_the_speaker_pass_drives_the_bar_to_the_figures_half(self):
         h = _DispatchHarness(diarize=True)
         h._report("identifying_speakers", 98.0)
-        self.assertEqual(h._asked_of(h.current_progress), [0.0])
-        self.assertEqual(h.current_progress["value"], 0.0)
+        self.assertEqual(h._asked_of(h.current_progress), [49.0])
+        self.assertEqual(h.current_progress["value"], 49.0)
 
     def test_transcription_is_asked_for_its_own_figure(self):
         h = _DispatchHarness(diarize=False)

@@ -1201,7 +1201,8 @@ class TranscriberApp(tk.Tk):
         self._run_subtitle = ttk.Label(right, text="",
                   font=self.FONT_SMALL, foreground=C.TEXT_TERTIARY)
         self._run_subtitle.pack(anchor="w", pady=(0, 8), padx=(10, 0))
-        details_frame = ttk.Frame(right, padding=(10, 0))
+        # Left inset only: the boxes' right edge is the banner's.
+        details_frame = ttk.Frame(right, padding=(10, 0, 0, 0))
         details_frame.pack(fill="both", expand=True)
 
         # --- Result card: what the run produced, once it is over ---
@@ -1414,31 +1415,16 @@ class TranscriberApp(tk.Tk):
             borderwidth=0, padx=0)
         self._run_pct_label.pack(fill="x")
 
-        # The bar: one track, or two even halves when the run is also
-        # identifying speakers — left half finding them, right transcribing.
-        self._run_bars = tk.Frame(run_inner, background=C.BG_CARD)
-        self._run_bars.pack(fill="x", pady=(_s(10), 0))
-        self._run_bars.grid_columnconfigure(0, weight=1, uniform="bar")
-        self._run_bars.grid_columnconfigure(1, weight=1, uniform="bar")
-        self._speaker_bar_column = tk.Frame(self._run_bars,
-                                            background=C.BG_CARD)
-        self._speaker_progress = ttk.Progressbar(self._speaker_bar_column,
-                                                 mode="determinate")
-        self._speaker_progress.pack(fill="x")
-        tk.Label(self._speaker_bar_column, text="Identifying speakers",
-                 font=self.FONT_SMALL, background=C.BG_CARD,
-                 foreground=C.TEXT_TERTIARY, anchor="w",
-                 borderwidth=0, padx=0).pack(fill="x", pady=(_s(3), 0))
-        self._transcribe_bar_column = tk.Frame(self._run_bars,
-                                               background=C.BG_CARD)
-        self.current_progress = ttk.Progressbar(self._transcribe_bar_column,
+        # The bar: one track, following the figure above it over the
+        # whole file. The label beneath names the stage the run is in.
+        self.current_progress = ttk.Progressbar(run_inner,
                                                 mode="determinate")
-        self.current_progress.pack(fill="x")
-        tk.Label(self._transcribe_bar_column, text="Transcribing",
+        self.current_progress.pack(fill="x", pady=(_s(10), 0))
+        self._run_stage_var = tk.StringVar(value="")
+        tk.Label(run_inner, textvariable=self._run_stage_var,
                  font=self.FONT_SMALL, background=C.BG_CARD,
                  foreground=C.TEXT_TERTIARY, anchor="w",
                  borderwidth=0, padx=0).pack(fill="x", pady=(_s(3), 0))
-        self._set_run_bar_split(False)
 
         # How long is left, and the way in to the run's own totals.
         info_row = tk.Frame(run_inner, background=C.BG_CARD)
@@ -1515,9 +1501,10 @@ class TranscriberApp(tk.Tk):
 
         # The text panel: one panel, holding the transcript.
         # Left inset matches the cards' rail, right runs to their edge,
-        # and the gap above is the cards' own 8px — one grid, one gap.
+        # the gap above is the cards' own 8px, and the box ends level
+        # with the queue's — one grid, one gap.
         self._text_panel = ttk.Frame(self._run_details_frame,
-                                     padding=(4, 0, 0, 4))
+                                     padding=(4, 0, 0, 0))
         self._text_panel.pack(fill="both", expand=True)
 
         # One bordered box holds the header, the text and the copy strip, so
@@ -5383,20 +5370,6 @@ class TranscriberApp(tk.Tk):
 
     # --- The run card: one file's progress, stated once -------------------
 
-    def _set_run_bar_split(self, speakers: bool) -> None:
-        """Give the run card one bar, or two even halves when the run is
-        also identifying speakers."""
-        if speakers:
-            self._speaker_bar_column.grid(row=0, column=0, sticky="ew",
-                                          padx=(0, self._s(3)))
-            self._transcribe_bar_column.grid(row=0, column=1, sticky="ew",
-                                             columnspan=1,
-                                             padx=(self._s(3), 0))
-        else:
-            self._speaker_bar_column.grid_remove()
-            self._transcribe_bar_column.grid(row=0, column=0, sticky="ew",
-                                             columnspan=2)
-
     def _toggle_run_details(self) -> None:
         """Open or close the run's own totals under the file's progress."""
         self._run_details_open = not self._run_details_open
@@ -5543,36 +5516,33 @@ class TranscriberApp(tk.Tk):
             if not self._ack_pending and not self._run_paused:
                 self._run_time_left_var.set(self._time_left_text())
         if self._run_active():
-            self._update_banner(
-                "running",
-                presenter.running_banner_word(self._surface_phase()))
+            word = presenter.running_banner_word(self._surface_phase())
+            self._update_banner("running", word)
+            self._run_stage_var.set(word)
             if self._current_file_path:
                 self.set_tree_row(self._current_file_path)
 
     def _render_run_progress(self, payload: dict) -> None:
         """Draw one file's progress on the run card.
 
-        The single point where the engine's per-pass percentages become the
-        one figure the card leads with. Whether the bar splits is the run's
-        own choice, fixed at Start — a checkbox toggled mid-run must not
-        redraw the pass that is already under way.
+        The single point where the engine's per-pass percentages become
+        the one figure the card leads with; the bar follows that figure.
+        How the passes weigh into it is the run's own choice, fixed at
+        Start — a checkbox toggled mid-run must not reshape the figure of
+        the pass already under way.
         """
         phase = payload.get("phase", "")
         percent = payload.get("percent", 0.0)
-        left, right = presenter.split_progress(phase, percent,
-                                               self._run_diarize)
         whole = presenter.file_percent(phase, percent, self._run_diarize,
                                        self._speaker_share())
         self._run_pct_var.set(f"{whole:.0f}%")
         self._current_file_pct = whole
         # The raw per-pass figure, for the reveal's endgame backstop.
         self._last_pass_pct = percent
-        if left is not None:
-            self._speaker_progress["value"] = left
         # The one writer on this bar. A second one working from the raw
         # per-pass figure would land after the animation started here and
         # swing the bar between the two for the length of the pass.
-        self._smooth_set_progress(self.current_progress, right)
+        self._smooth_set_progress(self.current_progress, whole)
         # While a Pause or Cancel is in flight the line carries the
         # acknowledgment; a progress event must not talk over it.
         if not self._ack_pending:
@@ -5592,10 +5562,9 @@ class TranscriberApp(tk.Tk):
         figure = self.CLR_PAUSED_FG if paused else self.CLR_RUNNING_FG
         self._run_card_edge.configure(background=rail)
         self._run_pct_label.configure(foreground=figure)
-        style = ("Paused.Horizontal.TProgressbar" if paused
-                 else "Horizontal.TProgressbar")
-        for bar in (self._speaker_progress, self.current_progress):
-            bar.configure(style=style)
+        self.current_progress.configure(
+            style="Paused.Horizontal.TProgressbar" if paused
+            else "Horizontal.TProgressbar")
         # The pair follows the engine's own report, not only the click that
         # asked for it — but a run already told to stop after this file has
         # nothing left for either button to do.
@@ -6957,15 +6926,13 @@ class TranscriberApp(tk.Tk):
         self._diarize_wall_current = 0.0
         self._hide_result_card()
         self._show_run_card()
-        self._set_run_bar_split(self._run_diarize)
         # No figure at all: nothing is being measured while the model
         # loads — "0%" under a Loading banner reads as a stall, and a
         # dash at the headline's weight reads as a broken bar. The label
         # keeps its line, so the card does not jump when the figure lands.
         self._run_pct_var.set("")
-        self._speaker_progress["value"] = 0
-        # Both bars: a rerun after a finished run would otherwise open on
-        # the previous run's full transcription bar.
+        # A rerun after a finished run would otherwise open on the
+        # previous run's full bar.
         self._cancel_progress_anim(self.current_progress)
         self.current_progress["value"] = 0
         self._show_run_paused(False)
@@ -6977,13 +6944,11 @@ class TranscriberApp(tk.Tk):
         # locked control would stay dead until restart.
         try:
             self._apply_app_state("running", idx=0, total=queued_count, filename="loading model…")
-            # Indeterminate progress during model loading — in the first
-            # lane this run will use, so the first motion the user sees
-            # points at the first stage of the work.
-            load_bar = (self._speaker_progress if self._run_diarize
-                        else self.current_progress)
-            load_bar.config(mode="indeterminate")
-            load_bar.start(20)
+            # Indeterminate progress during model loading; the stage
+            # label under the bar names what the motion is about.
+            self.current_progress.config(mode="indeterminate")
+            self.current_progress.start(20)
+            self._run_stage_var.set(presenter.running_banner_word(""))
             self.job_status_var.set("Starting…")
             self.current_file_var.set("Preparing…")
             self.current_phase_var.set("Loading model")
@@ -7593,12 +7558,12 @@ class TranscriberApp(tk.Tk):
         self._queue.release_claim(path_str)
 
     def _ensure_determinate_progress(self) -> None:
-        """Switch either card bar back to determinate if it's pulsing."""
-        for bar in (self.current_progress, self._speaker_progress):
-            if str(bar.cget("mode")) == "indeterminate":
-                self._cancel_progress_anim(bar)
-                bar.stop()
-                bar.config(mode="determinate", maximum=100, value=0)
+        """Switch the card's bar back to determinate if it's pulsing."""
+        bar = self.current_progress
+        if str(bar.cget("mode")) == "indeterminate":
+            self._cancel_progress_anim(bar)
+            bar.stop()
+            bar.config(mode="determinate", maximum=100, value=0)
 
     def _cancel_progress_anim(self, bar: ttk.Progressbar) -> None:
         """Cancel every pending animation frame scheduled for this bar."""
@@ -7733,6 +7698,7 @@ class TranscriberApp(tk.Tk):
             self._show_stats()
             self.current_progress.config(mode="indeterminate")
             self.current_progress.start(20)
+            self._run_stage_var.set("Downloading model")
             self._update_banner("running",
                                 presenter.download_banner(None, None, None))
         elif kind == "download_progress":
@@ -7760,9 +7726,9 @@ class TranscriberApp(tk.Tk):
             self.current_progress["value"] = 100
             self.current_phase_var.set("Download complete. Loading model\u2026")
             self.job_status_var.set("Loading model\u2026")
-            self._update_banner(
-                "running",
-                presenter.running_banner_word(self._surface_phase()))
+            word = presenter.running_banner_word(self._surface_phase())
+            self._update_banner("running", word)
+            self._run_stage_var.set(word)
         elif kind == "current_file":
             self.current_file_var.set(bidi_name(payload.get("name", "--")))
             phase = payload.get("phase", "")
