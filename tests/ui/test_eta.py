@@ -106,6 +106,43 @@ class TestTheCountdownAges:
         shown = s.update(5.0, 300.0)
         assert shown == 295.0
 
+    def test_aging_alone_never_rearms_a_rise(self):
+        """The rise is judged against the last published promise: a
+        frozen engine estimate over a long stretch of decay must tick
+        the clock down, never snap it back up."""
+        s = EtaSmoother(decay=True)
+        s.update(0.0, 300.0)
+        shown = 300.0
+        for i in range(1, 13):
+            now = shown_prev = shown
+            shown = s.update(i * 10.0, 300.0)
+            assert shown <= shown_prev
+        # Two minutes of the same estimate: the display has aged well
+        # below it and never once published a rise.
+        assert shown < 200.0
+
+    def test_a_genuine_slip_still_raises_the_promise(self):
+        s = EtaSmoother(decay=True)
+        s.update(0.0, 300.0)
+        s.update(10.0, 300.0)
+        # The engine reports a real slip past the rise threshold.
+        for i in range(20):
+            shown = s.update(20.0 + i, 600.0)
+        assert shown > 300.0
+
+    def test_a_fall_republishes_the_promise(self):
+        """After a published fall, the next rise is judged against the
+        new, lower promise — not the one from before the fall."""
+        s = EtaSmoother(decay=True)
+        s.update(0.0, 400.0)
+        for i in range(30):
+            s.update(1.0 + i * 0.1, 150.0)
+        assert s.displayed < 250.0
+        promise_after_fall = s.displayed
+        for i in range(30):
+            shown = s.update(10.0 + i * 0.1, promise_after_fall * 1.6)
+        assert shown > promise_after_fall
+
 
 class TestTheReset:
     def test_a_new_pass_starts_clean(self):

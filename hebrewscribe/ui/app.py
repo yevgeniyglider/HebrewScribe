@@ -430,7 +430,10 @@ class TranscriberApp(tk.Tk):
         self._last_finished_file_path: Optional[str] = None
         # The smoothed time-left figure the card displays (ui/eta.py); the
         # phase group tells it when one pass hands over to the next.
-        self._eta_smoother = EtaSmoother()
+        # decay: this one is a countdown — the published figure ages
+        # with the clock between engine estimates, so the display
+        # ticks instead of holding whatever the engine holds.
+        self._eta_smoother = EtaSmoother(decay=True)
         # The "transcribes an hour in about…" figure, held until it has
         # settled and stepped with the same hysteresis as the time left —
         # a sentence with fact grammar must not jitter like a ticker.
@@ -1034,7 +1037,11 @@ class TranscriberApp(tk.Tk):
         _column("transcript", anchor="w", stretch=False)
 
         # State colors + alternating row backgrounds
-        self.file_tree.tag_configure("queued", foreground=self.CLR_IDLE_FG)
+        # A waiting row's data is data: full ink, with the Status
+        # word carrying the state. The muted grey stays for rows a
+        # run has set aside (cancelled).
+        self.file_tree.tag_configure("queued",
+                                     foreground=C.TEXT_PRIMARY)
         # The active row's tint is the strongest in the queue: the eye
         # finds the work before it finds anything merely being read.
         self.file_tree.tag_configure("running", foreground=self.CLR_RUNNING_FG,
@@ -1053,7 +1060,7 @@ class TranscriberApp(tk.Tk):
         # showing it.
         self.file_tree.tag_configure("reading",
                                      foreground=self.CLR_SUCCESS_FG,
-                                     background=C.HIGHLIGHT_FLASH)
+                                     background=C.STATUS_READING_BG)
         self.file_tree.tag_configure("stripe", background=C.BG_STRIPE)
 
         self.file_tree.grid(row=0, column=1, sticky="nsew")
@@ -1187,10 +1194,13 @@ class TranscriberApp(tk.Tk):
         self.file_tree.bind("<Leave>", self._on_tree_leave)
 
         # === RIGHT: This run ===
-        ttk.Label(right, text="This run", font=self.FONT_SECTION).pack(anchor="w")
+        # The heading sits on the same left edge as the panels it names
+        # (the details frame's own inset), not on the column's raw edge.
+        ttk.Label(right, text="This run", font=self.FONT_SECTION).pack(
+            anchor="w", padx=(10, 0))
         self._run_subtitle = ttk.Label(right, text="",
                   font=self.FONT_SMALL, foreground=C.TEXT_TERTIARY)
-        self._run_subtitle.pack(anchor="w", pady=(0, 8))
+        self._run_subtitle.pack(anchor="w", pady=(0, 8), padx=(10, 0))
         details_frame = ttk.Frame(right, padding=(10, 0))
         details_frame.pack(fill="both", expand=True)
 
@@ -1216,9 +1226,12 @@ class TranscriberApp(tk.Tk):
             foreground=C.TEXT_PRIMARY, anchor="w", borderwidth=0, padx=0)
         self._result_headline_label.grid(row=0, column=0, sticky="w")
         self._result_detail_var = tk.StringVar(value="")
+        # Wrapped: the receipt joined this line, and a label that cannot
+        # wrap hands its tail to the button beside it.
         tk.Label(result_inner, textvariable=self._result_detail_var,
                  font=self.FONT_SMALL, background=C.BG_CARD,
                  foreground=C.TEXT_SECONDARY, anchor="w", justify="left",
+                 wraplength=_s(270),
                  borderwidth=0, padx=0).grid(row=1, column=0, sticky="w",
                                              pady=(_s(2), 0))
         self._result_show_btn = self._make_button(
@@ -1277,12 +1290,14 @@ class TranscriberApp(tk.Tk):
 
         # --- Plan card: what a Start would do, stated before it is pressed ---
         self._plan_card = tk.Frame(details_frame, background=C.BG_PRIMARY)
-        self._plan_card.pack(fill="x")
+        self._plan_card.pack(fill="x", pady=(0, _s(8)))
         plan_box = tk.Frame(self._plan_card, background=C.BG_CARD,
                             highlightbackground=C.BORDER_CARD,
                             highlightcolor=C.BORDER_CARD,
                             highlightthickness=1)
-        plan_box.pack(fill="x")
+        # The 4px offset stands in for the rail the stateful cards carry,
+        # so every box in the column shares one left edge.
+        plan_box.pack(fill="x", padx=(_s(4), 0))
         plan_inner = tk.Frame(plan_box, background=C.BG_CARD,
                               padx=_s(14), pady=_s(12))
         plan_inner.pack(fill="x")
@@ -1461,8 +1476,10 @@ class TranscriberApp(tk.Tk):
             # A paragraph break must read as one: at the wrap pitch it
             # disappeared, and the sentences ran together as a block.
             padx=0, pady=0, spacing1=self._s(7))
+        # Weight alone: bold plus a darker ink was two emphases on one
+        # numeral, and the sentences fragmented into islands.
         self._run_details_text.tag_configure(
-            "figure", font=self.FONT_LABEL_BOLD, foreground=C.TEXT_PRIMARY)
+            "figure", font=self.FONT_LABEL_BOLD)
         self._run_details_text.pack(fill="x", pady=(_s(11), 0))
         self._run_details_text.configure(state="disabled")
         # The controls that act on the run, in the card that describes it.
@@ -1478,22 +1495,29 @@ class TranscriberApp(tk.Tk):
         # Pause and Resume are one control in two states, so only the one
         # that can act is on screen. Resume takes the accent: it is what the
         # window is waiting for while a run is held.
+        # On the card the chips sit at 1.1:1 against its fill; a hairline
+        # of their own is what keeps them reading as controls.
         self.pause_button = self._make_button(
-            self._run_controls, text="Pause", command=self.pause_processing)
+            self._run_controls, text="Pause", command=self.pause_processing,
+            highlightbackground=C.BORDER_CARD)
         self.resume_button = self._make_button(
             self._run_controls, text="Resume", command=self.resume_processing,
             variant="primary")
         self.stop_button = self._make_button(
             self._run_controls, text="Stop after this file",
-            command=self.request_stop_after_current)
+            command=self.request_stop_after_current,
+            highlightbackground=C.BORDER_CARD)
         self.stop_button.pack(side="left", padx=(_s(6), 0))
         self.cancel_button = self._make_button(
             self._run_footer, text="Cancel", command=self.request_cancel_now,
-            variant="destructive")
+            variant="destructive", highlightbackground=C.BORDER_CARD)
         # NOT packed initially — shown alongside _run_controls when running
 
         # The text panel: one panel, holding the transcript.
-        self._text_panel = ttk.Frame(self._run_details_frame, padding=4)
+        # Left inset matches the cards' rail, right runs to their edge,
+        # and the gap above is the cards' own 8px — one grid, one gap.
+        self._text_panel = ttk.Frame(self._run_details_frame,
+                                     padding=(4, 0, 0, 4))
         self._text_panel.pack(fill="both", expand=True)
 
         # One bordered box holds the header, the text and the copy strip, so
@@ -1532,9 +1556,7 @@ class TranscriberApp(tk.Tk):
 
         # The panel's bottom edge, on screen once there is text to copy.
         self._copy_row = tk.Frame(preview_tab, background=C.COPY_STRIP_BG,
-                                  highlightbackground=C.BORDER_CARD,
-                                  highlightcolor=C.BORDER_CARD,
-                                  highlightthickness=1)
+                                  highlightthickness=0)
         self._copy_preview_btn = tk.Label(
             self._copy_row, text="Copy to clipboard", font=self.FONT_SMALL,
             background=C.COPY_STRIP_BG, foreground=C.ACCENT,
@@ -2243,6 +2265,13 @@ class TranscriberApp(tk.Tk):
             # dump there: near the end, the drain window narrows to the
             # time that is left.
             drain = min(drain, max(1.5, eta))
+        if getattr(self, "_last_pass_pct", 0.0) >= 93.0:
+            # The pass says it is ending, whatever the estimate says: an
+            # overstated ETA once kept the narrowing above from ever
+            # engaging, and the tail landed as a dump. The engine's last
+            # throttled report can sit several percent shy of 100, so
+            # the threshold leaves that margin.
+            drain = min(drain, 2.0)
         ticks = drain * 1000.0 / self._REVEAL_INTERVAL_MS
         self._reveal_credit += max(len(self._reveal_queue) / ticks,
                                    self._REVEAL_MIN_PER_TICK)
@@ -3635,7 +3664,11 @@ class TranscriberApp(tk.Tk):
             presenter.result_headline(done, ended_early, cancelled))
         self._result_detail_var.set(presenter.result_detail(
             rows.get("Save to", ""), rows.get("Save as", ""), not_started,
-            self._output_is_beside_audio(), done))
+            self._output_is_beside_audio(), done,
+            ran_for=presenter.duration_words(self._last_job_wall)
+            if self._last_job_wall > 0 else None,
+            audio_done=presenter.duration_words(self._batch_audio_done)
+            if self._batch_audio_done > 0 else None))
         self._result_show_btn.config(
             text=f"  {presenter.result_show_button(done)}  ")
         # A run that wrote nothing has no folder to offer: the button is
@@ -3689,12 +3722,12 @@ class TranscriberApp(tk.Tk):
                 and not self._run_active()):
             self._reading_path = path
             self.set_tree_row(path)
-        # The resting view pins to the exact bottom: the tail ramp's last
-        # see() can leave a clipped sliver of a line at the pane's edge.
+        # At rest the transcript is for reading, and reading starts at
+        # the top — on a line boundary, where the live stream's follow
+        # could have parked the view anywhere.
         try:
-            if (self._preview_has_content
-                    and self.preview_text.yview()[1] >= 0.98):
-                self.preview_text.yview_moveto(1.0)
+            if self._preview_has_content:
+                self.preview_text.yview_moveto(0.0)
         except tk.TclError:
             pass
 
@@ -3945,9 +3978,14 @@ class TranscriberApp(tk.Tk):
             y = (paned_h - self._grip_h) // 2 + self._grip_heading_offset
             # Clamp to keep pill within the paned area
             y = max(0, min(y, paned_h - self._grip_h))
+            # Centred in the visual gutter, not on the sash line: the
+            # gutter is the sash plus the two panes' unequal paddings
+            # (8 left, 12 right), so its centre sits right of the sash.
+            gutter_mid = sash_x + (self._s(8) + self._s(12)
+                                   - self._s(8)) // 2
             self._grip_canvas.place(
                 in_=self._paned,
-                x=sash_x - self._grip_w // 2,
+                x=gutter_mid - self._grip_w // 2,
                 y=y,
             )
         except Exception:
@@ -4305,39 +4343,54 @@ class TranscriberApp(tk.Tk):
             self._banner_frame.configure(background=C.BG_PRIMARY)
             self._banner_label.configure(text="", background=C.BG_PRIMARY)
             return
-        self._banner_label.configure(text=text, foreground=fg)
+        self._banner_label.configure(text=text)
         # Animate background transition
         prev_state = getattr(self, "_banner_last_state", "idle")
         self._banner_last_state = state
         if prev_state != state:
-            self._animate_banner_bg(target_bg, steps=4, interval=40)
+            self._animate_banner_bg(target_bg, fg, steps=4, interval=40)
         else:
             self._banner_frame.configure(background=target_bg)
-            self._banner_label.configure(background=target_bg)
+            self._banner_label.configure(background=target_bg,
+                                         foreground=fg)
 
-    def _animate_banner_bg(self, target_hex: str, steps: int = 4, interval: int = 40) -> None:
-        """Fade the banner background to target color over `steps` frames."""
+    def _animate_banner_bg(self, target_hex: str, target_fg: str,
+                           steps: int = 4, interval: int = 40) -> None:
+        """Fade the banner to its new colours over `steps` frames.
+
+        The ink fades in step with the ground: new-state text set
+        instantly on the old state's background bottomed out below
+        readable contrast for the length of the fade.
+        """
         try:
             current_hex = self._banner_frame.cget("background")
             cr, cg, cb = self._hex_to_rgb(current_hex)
             tr, tg, tb = self._hex_to_rgb(target_hex)
+            fr0, fg0, fb0 = self._hex_to_rgb(
+                self._banner_label.cget("foreground"))
+            fr1, fg1, fb1 = self._hex_to_rgb(target_fg)
         except (ValueError, TypeError):
             self._banner_frame.configure(background=target_hex)
-            self._banner_label.configure(background=target_hex)
+            self._banner_label.configure(background=target_hex,
+                                         foreground=target_fg)
             return
         for i in range(1, steps + 1):
             frac = i / steps
-            r = int(cr + (tr - cr) * frac)
-            g = int(cg + (tg - cg) * frac)
-            b = int(cb + (tb - cb) * frac)
-            color = f"#{r:02x}{g:02x}{b:02x}"
-            self.after(i * interval, self._set_banner_color, color)
+            bg_hex = "#%02x%02x%02x" % (int(cr + (tr - cr) * frac),
+                                        int(cg + (tg - cg) * frac),
+                                        int(cb + (tb - cb) * frac))
+            fg_hex = "#%02x%02x%02x" % (int(fr0 + (fr1 - fr0) * frac),
+                                        int(fg0 + (fg1 - fg0) * frac),
+                                        int(fb0 + (fb1 - fb0) * frac))
+            self.after(i * interval, self._set_banner_color, bg_hex, fg_hex)
 
-    def _set_banner_color(self, color: str) -> None:
-        """Apply a single color to both banner frame and label."""
+    def _set_banner_color(self, color: str, fg: str = "") -> None:
+        """Apply one frame's colours to the banner frame and label."""
         try:
             self._banner_frame.configure(background=color)
             self._banner_label.configure(background=color)
+            if fg:
+                self._banner_label.configure(foreground=fg)
         except Exception:
             pass
 
@@ -4427,7 +4480,9 @@ class TranscriberApp(tk.Tk):
                 # Pre-file phase (model load/download; file_started always has
                 # idx >= 1) \u2014 "Transcribing 0/N: loading model…" reads like a
                 # stall, so name the phase instead.
-                self.title(f"Loading model\u2026 \u2014 {APP_TITLE}")
+                # A steady state carries no ellipsis; the banner beside
+                # it never did.
+                self.title(f"Loading model \u2014 {APP_TITLE}")
                 self._taskbar.set_state(TaskbarProgress.TBPF_NORMAL)
                 # The run has begun as far as the window is concerned.
                 self._update_banner(
@@ -5426,6 +5481,19 @@ class TranscriberApp(tk.Tk):
         return ("speaker" if phase in presenter.SPEAKER_PHASES
                 else "transcribe")
 
+    def _stored_hour_takes_s(self) -> Optional[float]:
+        """The transcription pace the config remembers, or None."""
+        rate = self._cal_rates.get("transcribe")
+        return 3600.0 / rate if rate else None
+
+    def _stored_hour_all_s(self) -> Optional[float]:
+        """The whole-pipeline pace the config remembers, or None."""
+        rate_t = self._cal_rates.get("transcribe")
+        rate_d = self._cal_rates.get("diarize")
+        if not self._run_diarize or not rate_t or not rate_d:
+            return None
+        return 3600.0 * (1.0 / rate_t + 1.0 / rate_d)
+
     def _speaker_share(self) -> Optional[float]:
         """The speaker pass's measured share of a file's wall time.
 
@@ -5497,6 +5565,8 @@ class TranscriberApp(tk.Tk):
                                        self._speaker_share())
         self._run_pct_var.set(f"{whole:.0f}%")
         self._current_file_pct = whole
+        # The raw per-pass figure, for the reveal's endgame backstop.
+        self._last_pass_pct = percent
         if left is not None:
             self._speaker_progress["value"] = left
         # The one writer on this bar. A second one working from the raw
@@ -5542,13 +5612,22 @@ class TranscriberApp(tk.Tk):
         total = self._run_audio_total()
         working = self._elapsed(self._batch_wall_start)
         words = presenter.duration_words
+        # The pace sentence speaks from the config's rates until this
+        # run's own measurement takes over — a card promising the file
+        # from stored rates must not sit over "Measuring…" for a pace it
+        # already knows.
+        hour = self._hour_takes_s()
+        hour_all = self._hour_takes_all_s()
+        if hour is None:
+            hour = self._stored_hour_takes_s()
+            hour_all = self._stored_hour_all_s()
         return (
             words(done) if done > 0 else None,
             words(total) if total > 0 else None,
             words(self._batch_remaining_s()),
             words(working) if working > 0 else None,
-            words(self._hour_takes_s()),
-            words(self._hour_takes_all_s()),
+            words(hour),
+            words(hour_all),
         )
 
     def _transcribe_wall(self) -> float:
@@ -5754,7 +5833,9 @@ class TranscriberApp(tk.Tk):
             lines += presenter.speaker_pass_parts(
                 presenter.duration_words(file_audio))
         lines += presenter.run_details_parts(
-            *self._run_figures(), measuring=self._run_active())
+            *self._run_figures(),
+            measuring=(self._run_active()
+                       and self._stored_hour_takes_s() is None))
         return lines  # the figures tuple and the presenter move together
 
     def _run_details_lines(self) -> List[str]:
@@ -7217,6 +7298,9 @@ class TranscriberApp(tk.Tk):
         self._stop_pause_blink()
         self._ack_pending = "cancelling"
         self._run_time_left_var.set("Cancelling…")
+        # The title is a surface too; left alone it goes on quoting the
+        # file's progress while everything beneath it says Cancelling.
+        self.title(f"[Cancelling\u2026] \u2014 {APP_TITLE}")
         # Every surface states the request: a banner and a row still
         # reading "Identifying speakers" beside a card saying
         # "Cancelling…" is the window disagreeing with itself.
@@ -7783,8 +7867,9 @@ class TranscriberApp(tk.Tk):
             self._cancel_progress_anim(self.current_progress)
             self.current_progress["value"] = 0
             self._current_file_pct = 0.0
+            self._last_pass_pct = 0.0
             # A file in hand is being measured, so the figure is a real
-            # zero rather than the load state's dash.
+            # zero rather than the load state's blank.
             self._run_pct_var.set("0%")
             self._note_phase(payload.get("phase") or "")
             self._diarize_wall_current = 0.0

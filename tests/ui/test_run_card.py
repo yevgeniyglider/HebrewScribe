@@ -69,6 +69,8 @@ class RunCardHarness:
     _transcribe_wall = TranscriberApp._transcribe_wall
     _hour_takes_s = TranscriberApp._hour_takes_s
     _speaker_share = TranscriberApp._speaker_share
+    _stored_hour_takes_s = TranscriberApp._stored_hour_takes_s
+    _stored_hour_all_s = TranscriberApp._stored_hour_all_s
     _CAL_HOLD_S = TranscriberApp._CAL_HOLD_S
     _batch_remaining_s = TranscriberApp._batch_remaining_s
     _overall_rate = TranscriberApp._overall_rate
@@ -314,7 +316,7 @@ class TestTheDetailsSentences(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertEqual(lines[0],
                          "This run: 54 minutes of 2 hours 38 minutes "
-                         "transcribed, about 50 minutes to go.")
+                         "of audio transcribed, about 50 minutes to go.")
         self.assertEqual(lines[1], "This computer transcribes an hour of "
                                    "audio in about 30 minutes.")
 
@@ -453,6 +455,18 @@ class TestTheDetailsSentences(unittest.TestCase):
         does not grow a sentence mid-run when the figure lands."""
         self.assertEqual(RunCardHarness()._run_details_lines(),
                          ["Measuring this computer’s pace…"])
+
+    def test_stored_rates_speak_instead_of_measuring(self):
+        """A machine whose pace is on record does not claim to be
+        measuring it: the pace sentence stands from the first second,
+        and the live measurement takes over when it lands."""
+        h = RunCardHarness(diarize=True)
+        h._cal_rates = {"transcribe": 3.0, "diarize": 2.0}
+        lines = h._run_details_lines()
+        self.assertIn("With speaker identification, this computer gets "
+                      "through an hour of audio in about 49 minutes "
+                      "— 20 minutes without.", lines)
+        self.assertNotIn("Measuring this computer’s pace…", lines)
 
 
 class _DispatchHarness(RunCardHarness):

@@ -50,6 +50,10 @@ class EtaSmoother:
         self._first_sample = None
         self._smoothed = None
         self._displayed: Optional[float] = None
+        # The last level actually published, unaged. The rise test reads
+        # this rather than the decayed display: a figure lowered only by
+        # the clock must not count as evidence the run slipped.
+        self._promise: Optional[float] = None
         self._last_now: Optional[float] = None
 
     @property
@@ -83,15 +87,21 @@ class EtaSmoother:
         value = self._smoothed
         if self._displayed is None:
             self._displayed = value
+            self._promise = value
             return self._displayed
         if value >= self._displayed:
-            if value > self._displayed * (1.0 + _RISE_THRESHOLD):
+            # Judged against the promise, not the aged display: decay
+            # walking the figure down must never re-arm the rise.
+            if value > self._promise * (1.0 + _RISE_THRESHOLD):
                 self._displayed = value
+                self._promise = value
             return self._displayed
         if value < _FLOOR_SEC:
             self._displayed = value
+            self._promise = value
             return self._displayed
         boundary = (self._displayed // 60.0) * 60.0
         if value <= boundary - _FALL_MARGIN_SEC:
             self._displayed = value
+            self._promise = value
         return self._displayed

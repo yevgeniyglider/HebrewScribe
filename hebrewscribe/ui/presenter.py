@@ -112,6 +112,7 @@ def file_percent(phase: str, percent: float, speakers: bool,
 _FLOOR = "less than a minute"
 
 _NUMERAL = re.compile(r"\d+")
+_PLAIN_MINUTES = re.compile(r"\d+ minutes?")
 
 
 def _figure(text: str) -> "list[tuple[str, bool]]":
@@ -149,9 +150,17 @@ def run_details_parts(audio_done: Optional[str], audio_total: Optional[str],
     """
     lines = []
     if audio_done and audio_total:
-        line = ([("This run: ", False)] + _figure(audio_done)
-                + [(" of ", False)] + _figure(audio_total)
-                + [(" transcribed", False)])
+        line = [("This run: ", False)]
+        if (_PLAIN_MINUTES.fullmatch(audio_done)
+                and _PLAIN_MINUTES.fullmatch(audio_total)):
+            # "9 of 14 minutes", not "9 minutes of 14 minutes": one unit
+            # where both figures share it.
+            line += (_figure(audio_done.split()[0]) + [(" of ", False)]
+                     + _figure(audio_total))
+        else:
+            line += (_figure(audio_done) + [(" of ", False)]
+                     + _figure(audio_total))
+        line.append((" of audio transcribed", False))
         # The whole figure-and-tail is one unbreakable token: a wrap
         # inside it orphans "go." or severs the numeral from its unit.
         if remaining == _FLOOR:
@@ -175,7 +184,7 @@ def run_details_parts(audio_done: Optional[str], audio_total: Optional[str],
             [("With speaker identification, this computer gets through "
               "an hour of audio in about ", False)]
             + _figure(hour_takes_with_speakers)
-            + [(" — about ", False)] + _figure(hour_takes)
+            + [(" — ", False)] + _figure(hour_takes)
             + [(" without.", False)])
     elif hour_takes:
         lines.append(
@@ -493,13 +502,17 @@ def run_subtitle(idx: int, total: int, name: str) -> str:
     An RTL name embedded in this LTR line scrambles without a bidi base,
     the same as in the title and the queue.
     """
+    if total <= 1:
+        return bidi_name(name)
     return f"File {idx} of {total} · {bidi_name(name)}"
 
 
 def outcome_subtitle(done: int, total: int) -> str:
     """The same line once the run is over: what it got through."""
-    unit = "file" if total == 1 else "files"
-    return f"{done} of {total} {unit} transcribed"
+    if total == 1:
+        return ("The file was transcribed" if done
+                else "The file wasn’t transcribed")
+    return f"{done} of {total} files transcribed"
 
 
 # -- the queue's own line --------------------------------------------------
@@ -550,20 +563,24 @@ def result_headline(done: int, ended_early: bool,
     word = "Cancelled" if cancelled else "Stopped"
     if not done:
         if ended_early:
-            return f"{word} — no transcripts"
+            return word
         return "No transcripts"
     ready = f"{_transcripts(done)} ready"
     return f"{word} — {ready}" if ended_early else ready
 
 
 def result_detail(save_to: str, formats: str, not_started: int,
-                  beside_the_audio: bool, done: int) -> str:
+                  beside_the_audio: bool, done: int,
+                  ran_for: Optional[str] = None,
+                  audio_done: Optional[str] = None) -> str:
     """The line under it: where the transcripts went, and what is left.
 
     Composed from what the run actually produced — a run that wrote nothing
     must not claim a save. *save_to* is a folder's own name whenever the
     run did not write beside the audio, so it is quoted rather than read as
-    part of the sentence.
+    part of the sentence. *ran_for* and *audio_done* close the card with
+    the run's receipt — this line is the one place the outcome is read,
+    so the wall time belongs here.
     """
     left = ""
     if not_started > 0:
@@ -571,16 +588,17 @@ def result_detail(save_to: str, formats: str, not_started: int,
                          else (f"{not_started} files were", "them"))
         left = (f"{counted} not started. Start again to carry on with "
                 f"{rest}.")
-    if not done:
-        if left:
-            return left
-        where = ("next to the audio" if beside_the_audio
-                 else f"to “{save_to}”")
-        return f"Nothing was written {where}."
     where = ("next to the audio" if beside_the_audio
              else f"to “{save_to}”")
+    if not done:
+        receipt = f" Ran for {ran_for}." if ran_for else ""
+        if left:
+            return f"{left}{receipt}"
+        return f"Nothing was written {where}.{receipt}"
+    receipt = (f" {audio_done} of audio in {ran_for}."
+               if ran_for and audio_done else "")
     saved = f"Saved {where} as {formats}."
-    return f"{saved} {left}" if left else saved
+    return f"{saved} {left}{receipt}" if left else f"{saved}{receipt}"
 
 
 def result_show_button(done: int) -> str:

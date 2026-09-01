@@ -66,7 +66,8 @@ class Colors:
     ACCENT = "#2a5cdb"
     ACCENT_HOVER = "#4a7aef"
     ACCENT_PRESS = "#1a44b0"
-    CHIP_UNDERLINE = "#9db4ea"     # underline bar beneath sentence chips
+    # 3:1 on the card: an affordance boundary, not a decoration.
+    CHIP_UNDERLINE = "#6f8ed0"     # underline bar beneath sentence chips
 
     # --- Button styles ---
     BTN_SECONDARY_BG = "#e8e8e8"
@@ -81,13 +82,18 @@ class Colors:
     BTN_PRIMARY_DISABLED_BG = "#dfe5ee"
     BTN_PRIMARY_DISABLED_FG = "#a0a0a0"
 
-    BTN_DESTRUCTIVE_FG = "#dc2626"
+    # 5.3:1 on the chip face; the lighter red sat below AA for the
+    # one control whose label must always be readable.
+    BTN_DESTRUCTIVE_FG = "#b91c1c"
     BTN_DESTRUCTIVE_HOVER = "#fee2e2"
     BTN_DESTRUCTIVE_PRESS = "#fecaca"
 
     # --- Semantic status ---
     STATUS_IDLE_BG = "#e8ecf0"     # refined from #f0f0f0 for better contrast
     STATUS_IDLE_FG = "#666666"
+    # The tint of a finished row whose transcript the pane is
+    # showing: the green family, the same state Done speaks in.
+    STATUS_READING_BG = "#e9f5ee"
 
     STATUS_RUNNING_BG = "#d6e2f9"
     STATUS_RUNNING_FG = "#1a3a7a"
@@ -99,7 +105,7 @@ class Colors:
     STATUS_PAUSED_RAIL = "#d9a441"    # the run card's edge while paused
     STATUS_PAUSED_BAR = "#c8a253"     # the run card's bars while paused
     STATUS_STOPPED_RAIL = "#b9c2d0"   # result card edge of a run the user ended
-    COPY_STRIP_BG = "#fcfcfd"      # the text panel's bottom edge
+    COPY_STRIP_BG = "#f0f2f5"      # the text panel's bottom edge
 
     STATUS_SUCCESS_BG = "#dcfce7"
     STATUS_SUCCESS_FG = "#166534"
@@ -133,7 +139,7 @@ class Colors:
     SCROLLBAR_BG = "#e8e8e8"
     # The channel a progress fill runs in. Its own colour: sharing the
     # button face's gray made every trough read as a control.
-    PROGRESS_TROUGH = "#e3e7ef"
+    PROGRESS_TROUGH = "#d7dde9"
     SCROLLBAR_THUMB = "#8a8a8a"    # solid thumb (3:1 on the window ground)
     SCROLLBAR_TROUGH = "#f5f5f5"
     SCROLLBAR_ACTIVE = "#6e6e6e"

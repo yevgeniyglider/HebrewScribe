@@ -263,7 +263,8 @@ class TestTheRunCardsDetails:
         assert presenter.run_details("54 minutes", "2 hours 38 minutes",
                                      "50 minutes", "27 minutes",
                                      "30 minutes") == [
-            "This run: 54 minutes of 2 hours 38 minutes transcribed, about "
+            "This run: 54 minutes of 2 hours 38 minutes of audio "
+            "transcribed, about "
             "50 minutes to go.",
             "Running for 27 minutes.",
             "This computer transcribes an hour of audio in about "
@@ -273,7 +274,8 @@ class TestTheRunCardsDetails:
     def test_a_figure_it_cannot_state_yet_drops_its_sentence(self):
         assert presenter.run_details("54 minutes", "2 hours 38 minutes",
                                      None, "27 minutes", None) == [
-            "This run: 54 minutes of 2 hours 38 minutes transcribed.",
+            "This run: 54 minutes of 2 hours 38 minutes of audio "
+            "transcribed.",
             "Running for 27 minutes.",
         ]
 
@@ -282,7 +284,7 @@ class TestTheRunCardsDetails:
         stands on its own."""
         assert presenter.run_details("13 minutes", "14 minutes",
                                      "less than a minute", None, None) == [
-            "This run: 13 minutes of 14 minutes transcribed, "
+            "This run: 13 of 14 minutes of audio transcribed, "
             "less than a minute to go.",
         ]
 
@@ -296,7 +298,7 @@ class TestTheRunCardsDetails:
         assert presenter.run_details(None, None, None, None, "22 minutes",
                                      "45 minutes") == [
             "With speaker identification, this computer gets through an "
-            "hour of audio in about 45 minutes — about 22 minutes without.",
+            "hour of audio in about 45 minutes — 22 minutes without.",
         ]
 
     def test_the_speaker_pass_states_what_it_knows(self):
@@ -333,8 +335,8 @@ class TestTheDetailsSentencesCarryTheirFigures:
         assert [text for text, figure in first if figure] == [
             "54", "2", "38", "50"]
         assert "".join(t for t, _f in first) == (
-            "This run: 54 minutes of 2 hours 38 minutes transcribed, "
-            "about 50 minutes to go.")
+            "This run: 54 minutes of 2 hours 38 minutes of audio "
+            "transcribed, about 50 minutes to go.")
 
     def test_the_two_forms_never_drift(self):
         assert ["".join(t for t, _f in line)
@@ -471,7 +473,10 @@ class TestWhatEachPaneCallsItself:
         assert presenter.outcome_subtitle(4, 5) == "4 of 5 files transcribed"
         assert presenter.outcome_subtitle(1, 5) == "1 of 5 files transcribed"
         assert presenter.outcome_subtitle(0, 3) == "0 of 3 files transcribed"
-        assert presenter.outcome_subtitle(0, 1) == "0 of 1 file transcribed"
+        # A single-file run speaks of the file, not of "0 of 1".
+        assert presenter.outcome_subtitle(0, 1) == (
+            "The file wasn’t transcribed")
+        assert presenter.outcome_subtitle(1, 1) == "The file was transcribed"
 
     def test_the_plan_counts_only_what_a_press_would_run(self):
         assert presenter.plan_subtitle(2, "1:10:52", waiting=True) == (
@@ -530,11 +535,27 @@ class TestTheResultCard:
         assert presenter.result_headline(1, True, cancelled=True) == \
             "Cancelled — 1 transcript ready"
 
+    def test_the_detail_line_carries_the_receipt(self):
+        """The run's closing figures land where the outcome is read: a
+        cancelled run says how long it ran, a finished one what it did
+        in how long."""
+        assert presenter.result_detail(
+            "out13", "Text", 0, False, 0, ran_for="1 minute") == (
+            "Nothing was written to “out13”. Ran for 1 minute.")
+        assert presenter.result_detail(
+            "out12", "Text and Subtitles", 0, False, 1,
+            ran_for="11 minutes", audio_done="14 minutes") == (
+            "Saved to “out12” as Text and Subtitles. "
+            "14 minutes of audio in 11 minutes.")
+
     def test_a_run_that_produced_nothing(self):
         assert presenter.result_headline(0, False) == "No transcripts"
-        assert presenter.result_headline(0, True) == "Stopped — no transcripts"
+        # The ending's word alone: the detail line beneath carries the
+        # absence with the folder's name, and saying it twice stacked
+        # two negations.
+        assert presenter.result_headline(0, True) == "Stopped"
         assert presenter.result_headline(0, True, cancelled=True) == \
-            "Cancelled — no transcripts"
+            "Cancelled"
 
     def test_the_detail_says_where_they_went(self):
         assert presenter.result_detail("Next to the audio",
