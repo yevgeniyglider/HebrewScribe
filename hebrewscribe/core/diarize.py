@@ -90,9 +90,14 @@ _DOWNLOAD_REPO_LABEL = "diarization/community-1"
 _PROGRESS_THROTTLE_SEC = 0.25
 
 # Percent ranges for mapping per-phase hook progress onto one overall bar.
+# Each step's span matches its measured share of the pass's wall time —
+# segmentation is a small fraction of it, embeddings nearly all — so the bar
+# moves at a steady rate instead of racing through one step and crawling
+# through the other. Both steps scale with file length, which is what keeps
+# the ratio stable across files.
 _HOOK_PHASE_RANGES = {
-    "segmentation": (0.0, 60.0),
-    "embeddings": (60.0, 95.0),
+    "segmentation": (0.0, 8.0),
+    "embeddings": (8.0, 97.0),
 }
 
 # The hooked phase that ends highest. Everything after it runs unhooked, so
@@ -100,6 +105,41 @@ _HOOK_PHASE_RANGES = {
 # than named again beside it, so the two cannot drift apart.
 _LAST_HOOKED_STEP = max(_HOOK_PHASE_RANGES,
                         key=lambda step: _HOOK_PHASE_RANGES[step][1])
+
+# How much of one step the estimator must see before it speaks, and what it
+# allows for the unhooked clustering tail after the last hooked step.
+_ETA_MIN_WINDOW_SEC = 10.0
+_ETA_TAIL_SEC = 2.0
+
+
+class _PassEta:
+    """Remaining time for the speaker pass, from the hook's own tick rate.
+
+    Sampled only inside the last hooked step, which carries nearly all of
+    the pass's wall time — an estimate projected from an earlier step would
+    claim the whole pass on the evidence of its smallest part. The rate is
+    measured from the step's first tick, over working time only, and the
+    estimator stays silent until it has watched enough of the step to trust
+    it.
+    """
+
+    def __init__(self):
+        self._first = None  # (monotonic, completed, paused) at the step's start
+
+    def sample(self, step_name: str, completed: float, total: float,
+               now: float, paused: float) -> Optional[float]:
+        if step_name != _LAST_HOOKED_STEP or not total:
+            return None
+        if self._first is None:
+            self._first = (now, completed, paused)
+            return None
+        first_now, first_completed, first_paused = self._first
+        window = (now - first_now) - (paused - first_paused)
+        delta = completed - first_completed
+        if window < _ETA_MIN_WINDOW_SEC or delta <= 0:
+            return None
+        rate = delta / window
+        return max(0.0, (total - completed) / rate) + _ETA_TAIL_SEC
 
 
 # ---------------------------------------------------------------------------
@@ -457,6 +497,7 @@ def diarize_waveform(pipeline, waveform: dict, host: ProgressHost,
     """
     started = time.time()
     state = {"last_post": 0.0, "paused": 0.0}
+    pass_eta = _PassEta()
 
     def _hook(step_name, step_artifact=None, *, file=None, total=None,
               completed=None):
@@ -483,6 +524,8 @@ def diarize_waveform(pipeline, waveform: dict, host: ProgressHost,
         if step_name == _LAST_HOOKED_STEP and completed >= total:
             phase = "grouping_speakers"
         now = time.monotonic()
+        eta = pass_eta.sample(step_name, completed, total, now,
+                              state["paused"])
         if now - state["last_post"] < _PROGRESS_THROTTLE_SEC and completed < total:
             return
         state["last_post"] = now
@@ -492,7 +535,7 @@ def diarize_waveform(pipeline, waveform: dict, host: ProgressHost,
             phase=phase,
             percent=percent,
             elapsed=max(0.0, time.time() - started - state["paused"]),
-            eta=None,
+            eta=eta,
             speed=None,
         )
 

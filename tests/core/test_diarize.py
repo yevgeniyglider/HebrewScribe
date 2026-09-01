@@ -10,6 +10,7 @@ import importlib.util
 import io
 import os
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
@@ -590,6 +591,78 @@ class TestDiarizeTailPhaseLabel:
         percents = [p.get("percent")
                     for p in self._progress_for([(last, 10, 10)])]
         assert percents == [diarize._HOOK_PHASE_RANGES[last][1]]
+
+    def test_the_spans_match_the_steps_shares_of_the_work(self):
+        """The bar's geometry follows the work's geometry: segmentation is
+        a small slice of the pass's wall time and embeddings nearly all of
+        it, so their spans say so. A span table that gave the short step
+        most of the bar made every honest pass read as a stall."""
+        seg = diarize._HOOK_PHASE_RANGES["segmentation"]
+        emb = diarize._HOOK_PHASE_RANGES["embeddings"]
+        assert seg == (0.0, 8.0)
+        assert emb == (8.0, 97.0)
+        # Contiguous, and the long step owns the bulk of the bar.
+        assert seg[1] == emb[0]
+        assert (emb[1] - emb[0]) > 10 * (seg[1] - seg[0])
+
+
+class TestThePassEta:
+    """The speaker pass's remaining time, measured from the hook's own
+    tick rate — never promised before there is a rate to measure."""
+
+    def test_silent_outside_the_last_hooked_step(self):
+        eta = diarize._PassEta()
+        assert eta.sample("segmentation", 5, 10, now=100.0, paused=0.0)             is None
+        assert eta.sample("segmentation", 9, 10, now=130.0, paused=0.0)             is None
+
+    def test_silent_until_it_has_watched_enough(self):
+        eta = diarize._PassEta()
+        last = diarize._LAST_HOOKED_STEP
+        assert eta.sample(last, 0, 100, now=0.0, paused=0.0) is None
+        assert eta.sample(last, 5, 100, now=5.0, paused=0.0) is None
+
+    def test_projects_the_step_from_its_measured_rate(self):
+        eta = diarize._PassEta()
+        last = diarize._LAST_HOOKED_STEP
+        eta.sample(last, 0, 100, now=0.0, paused=0.0)
+        # 20 units in 20 s: one unit per second, 80 to go, plus the tail.
+        got = eta.sample(last, 20, 100, now=20.0, paused=0.0)
+        assert got == 80.0 + diarize._ETA_TAIL_SEC
+
+    def test_paused_time_is_not_working_time(self):
+        eta = diarize._PassEta()
+        last = diarize._LAST_HOOKED_STEP
+        eta.sample(last, 0, 100, now=0.0, paused=0.0)
+        # 30 s on the clock, 10 s of it paused: the rate is 1 unit/s.
+        got = eta.sample(last, 20, 100, now=30.0, paused=10.0)
+        assert got == 80.0 + diarize._ETA_TAIL_SEC
+
+    def test_the_hook_posts_it(self, ):
+        """One run whose embeddings step ticks past the window posts a
+        real eta on the later tick."""
+
+        class _SlowPipeline:
+            def __call__(self, waveform, num_speakers=None, hook=None):
+                real = time.monotonic
+                base = real()
+                # The window is time-based; step the clock instead of
+                # sleeping through it.
+                fake = {"t": base}
+                time.monotonic = lambda: fake["t"]
+                try:
+                    hook("embeddings", None, total=100, completed=0)
+                    fake["t"] = base + diarize._ETA_MIN_WINDOW_SEC + 5.0
+                    hook("embeddings", None, total=100, completed=50)
+                finally:
+                    time.monotonic = real
+                return "ann"
+
+        host = MockApp()
+        diarize.diarize_waveform(_SlowPipeline(), {"waveform": None},
+                                 host, Path("/a/x.wav"))
+        etas = [p.get("eta") for k, p in host.events
+                if k == "current_progress"]
+        assert etas and etas[-1] is not None and etas[-1] > 0
 
 
 # ---------------------------------------------------------------------------

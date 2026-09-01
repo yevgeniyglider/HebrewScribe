@@ -15,8 +15,7 @@ class TestPhaseLabels:
             "Transcribing complete"
         assert presenter.phase_label("transcribing_openai") == \
             "Transcribing (openai-whisper)"
-        assert presenter.phase_label("initializing") == \
-            "Initializing (faster-whisper)"
+        assert presenter.phase_label("initializing") == "Getting ready…"
         assert presenter.phase_label("writing_outputs") == "Writing outputs"
         assert presenter.phase_label("identifying_speakers") == \
             "Identifying speakers…"
@@ -28,6 +27,12 @@ class TestPhaseLabels:
             "Preparing file 3/7"
         assert presenter.phase_label("retrying", idx=3, total=7) == \
             "Retrying 3/7"
+
+    def test_a_counted_phase_without_its_counters_stays_readable(self):
+        """The counters are optional on the event, so a post without them
+        must never print the holes ("Preparing file None/None")."""
+        assert presenter.phase_label("preparing") == "Preparing…"
+        assert presenter.phase_label("retrying") == "Retrying…"
 
     def test_an_unknown_token_shows_itself(self):
         assert presenter.phase_label("someday_phase") == "someday_phase"
@@ -72,7 +77,8 @@ class TestTheStateBanner:
         assert presenter.banner_word("running") == "Transcribing"
         assert presenter.banner_word("paused") == "Paused"
         assert presenter.banner_word("stopped") == "Stopped"
-        assert presenter.banner_word("complete") == "Finished"
+        assert presenter.banner_word("cancelled") == "Cancelled"
+        assert presenter.banner_word("complete") == "Done"
 
     def test_a_run_that_died_says_so(self):
         assert presenter.banner_word("failed") == "Run failed"
@@ -82,10 +88,30 @@ class TestTheStateBanner:
         assert presenter.banner_word("ready") == ""
 
     def test_no_word_names_a_file_or_a_figure(self):
-        for word in ("running", "paused", "stopped", "complete", "failed"):
+        for word in ("running", "paused", "stopped", "cancelled",
+                     "complete", "failed"):
             rendered = presenter.banner_word(word)
             assert "%" not in rendered and "/" not in rendered
             assert not any(ch.isdigit() for ch in rendered)
+
+
+class TestTheRunningBannerFollowsThePhase:
+    """One vocabulary for one run: the banner names what the run is doing
+    now, not the stage it will reach later."""
+
+    def test_before_the_first_file_there_is_only_the_model(self):
+        assert presenter.running_banner_word("") == "Loading model"
+
+    def test_the_speaker_pass_is_named(self):
+        assert presenter.running_banner_word("identifying_speakers") == \
+            "Identifying speakers"
+        assert presenter.running_banner_word("grouping_speakers") == \
+            "Identifying speakers"
+
+    def test_everything_else_is_transcription(self):
+        for phase in ("preparing", "initializing", "transcribing",
+                      "writing_outputs"):
+            assert presenter.running_banner_word(phase) == "Transcribing"
 
 
 class TestTheDownloadBanner:
@@ -111,7 +137,7 @@ class TestQueueStatus:
     def test_each_code(self):
         assert presenter.status_text("queued") == "Waiting"
         assert presenter.status_text("running") == "Transcribing"
-        assert presenter.status_text("done") == "✓ Done"
+        assert presenter.status_text("done") == "Done"
         assert presenter.status_text("failed") == "Didn’t work"
         assert presenter.status_text("cancelled") == "Cancelled"
 
@@ -120,6 +146,16 @@ class TestQueueStatus:
         for code in STATUS_CODES:
             assert presenter.status_text(code) != code, \
                 f"{code!r} has no word in the presenter"
+
+    def test_the_running_row_follows_the_phase(self):
+        """The running file spends whole minutes in the speaker pass, and
+        its row says so rather than promising transcription."""
+        assert presenter.status_text(
+            "running", phase="identifying_speakers") == "Identifying speakers"
+        assert presenter.status_text(
+            "running", phase="grouping_speakers") == "Identifying speakers"
+        assert presenter.status_text("running", phase="transcribing") == \
+            "Transcribing"
 
     def test_an_unknown_code_shows_itself(self):
         assert presenter.status_text("someday_status") == "someday_status"
@@ -131,7 +167,8 @@ class TestTranscriptAction:
     def test_a_finished_file_offers_the_way_to_the_folder(self):
         """Not "Show": clicking the rest of the row shows the transcript in
         the pane, so one row would offer the same word for two things."""
-        assert presenter.transcript_action("done", has_outputs=True) ==             "In folder"
+        assert presenter.transcript_action("done", has_outputs=True) == \
+            "Show in folder"
 
     def test_a_finished_file_with_nothing_written_offers_nothing(self):
         assert presenter.transcript_action("done", has_outputs=False) == ""
@@ -154,7 +191,8 @@ class TestDurationsInWords:
         assert presenter.duration_words(1800) == "30 minutes"
 
     def test_hours(self):
-        assert presenter.duration_words(9480) == "2 hours 38"
+        assert presenter.duration_words(9480) == "2 hours 38 minutes"
+        assert presenter.duration_words(7260) == "2 hours 1 minute"
         assert presenter.duration_words(3600) == "1 hour"
         assert presenter.duration_words(7200) == "2 hours"
 
@@ -203,39 +241,68 @@ class TestTheRunCardsProgress:
 
 class TestTheRunCardsDetails:
     def test_all_three_sentences(self):
-        assert presenter.run_details("54 minutes", "2 hours 38",
+        assert presenter.run_details("54 minutes", "2 hours 38 minutes",
                                      "50 minutes", "27 minutes",
                                      "30 minutes") == [
-            "This run: 54 minutes of 2 hours 38 transcribed, about "
+            "This run: 54 minutes of 2 hours 38 minutes transcribed, about "
             "50 minutes to go.",
-            "The app has been working for 27 minutes.",
-            "It transcribes an hour of audio in about 30 minutes.",
+            "Running for 27 minutes.",
+            "This computer transcribes an hour of audio in about "
+            "30 minutes.",
         ]
 
     def test_a_figure_it_cannot_state_yet_drops_its_sentence(self):
-        assert presenter.run_details("54 minutes", "2 hours 38", None,
-                                     "27 minutes", None) == [
-            "This run: 54 minutes of 2 hours 38 transcribed.",
-            "The app has been working for 27 minutes.",
+        assert presenter.run_details("54 minutes", "2 hours 38 minutes",
+                                     None, "27 minutes", None) == [
+            "This run: 54 minutes of 2 hours 38 minutes transcribed.",
+            "Running for 27 minutes.",
+        ]
+
+    def test_the_last_minute_is_not_hedged_twice(self):
+        """"about less than a minute" hedges a hedge; the floor reading
+        stands on its own."""
+        assert presenter.run_details("13 minutes", "14 minutes",
+                                     "less than a minute", None, None) == [
+            "This run: 13 minutes of 14 minutes transcribed, "
+            "less than a minute to go.",
         ]
 
     def test_nothing_known_says_nothing(self):
         assert presenter.run_details(None, None, None, None, None) == []
+
+    def test_the_speaker_pass_states_what_it_knows(self):
+        """Before anything is transcribed the pass has no percentages to
+        state, but the file's length and which pass this is are known."""
+        assert ["".join(t for t, _f in line)
+                for line in presenter.speaker_pass_parts("14 minutes")] == [
+            "This file: 14 minutes of audio. "
+            "Finding the speakers — the first of two passes.",
+        ]
+        assert ["".join(t for t, _f in line)
+                for line in presenter.speaker_pass_parts(None)] == [
+            "Finding the speakers — the first of two passes.",
+        ]
+
+    def test_the_settlement_line_once_the_run_is_over(self):
+        assert ["".join(t for t, _f in line) for line in
+                presenter.run_settled_parts("14 minutes", "11 minutes")] == [
+            "14 minutes of audio transcribed in 11 minutes.",
+        ]
 
 
 class TestTheDetailsSentencesCarryTheirFigures:
     """Each sentence comes apart so the numbers can be weighted, and joins
     back into exactly the sentence the plain form gives."""
 
-    ARGS = ("54 minutes", "2 hours 38", "50 minutes", "27 minutes",
-            "30 minutes")
+    ARGS = ("54 minutes", "2 hours 38 minutes", "50 minutes",
+            "27 minutes", "30 minutes")
 
     def test_the_figures_are_marked_and_the_words_are_not(self):
         first = presenter.run_details_parts(*self.ARGS)[0]
         assert [text for text, figure in first if figure] == [
-            "54 minutes", "2 hours 38", "50 minutes"]
+            "54 minutes", "2 hours 38 minutes", "50 minutes"]
         assert "".join(t for t, _f in first) == (
-            "This run: 54 minutes of 2 hours 38 transcribed, "
+            "This run: 54 minutes of 2 hours 38 minutes transcribed, "
             "about 50 minutes to go.")
 
     def test_the_two_forms_never_drift(self):
@@ -253,8 +320,27 @@ class TestTheTimeLeftLine:
             "about 8 minutes left on this file"
 
     def test_running_before_it_can_tell(self):
+        """Never a promise it cannot keep: the line says what the app is
+        doing — sampling the pace — not that an answer is due."""
         assert presenter.time_left_line(None) == \
-            "working out how long this will take"
+            "measuring how long this will take"
+
+    def test_an_estimate_made_during_the_speaker_pass_names_the_pass(self):
+        """The hook's estimate covers the speaker pass alone, so claiming
+        the whole file would understate every time."""
+        assert presenter.time_left_line(
+            "5 minutes", phase="identifying_speakers") == \
+            "about 5 minutes left identifying speakers"
+        assert presenter.time_left_line(
+            "5 minutes", phase="grouping_speakers") == \
+            "about 5 minutes left identifying speakers"
+
+    def test_the_last_minute_is_not_hedged_twice(self):
+        assert presenter.time_left_line("less than a minute") == \
+            "less than a minute left on this file"
+        assert presenter.time_left_line(
+            "less than a minute", paused=True) == \
+            "Paused — less than a minute left when you resume"
 
     def test_paused(self):
         assert presenter.time_left_line("8 minutes", paused=True) == \
@@ -262,6 +348,11 @@ class TestTheTimeLeftLine:
 
     def test_paused_before_it_can_tell(self):
         assert presenter.time_left_line(None, paused=True) == "Paused"
+
+    def test_paused_during_the_speaker_pass_still_names_the_pass(self):
+        assert presenter.time_left_line(
+            "5 minutes", paused=True, phase="identifying_speakers") == (
+            "Paused — about 5 minutes left identifying speakers")
 
 
 class TestPlanCard:
@@ -391,35 +482,54 @@ class TestTheResultCard:
         assert presenter.result_headline(4, False) == "4 transcripts ready"
         assert presenter.result_headline(1, False) == "1 transcript ready"
 
-    def test_a_run_that_ended_early_says_so_first(self):
+    def test_a_run_that_ended_early_names_its_ending(self):
+        """Cancelled for the abandon action, Stopped for stop-after-file —
+        the same pair the banner uses, never traded for each other."""
         assert presenter.result_headline(1, True) == \
             "Stopped — 1 transcript ready"
+        assert presenter.result_headline(1, True, cancelled=True) == \
+            "Cancelled — 1 transcript ready"
 
     def test_a_run_that_produced_nothing(self):
         assert presenter.result_headline(0, False) == "No transcripts"
         assert presenter.result_headline(0, True) == "Stopped — no transcripts"
+        assert presenter.result_headline(0, True, cancelled=True) == \
+            "Cancelled — no transcripts"
 
     def test_the_detail_says_where_they_went(self):
         assert presenter.result_detail("Next to the audio",
-                                       "Text and Subtitles", 0, True) == \
+                                       "Text and Subtitles", 0, True,
+                                       done=2) == \
             "Saved next to the audio as Text and Subtitles."
 
-    def test_a_chosen_folder_keeps_the_name_it_was_given(self):
+    def test_a_chosen_folder_is_quoted_by_the_name_it_was_given(self):
         assert presenter.result_detail("HebrewScribe Output",
-                                       "Text and Subtitles", 0, False) == \
-            "Saved to HebrewScribe Output as Text and Subtitles."
+                                       "Text and Subtitles", 0, False,
+                                       done=2) == \
+            "Saved to “HebrewScribe Output” as Text and Subtitles."
 
-    def test_the_detail_says_what_is_left_instead(self):
+    def test_a_run_that_wrote_nothing_claims_no_save(self):
+        """The sentence is composed from outcomes, never from the plan: a
+        cancelled run that produced nothing must not state a save."""
+        assert presenter.result_detail("out2", "Text and Subtitles", 0,
+                                       False, done=0) == "Nothing was saved."
+
+    def test_the_detail_says_what_is_left(self):
         assert presenter.result_detail("Next to the audio", "Text", 3,
-                                       True) == \
+                                       True, done=0) == \
             "3 files were not started. Start again to carry on with them."
         assert presenter.result_detail("Next to the audio", "Text", 1,
-                                       True) == \
+                                       True, done=0) == \
             "1 file was not started. Start again to carry on with it."
 
-    def test_the_button_names_what_it_opens(self):
-        assert presenter.result_show_button(1) == "Show it in the folder"
-        assert presenter.result_show_button(4) == "Show them in the folder"
+    def test_a_partial_run_states_both(self):
+        assert presenter.result_detail("out", "Text", 3, False, done=2) == (
+            "Saved to “out” as Text. "
+            "3 files were not started. Start again to carry on with them.")
+
+    def test_the_button_names_the_action_without_a_pronoun(self):
+        assert presenter.result_show_button(1) == "Show in folder"
+        assert presenter.result_show_button(4) == "Show in folder"
 
     def test_one_failure_is_named(self):
         assert presenter.failure_strip(["voice_memo.wav"]) == \

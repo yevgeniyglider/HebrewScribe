@@ -14,7 +14,8 @@ import pytest
 
 # Reuse the MockTreeview from reorder tests
 from tests.ui.test_app_reorder import MockTreeview
-from tests.helpers import install_file_queue, install_row_images
+from tests.helpers import (install_collapsed_reveal, install_file_queue,
+                           install_row_images)
 
 
 # ---------------------------------------------------------------------------
@@ -94,6 +95,9 @@ class _FakeText:
         pass
 
     def insert(self, *a):
+        pass
+
+    def configure(self, **kw):
         pass
 
 
@@ -491,6 +495,12 @@ class _AppendHost:
         pass
 
     def _probe_durations_bg(self, paths):
+        pass
+
+    def _note_phase(self, phase):
+        pass
+
+    def _update_stop_button_visibility(self):
         pass
 
     def _refresh_run_subtitle(self):
@@ -937,6 +947,8 @@ _FileStartedHost._paused_now = TranscriberApp._paused_now
 _FileStartedHost.run_total = TranscriberApp.run_total
 _FileStartedHost._show_transcript_header = lambda self, path=None: None
 _FileStartedHost._refresh_run_subtitle = lambda self: None
+_FileStartedHost._note_phase = lambda self, phase: None
+_FileStartedHost._update_stop_button_visibility = lambda self: None
 
 
 def _drain_file_started(host, path="a.mp3"):

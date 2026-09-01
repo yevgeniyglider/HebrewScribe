@@ -55,7 +55,7 @@ class ResultHarness:
             presenter.result_headline(done, ended_early),
             presenter.result_detail(rows["Save to"], rows["Save as"],
                                     not_started,
-                                    self._output_is_beside_audio()),
+                                    self._output_is_beside_audio(), done),
             presenter.failure_strip(
                 [Path(p).name for p in self._failed_paths()]),
         )
@@ -88,8 +88,10 @@ class TestWhatTheCardSays(unittest.TestCase):
             output_dir=str(Path("/audio")))
         headline, detail, strip = h.lines(1, True)
         self.assertEqual(headline, "Stopped — 1 transcript ready")
-        self.assertEqual(detail, "2 files were not started. Start again to "
-                                 "carry on with them.")
+        self.assertEqual(detail,
+                         "Saved next to the audio as Text and Subtitles. "
+                         "2 files were not started. Start again to carry "
+                         "on with them.")
         self.assertEqual(strip, "")
 
     def test_nothing_failed_leaves_the_strip_empty(self):
@@ -101,7 +103,7 @@ class TestWhatTheCardSays(unittest.TestCase):
         h = ResultHarness({str(Path("/audio/a.wav")): DONE},
                           output_dir=str(Path("/elsewhere/Transcripts")))
         self.assertEqual(h.lines(1, False)[1],
-                         "Saved to Transcripts as Text and Subtitles.")
+                         "Saved to “Transcripts” as Text and Subtitles.")
 
     def test_a_cancelled_file_is_not_one_that_was_not_started(self):
         """Board S7 counts three Waiting files as not started and leaves the
@@ -114,12 +116,13 @@ class TestWhatTheCardSays(unittest.TestCase):
              str(Path("/audio/e.wav")): QUEUED},
             output_dir=str(Path("/audio")))
         self.assertEqual(h.lines(1, True)[1],
+                         "Saved next to the audio as Text and Subtitles. "
                          "3 files were not started. Start again to carry "
                          "on with them.")
 
 
 class TestShowingWhatTheRunWrote(unittest.TestCase):
-    """"Show them in the folder" opens what this run produced.
+    """"Show in folder" opens what this run produced.
 
     The queue outlives a run: rows from an earlier one keep the
     transcripts they wrote, and "Save to" can have been changed between

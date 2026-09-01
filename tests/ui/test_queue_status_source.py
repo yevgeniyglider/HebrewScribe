@@ -292,7 +292,7 @@ class TestTheTranscriptCellShowsItIsAControl(unittest.TestCase):
     def test_a_finished_row_offers_the_folder(self):
         h = self._harness()
         h.file_tree.column_at = TRANSCRIPT_COLUMN
-        assert h._transcript_cell_offer(_Pointer(400, 0)) == "In folder"
+        assert h._transcript_cell_offer(_Pointer(400, 0)) == "Show in folder"
 
     def test_the_rest_of_the_row_offers_nothing(self):
         h = self._harness()

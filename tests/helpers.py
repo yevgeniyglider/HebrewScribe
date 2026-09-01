@@ -142,6 +142,27 @@ def write_wav(path, rate=16000, channels=1, seconds=0.25):
     return path
 
 
+def install_collapsed_reveal(host):
+    """The paced reveal collapsed to its endpoint.
+
+    Harness tests are about what text lands in the pane, not the rhythm it
+    lands with — the same allowance the run-card harness makes for the bar
+    animation.
+    """
+    from collections import deque
+    host._reveal_queue = deque()
+    host._reveal_after_id = None
+
+    def _queue_reveal(line, tag):
+        host.preview_text.configure(state="normal")
+        host.preview_text.insert("end", line, tag)
+        host.preview_text.configure(state="disabled")
+
+    host._queue_reveal = _queue_reveal
+    host._flush_reveal = lambda: None
+    host._discard_reveal = lambda: None
+
+
 def install_session(host):
     """Give a harness a real TranscriptionSession over its queue (or a fresh
     one), so borrowed clock and lifecycle methods have the session they read."""

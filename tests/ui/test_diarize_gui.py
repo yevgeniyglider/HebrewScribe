@@ -362,6 +362,9 @@ class _FakeText:
     def see(self, index):
         self.calls.append(("see", index))
 
+    def configure(self, **kw):
+        self.calls.append(("configure", kw))
+
 
 RLM = chr(0x200F)
 
@@ -382,6 +385,7 @@ class TestStreamedPreviewHandler:
             pass
 
         def __init__(self, lang="he"):
+            from tests.helpers import install_collapsed_reveal
             self.language_var = _FakeVar(lang)
             self.preview_text = _FakeText()
             self._preview_has_content = False
@@ -392,6 +396,7 @@ class TestStreamedPreviewHandler:
             self._reading_path = None
             self._segments_done = 0
             self._words_transcribed = 0
+            install_collapsed_reveal(self)
 
         def feed(self, text, speaker_label=None, new_turn=True,
                  segment_advance=True):

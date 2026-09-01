@@ -12,7 +12,8 @@ from pathlib import Path
 from hebrewscribe.core.session import DONE, QUEUED
 from hebrewscribe.ui import presenter
 from hebrewscribe.ui.app import READING, TranscriberApp
-from tests.helpers import install_file_queue, install_row_images
+from tests.helpers import (install_collapsed_reveal, install_file_queue,
+                           install_row_images)
 from tests.ui.test_app_reorder import MockTreeview
 
 
@@ -76,6 +77,7 @@ class RetentionHarness:
         self._transcript_header_var = _Var()
         self._copy_row = _Row()
         install_row_images(self)
+        install_collapsed_reveal(self)
         self._preview_container = object()
         for idx, path in enumerate(self.file_paths):
             self.file_items[path] = self.file_tree.insert(

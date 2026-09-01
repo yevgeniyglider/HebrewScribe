@@ -20,7 +20,7 @@ _PHASE_LABELS = {
     "transcribing": "Transcribing",
     "transcribing_complete": "Transcribing complete",
     "transcribing_openai": "Transcribing (openai-whisper)",
-    "initializing": "Initializing (faster-whisper)",
+    "initializing": "Getting ready…",
     "writing_outputs": "Writing outputs",
     "identifying_speakers": "Identifying speakers…",
     "grouping_speakers": "Grouping speakers…",
@@ -29,10 +29,16 @@ _PHASE_LABELS = {
 
 def phase_label(phase: str, idx: Optional[int] = None,
                 total: Optional[int] = None) -> str:
+    # The counters are optional on the event, so a post without them still
+    # reads as a phase rather than printing the holes ("file None/None").
     if phase == "preparing":
-        return f"Preparing file {idx}/{total}"
+        if idx and total:
+            return f"Preparing file {idx}/{total}"
+        return "Preparing…"
     if phase == "retrying":
-        return f"Retrying {idx}/{total}"
+        if idx and total:
+            return f"Retrying {idx}/{total}"
+        return "Retrying…"
     return _PHASE_LABELS.get(phase, phase)
 
 
@@ -55,7 +61,10 @@ def duration_words(seconds: Optional[float]) -> Optional[str]:
         return f"{total_minutes} minute" if total_minutes == 1 \
             else f"{total_minutes} minutes"
     head = "1 hour" if hours == 1 else f"{hours} hours"
-    return head if not minutes else f"{head} {minutes}"
+    if not minutes:
+        return head
+    tail = "1 minute" if minutes == 1 else f"{minutes} minutes"
+    return f"{head} {tail}"
 
 
 # -- the run card's progress -----------------------------------------------
@@ -92,6 +101,9 @@ def file_percent(phase: str, percent: float, speakers: bool) -> float:
     return (left + right) / 2.0
 
 
+_FLOOR = "less than a minute"
+
+
 def run_details_parts(audio_done: Optional[str], audio_total: Optional[str],
                       remaining: Optional[str], working_for: Optional[str],
                       hour_takes: Optional[str]) -> "list[list[tuple]]":
@@ -106,19 +118,40 @@ def run_details_parts(audio_done: Optional[str], audio_total: Optional[str],
     if audio_done and audio_total:
         line = [("This run: ", False), (audio_done, True), (" of ", False),
                 (audio_total, True), (" transcribed", False)]
-        if remaining:
+        if remaining == _FLOOR:
+            line += [(", ", False), (remaining, True), (" to go.", False)]
+        elif remaining:
             line += [(", about ", False), (remaining, True),
                      (" to go.", False)]
         else:
             line.append((".", False))
         lines.append(line)
     if working_for:
-        lines.append([("The app has been working for ", False),
-                      (working_for, True), (".", False)])
+        lines.append([("Running for ", False), (working_for, True),
+                      (".", False)])
     if hour_takes:
-        lines.append([("It transcribes an hour of audio in about ", False),
-                      (hour_takes, True), (".", False)])
+        lines.append([("This computer transcribes an hour of audio in "
+                       "about ", False), (hour_takes, True), (".", False)])
     return lines
+
+
+def speaker_pass_parts(file_audio: Optional[str]) -> "list[list[tuple]]":
+    """The Details sentence for the speaker pass, before anything is
+    transcribed: what is known — the file's length and which pass this is —
+    rather than figures the pass cannot state."""
+    line = []
+    if file_audio:
+        line += [("This file: ", False), (file_audio, True),
+                 (" of audio. ", False)]
+    line.append(("Finding the speakers — the first of two passes.", False))
+    return [line]
+
+
+def run_settled_parts(audio: str, wall: str) -> "list[list[tuple]]":
+    """The Details settlement line once the run is over: what it did, in
+    how long."""
+    return [[(audio, True), (" of audio transcribed in ", False),
+             (wall, True), (".", False)]]
 
 
 def run_details(audio_done: Optional[str], audio_total: Optional[str],
@@ -130,14 +163,25 @@ def run_details(audio_done: Optional[str], audio_total: Optional[str],
                                           working_for, hour_takes)]
 
 
-def time_left_line(remaining: Optional[str], paused: bool = False) -> str:
-    """The small line under the run card's percentage."""
+def time_left_line(remaining: Optional[str], paused: bool = False,
+                   phase: str = "") -> str:
+    """The small line under the run card's percentage.
+
+    An estimate made during the speaker pass covers that pass alone, so the
+    line names the pass rather than promising the whole file. The floor
+    reading drops its "about" — "about less than a minute" hedges a hedge.
+    """
+    about = "" if remaining == _FLOOR else "about "
     if paused:
-        return (f"Paused — about {remaining} left when you resume"
+        if remaining and phase in SPEAKER_PHASES:
+            return f"Paused — {about}{remaining} left identifying speakers"
+        return (f"Paused — {about}{remaining} left when you resume"
                 if remaining else "Paused")
+    if remaining and phase in SPEAKER_PHASES:
+        return f"{about}{remaining} left identifying speakers"
     if remaining:
-        return f"about {remaining} left on this file"
-    return "working out how long this will take"
+        return f"{about}{remaining} left on this file"
+    return "measuring how long this will take"
 
 
 # -- the state banner ------------------------------------------------------
@@ -149,8 +193,12 @@ def time_left_line(remaining: Optional[str], paused: bool = False) -> str:
 _BANNER_WORDS = {
     "running": "Transcribing",
     "paused": "Paused",
-    "complete": "Finished",
+    "complete": "Done",
+    # Two endings, two words: Cancelled is the abandon action, Stopped the
+    # graceful stop-after-file. The window uses each word for its own
+    # ending and never trades one for the other.
     "stopped": "Stopped",
+    "cancelled": "Cancelled",
     "failed": "Run failed",
 }
 
@@ -158,6 +206,20 @@ _BANNER_WORDS = {
 def banner_word(state: str) -> str:
     """The one word the banner carries for *state*, or "" for no banner."""
     return _BANNER_WORDS.get(state, "")
+
+
+def running_banner_word(phase: str = "") -> str:
+    """The banner's word while the run is going, following the phase.
+
+    A six-minute speaker pass under a banner that says "Transcribing" is a
+    window disagreeing with itself; the banner names what the run is doing
+    now. Before the first file there is only the model to speak of.
+    """
+    if phase in SPEAKER_PHASES:
+        return "Identifying speakers"
+    if not phase:
+        return "Loading model"
+    return _BANNER_WORDS["running"]
 
 
 def download_banner(percent: Optional[float], done_mb: Optional[float],
@@ -225,22 +287,29 @@ def clamp_percent(percent) -> float:
 _QUEUE_STATUS = {
     "queued": "Waiting",
     "running": "Transcribing",
-    "done": "✓ Done",
+    "done": "Done",
     "failed": "Didn’t work",
     "cancelled": "Cancelled",
     # Not an engine status: the file in hand while the run is paused. The
     # queue still holds it as running; only the word moves.
     "paused": "Paused",
     # Not an engine status: the row whose transcript the pane is showing.
-    "reading": "✓ Reading",
+    "reading": "Reading",
     # Not an engine status either: a file whose length could not be read,
     # which is how the app finds out there is nothing here to transcribe.
     "unreadable": "Can’t be read",
 }
 
 
-def status_text(code: str) -> str:
-    """The word a queue row shows for one of the engine's status codes."""
+def status_text(code: str, phase: str = "") -> str:
+    """The word a queue row shows for one of the engine's status codes.
+
+    The running row alone follows the phase: its file spends minutes in the
+    speaker pass, and "Transcribing" over all of them is the word for a
+    different stage of the work.
+    """
+    if code == "running" and phase in SPEAKER_PHASES:
+        return "Identifying speakers"
     return _QUEUE_STATUS.get(code, code)
 
 
@@ -252,9 +321,7 @@ def transcript_action(code: str, has_outputs: bool = False) -> str:
     nothing to offer.
     """
     if code == "done" and has_outputs:
-        # Not "Show": clicking the rest of the row shows the transcript in
-        # the pane, and one row cannot offer the same word for two things.
-        return "In folder"
+        return "Show in folder"
     if code == "failed":
         return "See why"
     return ""
@@ -396,36 +463,54 @@ def _transcripts(count: int) -> str:
     return "1 transcript" if count == 1 else f"{count} transcripts"
 
 
-def result_headline(done: int, ended_early: bool) -> str:
-    """The line the card leads with once the run is over."""
+def result_headline(done: int, ended_early: bool,
+                    cancelled: bool = False) -> str:
+    """The line the card leads with once the run is over.
+
+    The word for an ended run is the word for how it ended: Cancelled for
+    the abandon action, Stopped for stop-after-file — the same pair the
+    banner uses.
+    """
+    word = "Cancelled" if cancelled else "Stopped"
     if not done:
-        return "Stopped — no transcripts" if ended_early \
-            else "No transcripts"
+        if ended_early:
+            return f"{word} — no transcripts"
+        return "No transcripts"
     ready = f"{_transcripts(done)} ready"
-    return f"Stopped — {ready}" if ended_early else ready
+    return f"{word} — {ready}" if ended_early else ready
 
 
 def result_detail(save_to: str, formats: str, not_started: int,
-                  beside_the_audio: bool) -> str:
-    """The line under it: where the transcripts went, or what is left.
+                  beside_the_audio: bool, done: int) -> str:
+    """The line under it: where the transcripts went, and what is left.
 
-    *save_to* is a folder's own name whenever the run did not write beside
-    the audio, so it is placed rather than lowercased — a folder called
-    "Transcripts" is named that way in the sentence too.
+    Composed from what the run actually produced — a run that wrote nothing
+    must not claim a save. *save_to* is a folder's own name whenever the
+    run did not write beside the audio, so it is quoted rather than read as
+    part of the sentence.
     """
+    left = ""
     if not_started > 0:
-        counted, rest = ("1 file was", "it") if not_started == 1 \
-            else (f"{not_started} files were", "them")
-        return (f"{counted} not started. Start again to carry on with "
+        counted, rest = (("1 file was", "it") if not_started == 1
+                         else (f"{not_started} files were", "them"))
+        left = (f"{counted} not started. Start again to carry on with "
                 f"{rest}.")
-    where = "next to the audio" if beside_the_audio else f"to {save_to}"
-    return f"Saved {where} as {formats}."
+    if not done:
+        return left or "Nothing was saved."
+    where = ("next to the audio" if beside_the_audio
+             else f"to “{save_to}”")
+    saved = f"Saved {where} as {formats}."
+    return f"{saved} {left}" if left else saved
 
 
 def result_show_button(done: int) -> str:
-    """The button that opens the folder the transcripts landed in."""
-    return "Show it in the folder" if done == 1 \
-        else "Show them in the folder"
+    """The button that opens the folder the transcripts landed in.
+
+    One label whatever the count: a pronoun that mutates with the
+    number dangles the moment the count is zero, and the platforms'
+    own idiom names the action without one.
+    """
+    return "Show in folder"
 
 
 def failure_strip(names: "list[str]") -> str:

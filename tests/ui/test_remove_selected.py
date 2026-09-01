@@ -199,6 +199,7 @@ RemoveHarness._notify_run_busy = TranscriberApp._notify_run_busy
 RemoveHarness._run_busy_message = TranscriberApp._run_busy_message
 RemoveHarness.run_total = TranscriberApp.run_total
 RemoveHarness._refresh_run_subtitle = lambda self: None
+RemoveHarness._update_stop_button_visibility = lambda self: None
 RemoveHarness._refresh_queue_subtitle = lambda self, added=0: None
 RemoveHarness._refresh_run_total = TranscriberApp._refresh_run_total
 RemoveHarness._RUN_BUSY_TITLE = TranscriberApp._RUN_BUSY_TITLE

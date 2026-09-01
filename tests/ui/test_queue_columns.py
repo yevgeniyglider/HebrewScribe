@@ -108,8 +108,10 @@ class TestTheColumnSet(unittest.TestCase):
 
     def test_the_settled_widths(self):
         self.assertEqual(QUEUE_COLUMNS["length"][0], 80)
-        self.assertEqual(QUEUE_COLUMNS["status"][0], 120)
-        self.assertEqual(QUEUE_COLUMNS["transcript"][0], 80)
+        # Wide enough for its longest word, "Identifying speakers".
+        self.assertEqual(QUEUE_COLUMNS["status"][0], 145)
+        # Wide enough for its longest offer, "Show in folder".
+        self.assertEqual(QUEUE_COLUMNS["transcript"][0], 100)
 
 
 class TestTheMarkBesideAName(unittest.TestCase):

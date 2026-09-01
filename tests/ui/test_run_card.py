@@ -61,6 +61,10 @@ class RunCardHarness:
     _run_details_lines = TranscriberApp._run_details_lines
     _run_details_parts = TranscriberApp._run_details_parts
     _run_audio_total = TranscriberApp._run_audio_total
+    _transcribe_wall = TranscriberApp._transcribe_wall
+    _hour_takes_s = TranscriberApp._hour_takes_s
+    _batch_remaining_s = TranscriberApp._batch_remaining_s
+    _overall_rate = TranscriberApp._overall_rate
     _elapsed = TranscriberApp._elapsed
     CLR_RUNNING_ACCENT = "#2a5cdb"
     CLR_RUNNING_FG = "#1a3a7a"
@@ -74,6 +78,9 @@ class RunCardHarness:
 
     def set_tree_row(self, path_str, status=None):
         self.redrawn.append(path_str)
+
+    def _run_active(self):
+        return True
 
     def __init__(self, diarize=False):
         self._run_diarize = diarize
@@ -90,12 +97,17 @@ class RunCardHarness:
         self._run_pct_label = _Widget()
         self._current_file_pct = 0.0
         self._last_file_eta_s = None
+        self._ack_pending = None
+        self._current_phase_code = ""
         # What the Details sentences read.
         self._batch_audio_done = 0.0
         self._batch_audio_done_current = 0.0
         self._batch_wall_start = 0.0
-        self._last_batch_speed = None
-        self._last_batch_eta_s = None
+        self._transcribe_wall_done = 0.0
+        self._transcribe_wall_current = 0.0
+        self._diarize_wall_done = 0.0
+        self._diarize_wall_current = 0.0
+        self._last_job_wall = 0.0
         self.file_durations = {}
         self.smoothed = []
         from tests.helpers import install_file_queue, install_session
@@ -148,6 +160,33 @@ class TestTheCardLeadsWithTheFilesPercentage(unittest.TestCase):
         h._progress("transcribing", 40.0, eta_seconds=480)
         self.assertEqual(h._run_time_left_var.get(),
                          presenter.time_left_line(presenter.duration_words(480)))
+
+    def test_a_speaker_pass_estimate_is_scoped_to_the_pass(self):
+        h = RunCardHarness(diarize=True)
+        h._progress("identifying_speakers", 30.0, eta_seconds=300)
+        self.assertEqual(h._run_time_left_var.get(),
+                         "about 5 minutes left identifying speakers")
+
+    def test_the_handover_retires_the_finished_pass_s_line(self):
+        """The next progress event can be seconds away while the new pass
+        warms up; "left identifying speakers" must not outlive the pass."""
+        h = _DispatchHarness(diarize=True)
+        h._current_phase_code = "identifying_speakers"
+        h._eta_phase_group = "speaker"
+        h._run_time_left_var.set("less than a minute left identifying speakers")
+        h._note_phase("transcribing")
+        self.assertEqual(h._run_time_left_var.get(),
+                         "measuring how long this will take")
+
+    def test_an_acknowledgment_in_flight_is_not_talked_over(self):
+        """A Pause or Cancel click owns the line until the engine reports;
+        the progress events still landing must not rewrite it."""
+        h = RunCardHarness()
+        h._ack_pending = "pausing"
+        h._run_time_left_var.set("Pausing — finishing the current step…")
+        h._progress("transcribing", 42.0, eta_seconds=480)
+        self.assertEqual(h._run_time_left_var.get(),
+                         "Pausing — finishing the current step…")
 
 
 class TestAPauseRestylesTheCard(unittest.TestCase):
@@ -227,21 +266,65 @@ class TestTheDetailsSentences(unittest.TestCase):
     def _harness(self):
         h = RunCardHarness()
         h.file_paths.extend(["a.wav", "b.wav"])
-        h.file_status.update({"a.wav": "done", "b.wav": "queued"})
-        h._run_started_paths.add("a.wav")
+        h.file_status.update({"a.wav": "done", "b.wav": "running"})
+        h._run_started_paths.update({"a.wav", "b.wav"})
         h.file_durations.update({"a.wav": 3600.0, "b.wav": 5880.0})
         h._batch_audio_done = 3240.0
-        h._last_batch_eta_s = 3000.0
-        h._last_batch_speed = 2.0
+        h._current_phase_code = "transcribing"
+        h._current_file_path = "b.wav"
+        # One hour of audio transcribed in half an hour of transcription
+        # wall time, and the headline promises 50 minutes on this file.
+        h._transcribe_wall_done = 1620.0
+        h._last_file_eta_s = 3000.0
         return h
 
     def test_it_states_the_run_the_way_the_design_says(self):
         lines = self._harness()._run_details_lines()
         self.assertEqual(len(lines), 2)
-        self.assertEqual(lines[0], "This run: 54 minutes of 2 hours 38 "
-                                   "transcribed, about 50 minutes to go.")
-        self.assertEqual(lines[1], "It transcribes an hour of audio in "
-                                   "about 30 minutes.")
+        self.assertEqual(lines[0],
+                         "This run: 54 minutes of 2 hours 38 minutes "
+                         "transcribed, about 50 minutes to go.")
+        self.assertEqual(lines[1], "This computer transcribes an hour of "
+                                   "audio in about 30 minutes.")
+
+    def test_the_to_go_figure_is_the_headline_plus_the_queue(self):
+        """One source of truth: the card's headline estimate, plus the
+        waiting files priced at the run's own rate — never a second
+        estimator that can contradict the first."""
+        h = self._harness()
+        h.file_paths.append("c.wav")
+        h.file_status["c.wav"] = "queued"
+        h.file_durations["c.wav"] = 3600.0
+        # The run's overall rate so far: 3240 s of audio in 1620 s of
+        # transcription and 810 s of speaker pass = 4/3 audio-s per s.
+        h._diarize_wall_done = 810.0
+        lines = h._run_details_lines()
+        # 3000 s for this file + 3600 / (4/3) = 2700 s for the queue.
+        self.assertIn("about 1 hour 35 minutes to go", lines[0])
+
+    def test_the_speaker_pass_states_what_it_knows(self):
+        """No transcription figures exist yet, and none are pretended:
+        the pass names itself and the file's length instead, and the
+        "to go" claim waits for transcription."""
+        h = RunCardHarness()
+        h.file_paths.append("a.wav")
+        h.file_status["a.wav"] = "running"
+        h.file_durations["a.wav"] = 846.0
+        h._current_phase_code = "identifying_speakers"
+        h._current_file_path = "a.wav"
+        h._last_file_eta_s = 300.0  # the pass's own estimate
+        lines = h._run_details_lines()
+        self.assertEqual(lines, ["This file: 14 minutes of audio. "
+                                 "Finding the speakers — the first of two "
+                                 "passes."])
+
+    def test_a_finished_run_settles_on_its_line_of_record(self):
+        h = RunCardHarness()
+        h._run_active = lambda: False
+        h._batch_audio_done = 846.0
+        h._last_job_wall = 660.0
+        self.assertEqual(h._run_details_lines(),
+                         ["14 minutes of audio transcribed in 11 minutes."])
 
     def test_a_run_that_cannot_measure_itself_yet_says_nothing(self):
         self.assertEqual(RunCardHarness()._run_details_lines(), [])
@@ -251,6 +334,9 @@ class _DispatchHarness(RunCardHarness):
     """The card as the engine's progress event reaches it."""
 
     _handle_event = TranscriberApp._handle_event
+    _note_phase = TranscriberApp._note_phase
+    _phase_group = TranscriberApp._phase_group
+    _ETA_WARMUP_TRANSCRIBE = TranscriberApp._ETA_WARMUP_TRANSCRIBE
 
     def _run_active(self):
         """A run is going, unless a test says otherwise — a progress figure
@@ -260,6 +346,7 @@ class _DispatchHarness(RunCardHarness):
     def __init__(self, diarize=False, run_active=True):
         self.run_active = run_active
         super().__init__(diarize=diarize)
+        from hebrewscribe.ui.eta import EtaSmoother
         self.title_pct = []
         self.current_phase_var = _Var("")
         self.current_file_var = _Var("a.wav")
@@ -268,6 +355,14 @@ class _DispatchHarness(RunCardHarness):
         self._last_file_speed = None
         self._last_file_eta = None
         self._last_file_elapsed_s = 0.0
+        self._eta_smoother = EtaSmoother()
+        self._eta_phase_group = None
+
+    def _update_banner(self, state, text=""):
+        pass
+
+    def set_tree_row(self, path_str, status=None):
+        self.redrawn.append(path_str)
 
     # -- recorded seam ----------------------------------------------------
     def _apply_app_state(self, state, **kwargs):
@@ -278,9 +373,6 @@ class _DispatchHarness(RunCardHarness):
         pass
 
     def _refresh_run_details(self):
-        pass
-
-    def _update_batch_eta(self):
         pass
 
     def _report(self, phase, percent):
