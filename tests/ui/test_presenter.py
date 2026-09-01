@@ -276,11 +276,11 @@ class TestTheRunCardsDetails:
         assert ["".join(t for t, _f in line)
                 for line in presenter.speaker_pass_parts("14 minutes")] == [
             "This file: 14 minutes of audio. "
-            "Finding the speakers — the first of two passes.",
+            "Identifying the speakers — the first of two passes.",
         ]
         assert ["".join(t for t, _f in line)
                 for line in presenter.speaker_pass_parts(None)] == [
-            "Finding the speakers — the first of two passes.",
+            "Identifying the speakers — the first of two passes.",
         ]
 
     def test_the_settlement_line_once_the_run_is_over(self):
@@ -317,27 +317,35 @@ class TestTheDetailsSentencesCarryTheirFigures:
 class TestTheTimeLeftLine:
     def test_running(self):
         assert presenter.time_left_line("8 minutes") == \
-            "about 8 minutes left on this file"
+            "About 8 minutes left on this file"
 
     def test_running_before_it_can_tell(self):
         """Never a promise it cannot keep: the line says what the app is
         doing — sampling the pace — not that an answer is due."""
-        assert presenter.time_left_line(None) == \
-            "measuring how long this will take"
+        assert presenter.time_left_line(None, phase="transcribing") == \
+            "Measuring how long this will take"
+        assert presenter.time_left_line(
+            None, phase="identifying_speakers") == \
+            "Measuring how long this will take"
+
+    def test_before_the_first_file_it_says_nothing(self):
+        """No phase means no file: the model is loading, and nothing is
+        being measured that the line could honestly describe."""
+        assert presenter.time_left_line(None) == ""
 
     def test_an_estimate_made_during_the_speaker_pass_names_the_pass(self):
         """The hook's estimate covers the speaker pass alone, so claiming
         the whole file would understate every time."""
         assert presenter.time_left_line(
             "5 minutes", phase="identifying_speakers") == \
-            "about 5 minutes left identifying speakers"
+            "About 5 minutes left identifying speakers"
         assert presenter.time_left_line(
             "5 minutes", phase="grouping_speakers") == \
-            "about 5 minutes left identifying speakers"
+            "About 5 minutes left identifying speakers"
 
     def test_the_last_minute_is_not_hedged_twice(self):
         assert presenter.time_left_line("less than a minute") == \
-            "less than a minute left on this file"
+            "Less than a minute left on this file"
         assert presenter.time_left_line(
             "less than a minute", paused=True) == \
             "Paused — less than a minute left when you resume"
@@ -429,9 +437,10 @@ class TestWhatEachPaneCallsItself:
         assert "ישיבה" in line
 
     def test_the_run_pane_states_the_outcome_once_it_is_over(self):
-        assert presenter.outcome_subtitle(4, 5) == "4 files of 5 transcribed"
-        assert presenter.outcome_subtitle(1, 5) == "1 file of 5 transcribed"
-        assert presenter.outcome_subtitle(0, 3) == "0 files of 3 transcribed"
+        assert presenter.outcome_subtitle(4, 5) == "4 of 5 files transcribed"
+        assert presenter.outcome_subtitle(1, 5) == "1 of 5 files transcribed"
+        assert presenter.outcome_subtitle(0, 3) == "0 of 3 files transcribed"
+        assert presenter.outcome_subtitle(0, 1) == "0 of 1 file transcribed"
 
     def test_the_plan_counts_only_what_a_press_would_run(self):
         assert presenter.plan_subtitle(2, "1:10:52", waiting=True) == (
@@ -510,9 +519,14 @@ class TestTheResultCard:
 
     def test_a_run_that_wrote_nothing_claims_no_save(self):
         """The sentence is composed from outcomes, never from the plan: a
-        cancelled run that produced nothing must not state a save."""
+        cancelled run that produced nothing must not state a save — and it
+        names the place it wrote nothing to, rather than restating the
+        headline's negative."""
         assert presenter.result_detail("out2", "Text and Subtitles", 0,
-                                       False, done=0) == "Nothing was saved."
+                                       False, done=0) == \
+            "Nothing was written to “out2”."
+        assert presenter.result_detail("x", "Text", 0, True, done=0) == \
+            "Nothing was written next to the audio."
 
     def test_the_detail_says_what_is_left(self):
         assert presenter.result_detail("Next to the audio", "Text", 3,

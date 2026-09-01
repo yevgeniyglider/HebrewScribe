@@ -431,6 +431,10 @@ class TranscriberApp(tk.Tk):
         # The smoothed time-left figure the card displays (ui/eta.py); the
         # phase group tells it when one pass hands over to the next.
         self._eta_smoother = EtaSmoother()
+        # The "transcribes an hour in about…" figure, held until it has
+        # settled and stepped with the same hysteresis as the time left —
+        # a sentence with fact grammar must not jitter like a ticker.
+        self._hour_takes_smoother = EtaSmoother()
         self._eta_phase_group: Optional[str] = None
         # The engine's phase code as last posted, for every surface that
         # follows the phase: banner, running row, time-left wording.
@@ -445,9 +449,11 @@ class TranscriberApp(tk.Tk):
         self._transcribe_wall_current: float = 0.0
         self._diarize_wall_done: float = 0.0
         self._diarize_wall_current: float = 0.0
-        # Transcript text on its way to the pane, in word-sized chunks.
+        # Transcript text on its way to the pane, in word-sized chunks,
+        # and the fractional insert credit carried between ticks.
         self._reveal_queue: deque = deque()
         self._reveal_after_id: Optional[str] = None
+        self._reveal_credit: float = 0.0
 
         self.format_vars = {fmt: tk.BooleanVar(value=fmt in self.config_data.get("last_formats", ["txt", "srt"])) for fmt in OUTPUT_FORMATS}
         self.prevent_sleep_var = tk.BooleanVar(value=self.config_data.get("prevent_sleep", True))
@@ -471,6 +477,11 @@ class TranscriberApp(tk.Tk):
 
         # Elapsed ticker (1-second independent refresh)
         self._elapsed_ticker_id: Optional[str] = None
+        # Liveness: when the engine last reported progress, and the
+        # breathing ticker that watches the gap.
+        self._last_progress_mono: float = 0.0
+        self._liveness_id: Optional[str] = None
+        self._liveness_soft: bool = False
         self._vram_ticker_id: Optional[str] = None
         self._current_file_path: Optional[str] = None  # path of file being transcribed
 
@@ -2159,7 +2170,10 @@ class TranscriberApp(tk.Tk):
     # reads the same text a direct insert would have produced.
 
     _REVEAL_INTERVAL_MS = 100
-    _REVEAL_DRAIN_SEC = 7.0
+    _REVEAL_DRAIN_SEC = 9.5
+    # The floor keeps the tail of a burst from stretching without end;
+    # the drain target keeps its head from emptying the buffer early.
+    _REVEAL_MIN_PER_TICK = 0.5
     # Past this backlog the pacing has lost the engine for good; catching
     # up at once beats an ever-growing lag.
     _REVEAL_CAP = 600
@@ -2188,8 +2202,12 @@ class TranscriberApp(tk.Tk):
             self._flush_reveal()
             return
         ticks = self._REVEAL_DRAIN_SEC * 1000.0 / self._REVEAL_INTERVAL_MS
-        count = max(1, int(len(self._reveal_queue) / ticks) + 1)
-        self._insert_revealed(count)
+        self._reveal_credit += max(len(self._reveal_queue) / ticks,
+                                   self._REVEAL_MIN_PER_TICK)
+        count = int(self._reveal_credit)
+        if count:
+            self._reveal_credit -= count
+            self._insert_revealed(count)
         self._start_reveal_ticker()
 
     def _insert_revealed(self, count: int) -> None:
@@ -2209,6 +2227,10 @@ class TranscriberApp(tk.Tk):
         self.preview_text.configure(state="disabled")
         if at_bottom:
             self.preview_text.see("end")
+        # Text landing on screen is motion the liveness watcher must
+        # count: the engine reports in multi-second batches, and only a
+        # card where nothing at all moves should breathe.
+        self._last_progress_mono = time.monotonic()
 
     def _flush_reveal(self) -> None:
         """Insert everything still queued, at once.
@@ -2219,6 +2241,7 @@ class TranscriberApp(tk.Tk):
         if self._reveal_after_id is not None:
             self.after_cancel(self._reveal_after_id)
             self._reveal_after_id = None
+        self._reveal_credit = 0.0
         if self._reveal_queue:
             self._insert_revealed(len(self._reveal_queue))
 
@@ -2231,6 +2254,7 @@ class TranscriberApp(tk.Tk):
         if self._reveal_after_id is not None:
             self.after_cancel(self._reveal_after_id)
             self._reveal_after_id = None
+        self._reveal_credit = 0.0
         self._reveal_queue.clear()
 
     def _note_speaker(self, label: str) -> None:
@@ -4319,7 +4343,7 @@ class TranscriberApp(tk.Tk):
                 # The run has begun as far as the window is concerned.
                 self._update_banner(
                     "running",
-                    presenter.running_banner_word(self._current_phase_code))
+                    presenter.running_banner_word(self._surface_phase()))
                 self._hide_plan_card()
                 return
             pct_str = f" \u00b7 {file_pct:.0f}%" if file_pct >= 0 else ""
@@ -4343,7 +4367,7 @@ class TranscriberApp(tk.Tk):
             # title carries them for a minimised window.
             self._update_banner(
                 "running",
-                presenter.running_banner_word(self._current_phase_code))
+                presenter.running_banner_word(self._surface_phase()))
             self._hide_plan_card()
         elif state == "complete":
             done = kwargs.get("done", 0)
@@ -5232,9 +5256,12 @@ class TranscriberApp(tk.Tk):
         """Open or close the run's own totals under the file's progress."""
         self._run_details_open = not self._run_details_open
         if self._run_details_open:
-            self._refresh_run_details()
+            # Packed before the first refresh: the height correction
+            # below measures wrapped lines, and an unmapped Text wraps
+            # at no width at all.
             self._run_details_panel.pack(fill="x", pady=(self._s(12), 0),
                                          before=self._run_footer_rule)
+            self._refresh_run_details()
             self._run_details_link.configure(text="Details ▴")
         else:
             self._run_details_panel.pack_forget()
@@ -5258,16 +5285,45 @@ class TranscriberApp(tk.Tk):
             for part, figure in line:
                 text.insert("end", part, "figure" if figure else "")
         text.configure(state="disabled")
+        # Height in display lines: a sentence that wraps takes two of
+        # them, and a height counted in sentences clipped the last
+        # sentence out of the box.
+        try:
+            text.update_idletasks()
+            if text.winfo_ismapped():
+                display = text.count("1.0", "end", "displaylines")
+                if isinstance(display, tuple):
+                    display = display[0]
+                if display:
+                    text.configure(height=max(1, int(display)))
+        except tk.TclError:
+            pass
 
     # How long transcription's early estimates run high while the model
     # warms up, and so how long the card's figure holds back after the
     # pass begins. The speaker pass's estimate arrives already gated by
     # the engine and needs no second gate.
     _ETA_WARMUP_TRANSCRIBE = 20.0
+    # How long the throughput figure watches its own samples before the
+    # first publish; the earliest readings carry the model's warm-up.
+    _HOUR_TAKES_WARMUP = 30.0
 
     def _phase_group(self, phase: str) -> str:
         return ("speaker" if phase in presenter.SPEAKER_PHASES
                 else "transcribe")
+
+    def _surface_phase(self) -> str:
+        """The phase the banner and the running row name.
+
+        "preparing" converts the audio for the pass that follows it, so a
+        speaker run's surfaces name that pass rather than flashing
+        "Transcribing" for the second the conversion takes. getattr:
+        harness tests borrow the row renderer without the app's __init__.
+        """
+        phase = getattr(self, "_current_phase_code", "")
+        if phase == "preparing" and getattr(self, "_run_diarize", False):
+            return "identifying_speakers"
+        return phase
 
     def _note_phase(self, phase: str) -> None:
         """Record the engine's phase and move every surface that follows it.
@@ -5294,8 +5350,9 @@ class TranscriberApp(tk.Tk):
                 self._run_time_left_var.set(
                     presenter.time_left_line(None, phase=phase))
         if self._run_active():
-            self._update_banner("running",
-                                presenter.running_banner_word(phase))
+            self._update_banner(
+                "running",
+                presenter.running_banner_word(self._surface_phase()))
             if self._current_file_path:
                 self.set_tree_row(self._current_file_path)
 
@@ -5381,14 +5438,15 @@ class TranscriberApp(tk.Tk):
 
         Transcription wall time only: the speaker pass in the denominator
         turned this figure into "30 hours" on a card labelled
-        "transcribes". Silent until a sample worth trusting exists.
+        "transcribes". Silent until a sample worth trusting exists, then
+        smoothed — audio arrives in batches while the clock runs even, so
+        the raw ratio wobbles a few minutes either way between batches.
         """
         done = self._batch_audio_done + getattr(
             self, "_batch_audio_done_current", 0.0)
         wall = self._transcribe_wall()
-        if done < 30.0 or wall < 10.0:
-            return None
-        return 3600.0 * wall / done
+        raw = 3600.0 * wall / done if done >= 30.0 and wall >= 10.0 else None
+        return self._hour_takes_smoother.update(time.monotonic(), raw)
 
     def _batch_remaining_s(self) -> Optional[float]:
         """Seconds left for the whole run, or None while it cannot say.
@@ -5984,8 +6042,10 @@ class TranscriberApp(tk.Tk):
         """
         # getattr: harness tests borrow this method without the app's
         # __init__, the same allowance _shown_status makes.
-        phase = (getattr(self, "_current_phase_code", "")
-                 if path_str == getattr(self, "_current_file_path", None)
+        surface = getattr(self, "_surface_phase", None)
+        phase = (surface()
+                 if surface and path_str == getattr(
+                     self, "_current_file_path", None)
                  else "")
         return (format_hms(self.file_durations.get(path_str)),
                 presenter.status_text(self._shown_status(path_str), phase),
@@ -6471,6 +6531,7 @@ class TranscriberApp(tk.Tk):
         else:
             self._hide_run_controls()
             self._stop_pause_blink()
+            self._stop_liveness_ticker()
             self._sleep_inhibitor.release()
             # Nothing is running, so nothing carries the run's colour and no
             # row is being held.
@@ -6549,6 +6610,7 @@ class TranscriberApp(tk.Tk):
         self._ack_pending = None
         self._eta_phase_group = None
         self._eta_smoother.reset()
+        self._hour_takes_smoother.reset(warmup=self._HOUR_TAKES_WARMUP)
         # Before the card is first drawn below: a rerun must not open on
         # the previous run's estimate.
         self._last_file_eta = None
@@ -6627,6 +6689,7 @@ class TranscriberApp(tk.Tk):
             # Both readings refresh only while that thread is alive, so
             # they are started once it exists.
             self._start_elapsed_ticker()
+            self._start_liveness_ticker()
             self._refresh_vram()
         except Exception:
             # No worker was started, so nothing will post done/failed and
@@ -6660,6 +6723,56 @@ class TranscriberApp(tk.Tk):
         self.job_status_var.set("Resuming…")
         self._stop_pause_blink()
         self.log("Resume requested.")
+
+    # Seconds without an engine report before the card starts breathing.
+    # Above the speaker pass's own ~4 s batch cadence, so the figure holds
+    # steady through normal work and moves only in a genuine stall.
+    _STALL_AFTER_S = 5.0
+
+    def _liveness_fg(self) -> str:
+        """The figure's resting colour for the run's current state."""
+        return (self.CLR_PAUSED_FG if self._run_paused
+                else self.CLR_RUNNING_FG)
+
+    def _soft_fg(self, hex_color: str) -> str:
+        """*hex_color* blended toward the card, for the breath's far end."""
+        r, g, b = self._hex_to_rgb(hex_color)
+        br, bg_, bb = self._hex_to_rgb(C.BG_CARD)
+        mix = 0.45
+        return "#%02x%02x%02x" % (int(r + (br - r) * mix),
+                                  int(g + (bg_ - g) * mix),
+                                  int(b + (bb - b) * mix))
+
+    def _start_liveness_ticker(self) -> None:
+        self._stop_liveness_ticker()
+        self._last_progress_mono = time.monotonic()
+        self._liveness_tick()
+
+    def _liveness_tick(self) -> None:
+        if not (self.worker_thread and self.worker_thread.is_alive()):
+            self._liveness_id = None
+            return
+        stalled = (not self._run_paused and not self._ack_pending
+                   and time.monotonic() - self._last_progress_mono
+                   > self._STALL_AFTER_S)
+        if stalled:
+            self._liveness_soft = not self._liveness_soft
+            colour = (self._soft_fg(self._liveness_fg())
+                      if self._liveness_soft else self._liveness_fg())
+        else:
+            self._liveness_soft = False
+            colour = self._liveness_fg()
+        try:
+            self._run_pct_label.configure(foreground=colour)
+        except tk.TclError:
+            pass
+        self._liveness_id = self.after(700, self._liveness_tick)
+
+    def _stop_liveness_ticker(self) -> None:
+        if self._liveness_id:
+            self.after_cancel(self._liveness_id)
+            self._liveness_id = None
+        self._liveness_soft = False
 
     def _start_pause_blink(self) -> None:
         """Begin blinking '[Paused]' in the title bar for visual pause feedback."""
@@ -6815,6 +6928,10 @@ class TranscriberApp(tk.Tk):
         self._stop_pause_blink()
         self._ack_pending = "cancelling"
         self._run_time_left_var.set("Cancelling…")
+        # Neither can act on a run that is being cancelled; leaving them
+        # live invites a click the engine will ignore.
+        self._show_pause_or_resume(self._run_paused, enabled=False)
+        self._set_button_enabled(self.stop_button, False)
         self.job_status_var.set("Cancel requested. Stopping at the next safe point.")
         self.log("Immediate cancel requested.")
 
@@ -7265,7 +7382,7 @@ class TranscriberApp(tk.Tk):
             self.job_status_var.set("Loading model\u2026")
             self._update_banner(
                 "running",
-                presenter.running_banner_word(self._current_phase_code))
+                presenter.running_banner_word(self._surface_phase()))
         elif kind == "current_file":
             self.current_file_var.set(bidi_name(payload.get("name", "--")))
             phase = payload.get("phase", "")
@@ -7291,6 +7408,7 @@ class TranscriberApp(tk.Tk):
                 # itself; the run is over and this figure is about nothing.
                 return
             self._ensure_determinate_progress()
+            self._last_progress_mono = time.monotonic()
             self.current_phase_var.set(
                 presenter.phase_label(payload["phase"])
                 if payload.get("phase") else self.current_phase_var.get())
@@ -7387,6 +7505,7 @@ class TranscriberApp(tk.Tk):
                                   total=self._current_file_total,
                                   filename=payload.get("name", ""))
         elif kind == "preview":
+            self._last_progress_mono = time.monotonic()
             text = payload.get("text", "").strip()
             if text:
                 self._append_preview(
@@ -7459,10 +7578,13 @@ class TranscriberApp(tk.Tk):
                 self._taskbar.set_state(TaskbarProgress.TBPF_NORMAL)
                 self._update_banner(
                     "running",
-                    presenter.running_banner_word(self._current_phase_code))
+                    presenter.running_banner_word(self._surface_phase()))
         elif kind == "done":
             self._ensure_determinate_progress()
             self._ack_pending = None
+            # The card is coming down; its line must not hold the last
+            # promise for whatever reads the state later.
+            self._run_time_left_var.set("")
             self._flush_reveal()
             self._stop_elapsed_ticker()
             self._stop_vram_ticker()

@@ -99,6 +99,10 @@ class RunCardHarness:
         self._last_file_eta_s = None
         self._ack_pending = None
         self._current_phase_code = ""
+        # Warm-up collapsed to zero: these tests are about the figures the
+        # sentences carry, not the settling delay.
+        from hebrewscribe.ui.eta import EtaSmoother
+        self._hour_takes_smoother = EtaSmoother()
         # What the Details sentences read.
         self._batch_audio_done = 0.0
         self._batch_audio_done_current = 0.0
@@ -165,7 +169,7 @@ class TestTheCardLeadsWithTheFilesPercentage(unittest.TestCase):
         h = RunCardHarness(diarize=True)
         h._progress("identifying_speakers", 30.0, eta_seconds=300)
         self.assertEqual(h._run_time_left_var.get(),
-                         "about 5 minutes left identifying speakers")
+                         "About 5 minutes left identifying speakers")
 
     def test_the_handover_retires_the_finished_pass_s_line(self):
         """The next progress event can be seconds away while the new pass
@@ -176,7 +180,18 @@ class TestTheCardLeadsWithTheFilesPercentage(unittest.TestCase):
         h._run_time_left_var.set("less than a minute left identifying speakers")
         h._note_phase("transcribing")
         self.assertEqual(h._run_time_left_var.get(),
-                         "measuring how long this will take")
+                         "Measuring how long this will take")
+
+    def test_preparing_on_a_speaker_run_is_named_as_the_pass(self):
+        """The conversion step feeds the speaker pass, so the banner and
+        the running row name that pass rather than flashing "Transcribing"
+        for the second it takes."""
+        h = _DispatchHarness(diarize=True)
+        h._current_phase_code = "preparing"
+        self.assertEqual(h._surface_phase(), "identifying_speakers")
+        h2 = _DispatchHarness(diarize=False)
+        h2._current_phase_code = "preparing"
+        self.assertEqual(h2._surface_phase(), "preparing")
 
     def test_an_acknowledgment_in_flight_is_not_talked_over(self):
         """A Pause or Cancel click owns the line until the engine reports;
@@ -315,8 +330,8 @@ class TestTheDetailsSentences(unittest.TestCase):
         h._last_file_eta_s = 300.0  # the pass's own estimate
         lines = h._run_details_lines()
         self.assertEqual(lines, ["This file: 14 minutes of audio. "
-                                 "Finding the speakers — the first of two "
-                                 "passes."])
+                                 "Identifying the speakers — the first of "
+                                 "two passes."])
 
     def test_a_finished_run_settles_on_its_line_of_record(self):
         h = RunCardHarness()
@@ -336,6 +351,7 @@ class _DispatchHarness(RunCardHarness):
     _handle_event = TranscriberApp._handle_event
     _note_phase = TranscriberApp._note_phase
     _phase_group = TranscriberApp._phase_group
+    _surface_phase = TranscriberApp._surface_phase
     _ETA_WARMUP_TRANSCRIBE = TranscriberApp._ETA_WARMUP_TRANSCRIBE
 
     def _run_active(self):

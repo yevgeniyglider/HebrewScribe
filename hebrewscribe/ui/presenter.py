@@ -143,7 +143,7 @@ def speaker_pass_parts(file_audio: Optional[str]) -> "list[list[tuple]]":
     if file_audio:
         line += [("This file: ", False), (file_audio, True),
                  (" of audio. ", False)]
-    line.append(("Finding the speakers — the first of two passes.", False))
+    line.append(("Identifying the speakers — the first of two passes.", False))
     return [line]
 
 
@@ -177,11 +177,15 @@ def time_left_line(remaining: Optional[str], paused: bool = False,
             return f"Paused — {about}{remaining} left identifying speakers"
         return (f"Paused — {about}{remaining} left when you resume"
                 if remaining else "Paused")
-    if remaining and phase in SPEAKER_PHASES:
-        return f"{about}{remaining} left identifying speakers"
     if remaining:
-        return f"{about}{remaining} left on this file"
-    return "measuring how long this will take"
+        head = (remaining[0].upper() + remaining[1:] if remaining == _FLOOR
+                else f"About {remaining}")
+        tail = ("identifying speakers" if phase in SPEAKER_PHASES
+                else "on this file")
+        return f"{head} left {tail}"
+    # No phase means no file yet — the model is loading, and nothing is
+    # being measured that the line could honestly describe.
+    return "Measuring how long this will take" if phase else ""
 
 
 # -- the state banner ------------------------------------------------------
@@ -422,8 +426,8 @@ def run_subtitle(idx: int, total: int, name: str) -> str:
 
 def outcome_subtitle(done: int, total: int) -> str:
     """The same line once the run is over: what it got through."""
-    counted = "1 file" if done == 1 else f"{done} files"
-    return f"{counted} of {total} transcribed"
+    unit = "file" if total == 1 else "files"
+    return f"{done} of {total} {unit} transcribed"
 
 
 # -- the queue's own line --------------------------------------------------
@@ -496,7 +500,11 @@ def result_detail(save_to: str, formats: str, not_started: int,
         left = (f"{counted} not started. Start again to carry on with "
                 f"{rest}.")
     if not done:
-        return left or "Nothing was saved."
+        if left:
+            return left
+        where = ("next to the audio" if beside_the_audio
+                 else f"to “{save_to}”")
+        return f"Nothing was written {where}."
     where = ("next to the audio" if beside_the_audio
              else f"to “{save_to}”")
     saved = f"Saved {where} as {formats}."

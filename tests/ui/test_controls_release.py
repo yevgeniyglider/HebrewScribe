@@ -83,6 +83,9 @@ class _ReleaseHarness:
     def _hide_run_controls(self):
         pass
 
+    def _stop_liveness_ticker(self):
+        pass
+
     def _stop_pause_blink(self):
         pass
 
