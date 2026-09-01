@@ -6,8 +6,8 @@ imports only the engine, so it works wherever the core's dependencies do,
 graphical session or not.
 
 Exit codes: 0 all files transcribed; 1 something failed; 2 the environment
-cannot run at all (bad usage, or no transcription engine installed);
-130 cancelled from the keyboard.
+cannot run at all (bad usage, an unusable output folder, or no
+transcription engine installed); 130 cancelled from the keyboard.
 """
 
 import argparse
@@ -89,7 +89,8 @@ def _build_parser() -> argparse.ArgumentParser:
     t.add_argument("--diarize", action="store_true",
                    help="identify speakers and label the transcript")
     t.add_argument("--speakers", type=int, default=0, metavar="N",
-                   help="expected speaker count (default: detect)")
+                   help="expected speaker count, used with --diarize "
+                        "(default: detect)")
     t.add_argument("--overwrite", action="store_true",
                    help="replace transcripts that already exist")
     return parser
@@ -115,6 +116,16 @@ def _validate(args) -> List[str]:
     if bad or not formats:
         print(f"Unknown output format: {', '.join(bad) or '(none)'}",
               file=sys.stderr)
+        raise SystemExit(EXIT_ENVIRONMENT)
+    if args.speakers < 0:
+        print("The speaker count cannot be negative.", file=sys.stderr)
+        raise SystemExit(EXIT_ENVIRONMENT)
+    if args.speakers and not args.diarize:
+        # Refused rather than ignored: the count only steers the speaker
+        # pass, and a run that silently drops an option cannot be trusted
+        # from a script.
+        print("--speakers needs --diarize; without it no speakers are "
+              "identified.", file=sys.stderr)
         raise SystemExit(EXIT_ENVIRONMENT)
     args.format_list = formats
     return paths
@@ -166,9 +177,11 @@ def _run_transcribe(args) -> int:
         out_dir.mkdir(parents=True, exist_ok=True)
         probe_output_dir(out_dir)
     except OSError as e:
+        # A pre-flight refusal, like every check in _validate: the run has
+        # not started, so it shares their exit code.
         print(f"Cannot write to the output folder: {out_dir}\n"
               f"{e.strerror or e}", file=sys.stderr)
-        return EXIT_FAILED
+        raise SystemExit(EXIT_ENVIRONMENT)
 
     opts = RunOptions(
         backend=backend,
@@ -180,7 +193,7 @@ def _run_transcribe(args) -> int:
         compute_type="auto",
         formats=args.format_list,
         diarize=args.diarize,
-        num_speakers=max(0, args.speakers),
+        num_speakers=args.speakers,
         diarize_device="auto",
         overwrite_outputs=args.overwrite,
         # The default preset's tuning, exactly as the window applies it.

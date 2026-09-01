@@ -60,25 +60,48 @@ class TestParsing:
             cli.main(["transcribe", str(p)])
         assert e.value.code == cli.EXIT_ENVIRONMENT
 
-    def test_every_pre_flight_refusal_uses_the_same_code(self, tmp_path):
-        """A missing file, an unsupported type and an unknown format are one
-        kind of problem; a script cannot act on them differently."""
+    def test_every_pre_flight_refusal_uses_the_same_code(self, tmp_path,
+                                                         monkeypatch):
+        """A missing file, an unsupported type, an unknown format and an
+        unwritable output folder are one kind of problem; a script cannot
+        act on them differently."""
         notes = tmp_path / "notes.txt"
         notes.write_text("hello", encoding="utf-8")
         wav = tmp_path / "clip.wav"
         wav.write_bytes(b"RIFF")
+        monkeypatch.setattr(cli, "_backend_or_exit",
+                            lambda: "faster-whisper")
+
+        def refuse(path):
+            raise OSError(13, "Permission denied")
+
+        monkeypatch.setattr(cli, "probe_output_dir", refuse)
         codes = []
         for argv in (["transcribe", str(tmp_path / "absent.wav")],
                      ["transcribe", str(notes)],
-                     ["transcribe", str(wav), "--formats", "docx"]):
+                     ["transcribe", str(wav), "--formats", "docx"],
+                     ["transcribe", str(wav), "-o", str(tmp_path / "out")]):
             with pytest.raises(SystemExit) as e:
                 cli.main(argv)
             codes.append(e.value.code)
-        assert codes == [cli.EXIT_ENVIRONMENT] * 3
+        assert codes == [cli.EXIT_ENVIRONMENT] * 4
 
     def test_an_unknown_format_is_an_environment_error(self, wav):
         with pytest.raises(SystemExit) as e:
             cli.main(["transcribe", str(wav), "--formats", "docx"])
+        assert e.value.code == cli.EXIT_ENVIRONMENT
+
+    def test_speakers_without_diarize_is_bad_usage(self, wav, capsys):
+        """The count only steers the speaker pass; a run that silently
+        dropped it would exit 0 with no labels in the output."""
+        with pytest.raises(SystemExit) as e:
+            cli.main(["transcribe", str(wav), "--speakers", "3"])
+        assert e.value.code == cli.EXIT_ENVIRONMENT
+        assert "--diarize" in capsys.readouterr().err
+
+    def test_a_negative_speaker_count_is_bad_usage(self, wav):
+        with pytest.raises(SystemExit) as e:
+            cli.main(["transcribe", str(wav), "--diarize", "--speakers=-1"])
         assert e.value.code == cli.EXIT_ENVIRONMENT
 
     def test_bad_usage_exits_two(self):
