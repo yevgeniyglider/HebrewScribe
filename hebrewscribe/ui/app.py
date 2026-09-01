@@ -4826,11 +4826,42 @@ class TranscriberApp(tk.Tk):
                 return
             path_str = self._path_for_item(selected[0])
         error = self.file_errors.get(path_str)
-        if error:
-            messagebox.showerror(f"Error: {bidi_name(Path(path_str).name)}",
-                                 error, parent=self)
-        else:
+        if not error:
             messagebox.showinfo("No error", "No error recorded for this file.", parent=self)
+            return
+        # A dialog of its own rather than a messagebox: the row carries one
+        # sentence, and the log file holds the full record of the failure —
+        # this is the one surface a failed file offers, so it is where the
+        # way to that record belongs.
+        _s = self._s
+        dlg = tk.Toplevel(self)
+        dlg.title(f"Error: {bidi_name(Path(path_str).name)}")
+        dlg.resizable(False, False)
+        dlg.transient(self)
+        dlg.grab_set()
+        if self._icon_path:
+            dlg.iconbitmap(self._icon_path)
+        frame = ttk.Frame(dlg, padding=_s(16))
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text=error, wraplength=_s(420),
+                  justify="left").pack(anchor="w")
+        ttk.Label(frame, text="The log folder holds the technical details.",
+                  font=self.FONT_SMALL,
+                  foreground=C.TEXT_MUTED).pack(anchor="w", pady=(_s(8), 0))
+        btns = ttk.Frame(frame)
+        btns.pack(fill="x", pady=(_s(14), 0))
+
+        def _open_logs():
+            try:
+                _open_path(get_log_dir())
+            except Exception:
+                logger.debug("Could not open the log folder", exc_info=True)
+
+        self._make_button(btns, text="Open log folder",
+                          command=_open_logs).pack(side="left")
+        self._make_button(btns, text="Close",
+                          command=dlg.destroy).pack(side="right")
+        self._bind_dialog_dismiss(dlg, dlg.destroy)
 
     def _on_tree_double_click(self, event) -> None:
         """Double-click on a failed row shows its full error."""
