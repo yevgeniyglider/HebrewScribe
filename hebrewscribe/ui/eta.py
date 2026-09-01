@@ -71,7 +71,13 @@ class EtaSmoother:
         if (self._decay and self._displayed is not None
                 and self._last_now is not None):
             aged = min(max(0.0, now - self._last_now), _DECAY_CAP_SEC)
-            self._displayed = max(0.0, self._displayed - aged)
+            lowered = max(0.0, self._displayed - aged)
+            # The clock alone spends the promise only down to the last
+            # minute's boundary: "less than a minute" claims the pass is
+            # ending, and only an engine estimate may say that.
+            if self._displayed >= _FLOOR_SEC:
+                lowered = max(_FLOOR_SEC, lowered)
+            self._displayed = lowered
         self._last_now = now
         if eta is None or eta < 0:
             return self._displayed

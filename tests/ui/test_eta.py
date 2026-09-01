@@ -121,6 +121,24 @@ class TestTheCountdownAges:
         # below it and never once published a rise.
         assert shown < 200.0
 
+    def test_decay_stops_at_the_last_minute_boundary(self):
+        """The clock alone spends the promise only down to the last
+        minute: while the engine still promises more, the display never
+        says "less than a minute"."""
+        s = EtaSmoother(decay=True)
+        s.update(0.0, 300.0)
+        for i in range(1, 400):
+            shown = s.update(float(i), 300.0)
+            assert shown >= 60.0
+        assert shown == 60.0
+
+    def test_below_the_floor_the_estimate_still_leads_down(self):
+        """A sub-minute display published by the engine keeps aging to
+        zero — down there the words are one reading either way."""
+        s = EtaSmoother(decay=True)
+        s.update(0.0, 45.0)
+        assert s.update(10.0, None) == 35.0
+
     def test_a_genuine_slip_still_raises_the_promise(self):
         s = EtaSmoother(decay=True)
         s.update(0.0, 300.0)
