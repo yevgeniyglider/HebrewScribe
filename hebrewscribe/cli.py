@@ -11,6 +11,7 @@ transcription engine installed); 130 cancelled from the keyboard.
 """
 
 import argparse
+import logging
 import queue
 import sys
 import time
@@ -155,16 +156,25 @@ def _render(kind: str, payload: dict, state: dict, files) -> None:
         if pct is not None and now - state.get("dl_last", 0.0) >= 1.0:
             state["dl_last"] = now
             print(f"  {pct:.0f}%")
-    elif kind == LOG and payload.get("level") == "warning":
-        print(payload["message"], file=sys.stderr)
+    elif kind == LOG:
+        if payload.get("level") == "warning":
+            print(payload["message"], file=sys.stderr)
+        # Everything the engine logs — a failed file's traceback included —
+        # goes to the log file, at a level the console handler stays quiet
+        # for; the terminal keeps its one line per event.
+        logging.getLogger("HebrewScribe").debug("%s", payload["message"])
     elif kind in (FAILED, FATAL_ERROR):
         print(payload["message"].splitlines()[0], file=sys.stderr)
+        logging.getLogger("HebrewScribe").debug("%s", payload["message"])
         state["fatal"] = True
     elif kind == DONE:
         state["done"] = payload
 
 
 def _run_transcribe(args) -> int:
+    # The same rotating log file the window writes: a failure's traceback
+    # must be readable after the run, whichever way it was started.
+    setup_logging()
     paths = _validate(args)
     backend = _backend_or_exit()
     language = args.language
