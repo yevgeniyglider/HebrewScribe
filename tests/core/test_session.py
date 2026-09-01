@@ -413,7 +413,7 @@ class TestSessionStart:
             s.thread.join(10)
         kinds = [k for k, _ in events]
         assert kinds == ["fatal_error"], kinds
-        assert "message" in events[0][1]
+        assert events[0][1]["code"] == "worker_crashed"
 
 
 class TestThePauseClock:

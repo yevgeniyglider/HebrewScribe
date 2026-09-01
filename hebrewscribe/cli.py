@@ -163,9 +163,14 @@ def _render(kind: str, payload: dict, state: dict, files) -> None:
         # goes to the log file, at a level the console handler stays quiet
         # for; the terminal keeps its one line per event.
         logging.getLogger("HebrewScribe").debug("%s", payload["message"])
-    elif kind in (FAILED, FATAL_ERROR):
+    elif kind == FAILED:
         print(payload["message"].splitlines()[0], file=sys.stderr)
         logging.getLogger("HebrewScribe").debug("%s", payload["message"])
+        state["fatal"] = True
+    elif kind == FATAL_ERROR:
+        line = "Unexpected internal error. The details are in the log file."
+        print(line, file=sys.stderr)
+        logging.getLogger("HebrewScribe").debug("%s", line)
         state["fatal"] = True
     elif kind == DONE:
         state["done"] = payload

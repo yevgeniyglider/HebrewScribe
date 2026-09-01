@@ -35,13 +35,13 @@ FATAL_ERROR = "fatal_error"            # the worker thread itself crashed
 DOWNLOAD_START = "download_start"      # a model download began
 DOWNLOAD_PROGRESS = "download_progress"  # bytes moved so far
 DOWNLOAD_DONE = "download_done"        # the download completed
-SELFTEST_PROGRESS = "selftest_progress"  # the current self-test step
+SELFTEST_PROGRESS = "selftest_progress"  # the current self-test step, as a code
 
 # --- Live recorder ---------------------------------------------------------
 REC_STATUS = "rec_status"              # one-line recorder status
 REC_LEVEL = "rec_level"                # microphone level, 0.0-1.0
 REC_TEXT = "rec_text"                  # the accumulated dictation text
-REC_ERROR = "rec_error"                # a recorder error, user-readable
+REC_ERROR = "rec_error"                # a recorder error, as a code
 REC_STOPPED = "rec_stopped"            # the recorder finished shutting down
 
 REQUIRED_KEYS: Dict[str, FrozenSet[str]] = {
@@ -63,7 +63,7 @@ REQUIRED_KEYS: Dict[str, FrozenSet[str]] = {
     RESUMED: frozenset(),
     DONE: frozenset({"done_count", "failed_count", "cancelled", "stopped"}),
     FAILED: frozenset({"message"}),
-    FATAL_ERROR: frozenset({"message"}),
+    FATAL_ERROR: frozenset({"code"}),
     DOWNLOAD_START: frozenset({"repo_id"}),
     DOWNLOAD_PROGRESS: frozenset({"downloaded", "total", "file_desc"}),
     DOWNLOAD_DONE: frozenset({"repo_id"}),
@@ -71,7 +71,7 @@ REQUIRED_KEYS: Dict[str, FrozenSet[str]] = {
     REC_STATUS: frozenset({"code"}),
     REC_LEVEL: frozenset({"level"}),
     REC_TEXT: frozenset({"text", "language"}),
-    REC_ERROR: frozenset({"message"}),
+    REC_ERROR: frozenset({"code"}),
     REC_STOPPED: frozenset(),
 }
 
@@ -92,6 +92,8 @@ OPTIONAL_KEYS: Dict[str, FrozenSet[str]] = {
     PREVIEW: frozenset({"new_turn", "speaker_label", "segment_advance"}),
     REC_STOPPED: frozenset({"finished"}),
     REC_STATUS: frozenset({"spec", "percent"}),
+    # The diagnostic detail behind the code, for the frontend to show.
+    REC_ERROR: frozenset({"error"}),
 }
 
 EVENT_KINDS: FrozenSet[str] = frozenset(REQUIRED_KEYS)

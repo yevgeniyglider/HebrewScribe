@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -1697,9 +1697,14 @@ SELFTEST_CHECK_COUNT = 7
 
 @dataclass
 class SelfTestCheck:
-    """One self-test step's outcome."""
+    """One self-test step's outcome.
+
+    ``code`` names the outcome and ``params`` carries its figures; the
+    frontend words them.
+    """
     status: str              # "ok" | "warn" | "fail" | "skip"
-    detail: str
+    code: str
+    params: Dict[str, object] = field(default_factory=dict)
 
 
 @dataclass
@@ -1740,34 +1745,34 @@ def run_selftest(host: ProgressHost, backend: str, device: str,
         # --- 1. Fixture ---
         audio = _selftest_audio_path()
         if audio is None or not audio.exists():
-            checks.append(SelfTestCheck("fail", "Test audio clip not found"))
+            checks.append(SelfTestCheck("fail", "audio_missing"))
             return SelfTestResult(False, checks, None, time.time() - start)
-        checks.append(SelfTestCheck("ok", f"Test audio clip found ({audio.name})"))
+        checks.append(SelfTestCheck("ok", "audio_found", {"name": audio.name}))
 
         # --- 2. ffmpeg ---
         if ffmpeg_available():
-            checks.append(SelfTestCheck("ok", "ffmpeg is available"))
+            checks.append(SelfTestCheck("ok", "ffmpeg_ok"))
         else:
-            checks.append(SelfTestCheck("warn", "ffmpeg not found (pre-conversion disabled)"))
+            checks.append(SelfTestCheck("warn", "ffmpeg_missing"))
 
         # --- 3. Backend import ---
         if backend == "faster-whisper":
             try:
                 import faster_whisper  # noqa: F401
-                checks.append(SelfTestCheck("ok", "faster-whisper is installed"))
+                checks.append(SelfTestCheck("ok", "backend_ok", {"backend": "faster-whisper"}))
             except ImportError:
-                checks.append(SelfTestCheck("fail", "faster-whisper is not installed"))
+                checks.append(SelfTestCheck("fail", "backend_missing", {"backend": "faster-whisper"}))
                 return SelfTestResult(False, checks, None, time.time() - start)
         else:
             try:
                 import whisper  # noqa: F401
-                checks.append(SelfTestCheck("ok", "openai-whisper is installed"))
+                checks.append(SelfTestCheck("ok", "backend_ok", {"backend": "openai-whisper"}))
             except ImportError:
-                checks.append(SelfTestCheck("fail", "openai-whisper is not installed"))
+                checks.append(SelfTestCheck("fail", "backend_missing", {"backend": "openai-whisper"}))
                 return SelfTestResult(False, checks, None, time.time() - start)
 
         # --- 4. Model load ---
-        host.post_event("selftest_progress", step="Loading test model…")
+        host.post_event("selftest_progress", step="loading_model")
         test_opts = RunOptions(
             backend=backend,
             model_spec=SELFTEST_MODEL if backend == "faster-whisper" else "tiny",
@@ -1783,10 +1788,10 @@ def run_selftest(host: ProgressHost, backend: str, device: str,
             formats=["txt"],
         )
         model, resolved_device = load_model(host, test_opts)
-        checks.append(SelfTestCheck("ok", f"Model loaded on {resolved_device}"))
+        checks.append(SelfTestCheck("ok", "model_loaded", {"device": resolved_device}))
 
         # --- 5. Transcription ---
-        host.post_event("selftest_progress", step="Transcribing test clip…")
+        host.post_event("selftest_progress", step="transcribing")
         if backend == "faster-whisper":
             result = transcribe_faster(host, model, audio, test_opts)
         else:
@@ -1796,15 +1801,15 @@ def run_selftest(host: ProgressHost, backend: str, device: str,
         seg_count = len(result.segments)
         if text and seg_count > 0:
             checks.append(SelfTestCheck(
-                "ok", f"Transcription produced {plural(seg_count, 'segment')}"))
+                "ok", "transcribed", {"count": seg_count}))
         elif text:
-            checks.append(SelfTestCheck("ok", "Transcription produced text (no segments)"))
+            checks.append(SelfTestCheck("ok", "transcribed_no_segments"))
         else:
-            checks.append(SelfTestCheck("fail", "Transcription produced no output"))
+            checks.append(SelfTestCheck("fail", "transcribed_nothing"))
             return SelfTestResult(False, checks, None, time.time() - start)
 
         # --- 6. Output writing ---
-        host.post_event("selftest_progress", step="Testing output writing…")
+        host.post_event("selftest_progress", step="writing_outputs")
         try:
             # ignore_cleanup_errors: a sync client or antivirus watching the
             # output folder can hold a scratch file open at cleanup time,
@@ -1816,8 +1821,8 @@ def run_selftest(host: ProgressHost, backend: str, device: str,
             # is the answer the user came for — name it, rather than passing
             # by writing somewhere else.
             checks.append(SelfTestCheck(
-                "fail", f"Cannot write to the output folder: "
-                        f"{output_dir} ({exc.strerror or exc})"))
+                "fail", "output_folder_unwritable",
+                {"folder": output_dir, "error": exc.strerror or str(exc)}))
             return SelfTestResult(False, checks, None, time.time() - start)
         with scratch as tmpdir:
             test_opts_out = RunOptions(
@@ -1835,10 +1840,11 @@ def run_selftest(host: ProgressHost, backend: str, device: str,
             written = list(Path(tmpdir).glob("*"))
             if len(written) >= 3:
                 checks.append(SelfTestCheck(
-                    "ok", f"Output files written ({len(written)} files)"))
+                    "ok", "outputs_written", {"count": len(written)}))
             else:
                 checks.append(SelfTestCheck(
-                    "fail", f"Expected 3 output files, got {len(written)}"))
+                    "fail", "outputs_incomplete",
+                    {"expected": 3, "count": len(written)}))
                 return SelfTestResult(False, checks, None, time.time() - start)
 
         # --- 7. Speaker identification (optional) ---
@@ -1847,37 +1853,33 @@ def run_selftest(host: ProgressHost, backend: str, device: str,
                                               load_diarization_pipeline,
                                               resolve_weights_dir)
             if not is_diarization_available():
-                checks.append(SelfTestCheck(
-                    "skip", "Speaker identification not installed (optional)"))
+                checks.append(SelfTestCheck("skip", "speakers_not_installed"))
             elif resolve_weights_dir() is None:
-                checks.append(SelfTestCheck(
-                    "warn", "Speaker identification installed; "
-                            "model will download on first use"))
+                checks.append(SelfTestCheck("warn", "speakers_download_pending"))
             else:
                 host.post_event("selftest_progress",
-                                step="Loading speaker model…")
+                                step="loading_speaker_model")
                 try:
                     load_diarization_pipeline(host, "cpu")
-                    checks.append(SelfTestCheck(
-                        "ok", "Speaker identification pipeline loads"))
+                    checks.append(SelfTestCheck("ok", "speakers_ok"))
                 except Exception as dia_exc:
                     checks.append(SelfTestCheck(
-                        "fail", f"Speaker identification broken: {dia_exc}"))
+                        "fail", "speakers_broken", {"error": str(dia_exc)}))
                     return SelfTestResult(False, checks, None,
                                           time.time() - start)
         except CancelledByUser:
             raise
         except Exception as dia_exc:
             checks.append(SelfTestCheck(
-                "warn", f"Speaker identification check skipped: {dia_exc}"))
+                "warn", "speakers_check_skipped", {"error": str(dia_exc)}))
 
         elapsed = time.time() - start
         return SelfTestResult(True, checks, None, elapsed)
 
     except CancelledByUser:
-        checks.append(SelfTestCheck("skip", "Cancelled by user"))
+        checks.append(SelfTestCheck("skip", "cancelled"))
         return SelfTestResult(False, checks, None, time.time() - start)
     except Exception as e:
-        checks.append(SelfTestCheck("fail", str(e)))
+        checks.append(SelfTestCheck("fail", "error", {"error": str(e)}))
         return SelfTestResult(False, checks, traceback.format_exc(),
                               time.time() - start)

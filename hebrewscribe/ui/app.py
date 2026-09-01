@@ -3426,7 +3426,8 @@ class TranscriberApp(tk.Tk):
 
         def post_event(self, kind: str, **payload: object) -> None:
             if kind == "selftest_progress":
-                self.status_text = str(payload.get("step") or "")
+                self.status_text = presenter.selftest_step(
+                    str(payload.get("step") or ""))
             elif kind == "download_progress":
                 pct = download_percent(payload.get("downloaded"),
                                        payload.get("total"))
@@ -8080,7 +8081,7 @@ class TranscriberApp(tk.Tk):
             self._last_job_wall = wall_seconds
             self.update_overall_summary()
             self._hide_run_card()
-            msg = payload.get("message", "Unexpected internal error.")
+            msg = presenter.fatal_error_text(str(payload.get("code") or ""))
             self._show_run_error(msg)
             self._show_plan_card()
             self._apply_app_state("failed", message=msg, wall_seconds=wall_seconds)
@@ -8113,7 +8114,8 @@ class TranscriberApp(tk.Tk):
             else:
                 self._rec_status_label.configure(foreground=C.TEXT_SECONDARY)
         elif kind == "rec_error":
-            msg = payload.get("message", "Unknown error")
+            msg = presenter.rec_error_text(str(payload.get("code") or ""),
+                                           payload.get("error"))
             self._rec_status_var.set(f"Error: {msg}")
             self._rec_status_label.configure(foreground=self.CLR_ERROR_FG)
             logger.error("Recording error: %s", msg)

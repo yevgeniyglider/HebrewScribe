@@ -387,10 +387,10 @@ class TestSelfTestProgress:
 
     def test_the_host_keeps_the_latest_step(self):
         host = TranscriberApp._SelfTestHost()
-        host.post_event("selftest_progress", step="Loading test model...")
-        assert host.status_text == "Loading test model..."
-        host.post_event("selftest_progress", step="Transcribing test clip...")
-        assert host.status_text == "Transcribing test clip..."
+        host.post_event("selftest_progress", step="loading_model")
+        assert host.status_text == "Loading test model…"
+        host.post_event("selftest_progress", step="transcribing")
+        assert host.status_text == "Transcribing test clip…"
 
     def test_download_progress_becomes_a_percentage(self):
         host = TranscriberApp._SelfTestHost()

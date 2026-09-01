@@ -651,15 +651,72 @@ class TestSelfTestLines:
         assert presenter.selftest_check_line(
             "skip", "Cancelled by user") == "[--] Cancelled by user"
 
+    def test_the_step_lines(self):
+        assert presenter.selftest_step("loading_model") == \
+            "Loading test model…"
+        assert presenter.selftest_step("transcribing") == \
+            "Transcribing test clip…"
+        assert presenter.selftest_step("writing_outputs") == \
+            "Testing output writing…"
+        assert presenter.selftest_step("loading_speaker_model") == \
+            "Loading speaker model…"
+
+    def test_each_check_is_worded_from_its_code(self):
+        t = presenter.selftest_check_text
+        assert t("audio_found", {"name": "clip.wav"}) == \
+            "Test audio clip found (clip.wav)"
+        assert t("backend_ok", {"backend": "faster-whisper"}) == \
+            "faster-whisper is installed"
+        assert t("backend_missing", {"backend": "openai-whisper"}) == \
+            "openai-whisper is not installed"
+        assert t("model_loaded", {"device": "cpu"}) == "Model loaded on cpu"
+        assert t("transcribed", {"count": 2}) == \
+            "Transcription produced 2 segments"
+        assert t("transcribed", {"count": 1}) == \
+            "Transcription produced 1 segment"
+        assert t("output_folder_unwritable",
+                 {"folder": "D:/out", "error": "Access is denied"}) == \
+            "Cannot write to the output folder: D:/out (Access is denied)"
+        assert t("outputs_written", {"count": 3}) == \
+            "Output files written (3 files)"
+        assert t("outputs_incomplete", {"expected": 3, "count": 1}) == \
+            "Expected 3 output files, got 1"
+        assert t("speakers_broken", {"error": "boom"}) == \
+            "Speaker identification broken: boom"
+        assert t("error", {"error": "boom"}) == "boom"
+
     def test_the_report(self):
         class C:
-            def __init__(self, status, detail):
-                self.status, self.detail = status, detail
-        checks = [C("ok", "a"), C("warn", "b")]
+            def __init__(self, status, code, params=None):
+                self.status, self.code = status, code
+                self.params = params or {}
+        checks = [C("ok", "ffmpeg_ok"), C("warn", "ffmpeg_missing")]
         assert presenter.selftest_report(checks, True, 9.42) == \
-            "[OK] a\n[WARN] b\n\nAll checks passed in 9.4s"
+            "[OK] ffmpeg is available\n" \
+            "[WARN] ffmpeg not found (pre-conversion disabled)\n" \
+            "\nAll checks passed in 9.4s"
         assert presenter.selftest_report(checks, False, 9.42) == \
-            "[OK] a\n[WARN] b"
+            "[OK] ffmpeg is available\n" \
+            "[WARN] ffmpeg not found (pre-conversion disabled)"
+
+    def test_a_crashed_worker_has_one_sentence(self):
+        assert presenter.fatal_error_text("worker_crashed") == \
+            "Unexpected internal error. The details are in the log file."
+
+    def test_recorder_errors_are_worded_from_their_codes(self):
+        assert presenter.rec_error_text("mic_stalled") == (
+            "The microphone has stopped sending audio. Check "
+            "that it is still connected, then speak again.")
+        assert presenter.rec_error_text("model_load_failed", "no disk") == \
+            "Model loading failed: no disk"
+        assert presenter.rec_error_text("vad_error", "boom") == \
+            "VAD error: boom"
+        assert presenter.rec_error_text("transcribe_error", "boom") == \
+            "Transcription error: boom"
+        assert presenter.rec_error_text("thread_error", "boom") == \
+            "Transcription thread error: boom"
+        assert presenter.rec_error_text("setup_failed", "no mic") == "no mic"
+        assert presenter.rec_error_text("") == "Unknown error"
 
 
 class TestRecorderStatus:

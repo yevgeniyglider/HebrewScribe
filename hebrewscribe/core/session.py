@@ -286,10 +286,7 @@ class TranscriptionSession:
             except Exception:
                 logger.error("Worker thread crashed unexpectedly",
                              exc_info=True)
-                self.post_event(
-                    "fatal_error",
-                    message="Unexpected internal error. "
-                            "The details are in the log file.")
+                self.post_event("fatal_error", code="worker_crashed")
 
         self.thread = threading.Thread(target=_guarded_worker, daemon=True)
         self.thread.start()

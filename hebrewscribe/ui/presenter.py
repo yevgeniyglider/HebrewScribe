@@ -636,6 +636,61 @@ def run_summary(done: int, failed: int, cancelled: bool = False,
 _SELFTEST_TAGS = {"ok": "OK", "warn": "WARN", "fail": "FAIL",
                   "skip": "--"}
 
+_SELFTEST_STEPS = {
+    "loading_model": "Loading test model…",
+    "transcribing": "Transcribing test clip…",
+    "writing_outputs": "Testing output writing…",
+    "loading_speaker_model": "Loading speaker model…",
+}
+
+_SELFTEST_CHECK_LINES = {
+    "audio_missing": "Test audio clip not found",
+    "ffmpeg_ok": "ffmpeg is available",
+    "ffmpeg_missing": "ffmpeg not found (pre-conversion disabled)",
+    "transcribed_no_segments": "Transcription produced text (no segments)",
+    "transcribed_nothing": "Transcription produced no output",
+    "speakers_not_installed": "Speaker identification not installed "
+                              "(optional)",
+    "speakers_download_pending": "Speaker identification installed; "
+                                 "model will download on first use",
+    "speakers_ok": "Speaker identification pipeline loads",
+    "cancelled": "Cancelled by user",
+}
+
+
+def selftest_step(code: str) -> str:
+    """The status line for the self-test step under way."""
+    return _SELFTEST_STEPS.get(code, "")
+
+
+def selftest_check_text(code: str, params) -> str:
+    """One check's sentence, from the code and figures the engine posted."""
+    if code in _SELFTEST_CHECK_LINES:
+        return _SELFTEST_CHECK_LINES[code]
+    if code == "audio_found":
+        return f"Test audio clip found ({params['name']})"
+    if code == "backend_ok":
+        return f"{params['backend']} is installed"
+    if code == "backend_missing":
+        return f"{params['backend']} is not installed"
+    if code == "model_loaded":
+        return f"Model loaded on {params['device']}"
+    if code == "transcribed":
+        return f"Transcription produced {plural(params['count'], 'segment')}"
+    if code == "output_folder_unwritable":
+        return (f"Cannot write to the output folder: "
+                f"{params['folder']} ({params['error']})")
+    if code == "outputs_written":
+        return f"Output files written ({params['count']} files)"
+    if code == "outputs_incomplete":
+        return (f"Expected {params['expected']} output files, "
+                f"got {params['count']}")
+    if code == "speakers_broken":
+        return f"Speaker identification broken: {params['error']}"
+    if code == "speakers_check_skipped":
+        return f"Speaker identification check skipped: {params['error']}"
+    return str(params.get("error", code))
+
 
 def selftest_check_line(status: str, detail: str) -> str:
     return f"[{_SELFTEST_TAGS.get(status, status.upper())}] {detail}"
@@ -644,10 +699,17 @@ def selftest_check_line(status: str, detail: str) -> str:
 def selftest_report(checks, passed: bool, elapsed: float) -> str:
     """The full report text: every check's line, and the closing
     sentence when everything passed."""
-    lines = [selftest_check_line(c.status, c.detail) for c in checks]
+    lines = [selftest_check_line(c.status,
+                                 selftest_check_text(c.code, c.params))
+             for c in checks]
     if passed:
         lines.append(f"\nAll checks passed in {elapsed:.1f}s")
     return "\n".join(lines)
+
+
+def fatal_error_text(code: str) -> str:
+    """The sentence for a crashed worker thread, whatever the code."""
+    return "Unexpected internal error. The details are in the log file."
 
 
 # -- the live recorder -----------------------------------------------------
@@ -672,3 +734,23 @@ def rec_status_line(code: str, spec: Optional[str] = None,
             return f"Downloading model: {percent:.0f}%…"
         return f"Downloading model: {spec}…"
     return _REC_STATUS_LINES.get(code, code)
+
+
+_REC_ERROR_PREFIXES = {
+    "model_load_failed": "Model loading failed",
+    "vad_error": "VAD error",
+    "transcribe_error": "Transcription error",
+    "thread_error": "Transcription thread error",
+}
+
+
+def rec_error_text(code: str, error=None) -> str:
+    """One recorder error's sentence, from its code and detail."""
+    if code == "mic_stalled":
+        return ("The microphone has stopped sending audio. Check "
+                "that it is still connected, then speak again.")
+    if code in _REC_ERROR_PREFIXES:
+        return f"{_REC_ERROR_PREFIXES[code]}: {error}"
+    if error is not None:
+        return str(error)
+    return "Unknown error"

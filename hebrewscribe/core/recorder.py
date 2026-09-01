@@ -163,7 +163,7 @@ class LiveRecorder:
     def is_recording(self) -> bool:
         return self._recording
 
-    def _fail(self, message: str) -> None:
+    def _fail(self, code: str, **params: object) -> None:
         """Report a start-up failure and end the session.
 
         Both setup paths run on their own thread, so the GUI never learns
@@ -179,7 +179,7 @@ class LiveRecorder:
         are worth saying.
         """
         self._recording = False
-        self._event(kind="rec_error", message=message)
+        self._event(kind="rec_error", code=code, **params)
         if not self._ended.is_set():
             self._ended.set()
             self._event(kind="rec_stopped")
@@ -319,9 +319,7 @@ class LiveRecorder:
         if first:
             logger.warning("No audio from the microphone for %.0f s",
                            MIC_STALL_SECONDS)
-        self._event(kind="rec_error",
-                    message="The microphone has stopped sending audio. Check "
-                            "that it is still connected, then speak again.")
+        self._event(kind="rec_error", code="mic_stalled")
 
     def _note_audio_arrived(self) -> None:
         """Record that the stream is alive, and say so if it had stopped.
@@ -366,7 +364,7 @@ class LiveRecorder:
             self._stop_flag.set()
             self._close_stream()
             self._transcribe_queue.put(None)
-            self._fail(str(e))
+            self._fail("setup_failed", error=str(e))
             return
 
         speech_buffer = []
@@ -448,7 +446,7 @@ class LiveRecorder:
 
         except Exception as e:
             logger.error("VAD thread error: %s", e, exc_info=True)
-            self._event(kind="rec_error", message=f"VAD error: {e}")
+            self._event(kind="rec_error", code="vad_error", error=str(e))
         finally:
             # The mic must never outlive this thread: when the transcriber's
             # model load fails it only sets stop_flag — without this close,
@@ -517,7 +515,7 @@ class LiveRecorder:
         except Exception as e:
             logger.error("Model loading failed: %s", e, exc_info=True)
             self._stop_flag.set()
-            self._fail(f"Model loading failed: {e}")
+            self._fail("model_load_failed", error=str(e))
             return
 
         self._model_ready.set()
@@ -561,7 +559,8 @@ class LiveRecorder:
 
                 except Exception as e:
                     logger.error("Transcription error: %s", e, exc_info=True)
-                    self._event(kind="rec_error", message=f"Transcription error: {e}")
+                    self._event(kind="rec_error", code="transcribe_error",
+                                error=str(e))
                 else:
                     delivered = True
                     # Only after a successful segment — an error status must
@@ -588,7 +587,7 @@ class LiveRecorder:
 
         except Exception as e:
             logger.error("Transcribe thread error: %s", e, exc_info=True)
-            self._event(kind="rec_error", message=f"Transcription thread error: {e}")
+            self._event(kind="rec_error", code="thread_error", error=str(e))
 
     def _load_transcription_model(self) -> None:
         """Load faster-whisper model for transcription."""
