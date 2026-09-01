@@ -537,6 +537,7 @@ def diarize_waveform(pipeline, waveform: dict, host: ProgressHost,
             elapsed=max(0.0, time.time() - started - state["paused"]),
             eta=eta,
             speed=None,
+            step=step_name,
         )
 
     result = pipeline(waveform, num_speakers=(num_speakers or None),

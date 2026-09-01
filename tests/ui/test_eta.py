@@ -76,6 +76,37 @@ class TestTheDisplayedFigureIsCalm:
         assert shown < 60.0
 
 
+class TestTheCountdownAges:
+    """With decay on, the published figure falls with the clock between
+    samples — a countdown must not hold one number for minutes and then
+    rush. Off by default: a throughput figure must not erode."""
+
+    def test_without_decay_the_figure_holds(self):
+        s = EtaSmoother()
+        s.update(0.0, 300.0)
+        assert s.update(60.0, None) == 300.0
+
+    def test_with_decay_the_promise_ages(self):
+        s = EtaSmoother(decay=True)
+        s.update(0.0, 300.0)
+        assert s.update(10.0, None) == 290.0
+
+    def test_a_long_gap_is_capped(self):
+        """A pause delivers no samples; resuming must not devour the
+        promise for the time the run stood still."""
+        s = EtaSmoother(decay=True)
+        s.update(0.0, 300.0)
+        assert s.update(120.0, None) == 285.0
+
+    def test_decay_and_estimates_compose(self):
+        s = EtaSmoother(decay=True)
+        s.update(0.0, 300.0)
+        # Steady estimates a little above the aged figure are absorbed by
+        # the rise threshold; the display keeps easing down.
+        shown = s.update(5.0, 300.0)
+        assert shown == 295.0
+
+
 class TestTheReset:
     def test_a_new_pass_starts_clean(self):
         s = EtaSmoother()

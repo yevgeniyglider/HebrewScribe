@@ -57,6 +57,10 @@ class RunCardHarness:
 
     _render_run_progress = TranscriberApp._render_run_progress
     _show_run_paused = TranscriberApp._show_run_paused
+    _time_left_text = TranscriberApp._time_left_text
+    _calibrated_file_remaining_s =         TranscriberApp._calibrated_file_remaining_s
+    _hour_takes_all_s = TranscriberApp._hour_takes_all_s
+    _phase_group = TranscriberApp._phase_group
     _run_figures = TranscriberApp._run_figures
     _run_details_lines = TranscriberApp._run_details_lines
     _run_details_parts = TranscriberApp._run_details_parts
@@ -103,6 +107,9 @@ class RunCardHarness:
         # sentences carry, not the settling delay.
         from hebrewscribe.ui.eta import EtaSmoother
         self._hour_takes_smoother = EtaSmoother()
+        self._hour_all_smoother = EtaSmoother()
+        # No measured rates: these tests exercise the pass-scoped path.
+        self._cal_rates = {}
         # What the Details sentences read.
         self._batch_audio_done = 0.0
         self._batch_audio_done_current = 0.0
@@ -166,7 +173,11 @@ class TestTheCardLeadsWithTheFilesPercentage(unittest.TestCase):
                          presenter.time_left_line(presenter.duration_words(480)))
 
     def test_a_speaker_pass_estimate_is_scoped_to_the_pass(self):
+        """Without measured rates the line promises only the pass in
+        hand. The phase code is set the way _note_phase sets it before
+        any render."""
         h = RunCardHarness(diarize=True)
+        h._current_phase_code = "identifying_speakers"
         h._progress("identifying_speakers", 30.0, eta_seconds=300)
         self.assertEqual(h._run_time_left_var.get(),
                          "About 5 minutes left identifying speakers")
@@ -180,7 +191,7 @@ class TestTheCardLeadsWithTheFilesPercentage(unittest.TestCase):
         h._run_time_left_var.set("less than a minute left identifying speakers")
         h._note_phase("transcribing")
         self.assertEqual(h._run_time_left_var.get(),
-                         "Measuring how long this will take")
+                         "Measuring how long this will take…")
 
     def test_preparing_on_a_speaker_run_is_named_as_the_pass(self):
         """The conversion step feeds the speaker pass, so the banner and
@@ -258,12 +269,14 @@ class TestAPauseRestylesTheCard(unittest.TestCase):
         h._show_run_paused(False)
         assert h.pair == ("Pause", False)
 
-    def test_the_splitter_follows_the_run(self):
+    def test_the_splitter_stays_furniture(self):
+        """The grip is a handle, not a status light: a state-tinted tick
+        floating in the gutter reads as a stray mark."""
         h = RunCardHarness()
         h._show_run_paused(True)
-        self.assertEqual(h.sash_colour, C.STATUS_PAUSED_RAIL)
+        self.assertIsNone(h.sash_colour)
         h._show_run_paused(False)
-        self.assertEqual(h.sash_colour, h.CLR_RUNNING_ACCENT)
+        self.assertIsNone(h.sash_colour)
 
     def test_the_row_of_the_held_file_is_redrawn(self):
         h = RunCardHarness()
@@ -298,7 +311,7 @@ class TestTheDetailsSentences(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertEqual(lines[0],
                          "This run: 54 minutes of 2 hours 38 minutes "
-                         "transcribed, about 50 minutes to go.")
+                         "transcribed, about 50 minutes to go.")
         self.assertEqual(lines[1], "This computer transcribes an hour of "
                                    "audio in about 30 minutes.")
 
@@ -315,7 +328,8 @@ class TestTheDetailsSentences(unittest.TestCase):
         h._diarize_wall_done = 810.0
         lines = h._run_details_lines()
         # 3000 s for this file + 3600 / (4/3) = 2700 s for the queue.
-        self.assertIn("about 1 hour 35 minutes to go", lines[0])
+        self.assertIn("about 1 hour 35 minutes to go",
+                      lines[0])
 
     def test_the_speaker_pass_states_what_it_knows(self):
         """No transcription figures exist yet, and none are pretended:
@@ -332,6 +346,85 @@ class TestTheDetailsSentences(unittest.TestCase):
         self.assertEqual(lines, ["This file: 14 minutes of audio. "
                                  "Identifying the speakers — the first of "
                                  "two passes."])
+
+    def test_measured_rates_let_the_card_promise_the_whole_file(self):
+        """With this machine's pace on record, the headline states the
+        file rather than the pass — from the moment Start is pressed."""
+        h = RunCardHarness(diarize=True)
+        h.file_paths.append("a.wav")
+        h.file_status["a.wav"] = "queued"
+        h._run_started_paths.add("a.wav")
+        h.file_durations["a.wav"] = 846.0
+        # 2.4 audio-seconds per second identifying, 2.7 transcribing:
+        # 352 s + 313 s ≈ 11 minutes for the whole file.
+        h._cal_rates = {"diarize": 2.4, "transcribe": 2.7}
+        # Before the first file: both passes still owed.
+        self.assertAlmostEqual(h._calibrated_file_remaining_s(),
+                               846.0 / 2.4 + 846.0 / 2.7, places=1)
+        self.assertEqual(h._time_left_text(),
+                         "About 11 minutes left on this file")
+        # Mid speaker pass: the engine's own estimate leads its half.
+        h._current_file_path = "a.wav"
+        h._current_phase_code = "identifying_speakers"
+        h._last_file_eta_s = 200.0
+        self.assertAlmostEqual(h._calibrated_file_remaining_s(),
+                               200.0 + 846.0 / 2.7, places=1)
+        # Transcribing with no engine estimate yet: measured pace, less
+        # what this pass has already worked.
+        h._current_phase_code = "transcribing"
+        h._last_file_eta_s = None
+        h._transcribe_wall_current = 100.0
+        self.assertAlmostEqual(h._calibrated_file_remaining_s(),
+                               846.0 / 2.7 - 100.0, places=1)
+
+    def test_the_pipeline_pace_prices_each_pass_over_its_own_audio(self):
+        """Mid-transcription the speaker pass has already covered the
+        whole file; its clock is divided by that audio, never by the
+        fraction transcription has reached — which opened the figure
+        hours too high."""
+        h = RunCardHarness(diarize=True)
+        h.file_paths.append("a.wav")
+        h.file_status["a.wav"] = "running"
+        h._run_started_paths.add("a.wav")
+        h.file_durations["a.wav"] = 846.0
+        h._current_file_path = "a.wav"
+        h._current_phase_code = "transcribing"
+        # Speaker pass took 473 s over the whole 846 s file; transcription
+        # has spent 30 s covering 60 s of audio.
+        h._diarize_wall_current = 473.0
+        h._transcribe_wall_current = 30.0
+        h._batch_audio_done_current = 60.0
+        got = h._hour_takes_all_s()
+        expected = 3600.0 * (30.0 / 60.0 + 473.0 / 846.0)
+        self.assertAlmostEqual(got, expected, places=1)
+        # About 64 minutes — the same order as the settlement figure,
+        # never hours.
+        self.assertLess(got, 2 * 3600.0)
+
+    def test_a_finished_speaker_pass_is_never_billed_again(self):
+        """At the handover the phase reads "initializing" while the
+        engine's estimate resets; the pass that just ran must not be
+        re-priced into the whole-file figure."""
+        h = RunCardHarness(diarize=True)
+        h.file_paths.append("a.wav")
+        h.file_status["a.wav"] = "running"
+        h._run_started_paths.add("a.wav")
+        h.file_durations["a.wav"] = 846.0
+        h._cal_rates = {"diarize": 1.8, "transcribe": 2.8}
+        h._current_file_path = "a.wav"
+        h._current_phase_code = "initializing"
+        h._last_file_eta_s = None
+        h._diarize_wall_current = 470.0   # the pass this file just ran
+        h._transcribe_wall_current = 0.0
+        self.assertAlmostEqual(h._calibrated_file_remaining_s(),
+                               846.0 / 2.8, places=1)
+
+    def test_without_rates_the_first_run_keeps_the_scoped_wording(self):
+        h = RunCardHarness(diarize=True)
+        h._current_phase_code = "identifying_speakers"
+        h._last_file_eta_s = 300.0
+        self.assertEqual(h._time_left_text(),
+                         "About 5 minutes left identifying speakers")
 
     def test_a_finished_run_settles_on_its_line_of_record(self):
         h = RunCardHarness()

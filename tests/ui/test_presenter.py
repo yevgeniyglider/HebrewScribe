@@ -78,6 +78,7 @@ class TestTheStateBanner:
         assert presenter.banner_word("paused") == "Paused"
         assert presenter.banner_word("stopped") == "Stopped"
         assert presenter.banner_word("cancelled") == "Cancelled"
+        assert presenter.banner_word("cancelling") == "Cancelling…"
         assert presenter.banner_word("complete") == "Done"
 
     def test_a_run_that_died_says_so(self):
@@ -138,6 +139,7 @@ class TestQueueStatus:
         assert presenter.status_text("queued") == "Waiting"
         assert presenter.status_text("running") == "Transcribing"
         assert presenter.status_text("done") == "Done"
+        assert presenter.status_text("cancelling") == "Cancelling…"
         assert presenter.status_text("failed") == "Didn’t work"
         assert presenter.status_text("cancelled") == "Cancelled"
 
@@ -245,7 +247,7 @@ class TestTheRunCardsDetails:
                                      "50 minutes", "27 minutes",
                                      "30 minutes") == [
             "This run: 54 minutes of 2 hours 38 minutes transcribed, about "
-            "50 minutes to go.",
+            "50 minutes to go.",
             "Running for 27 minutes.",
             "This computer transcribes an hour of audio in about "
             "30 minutes.",
@@ -264,11 +266,21 @@ class TestTheRunCardsDetails:
         assert presenter.run_details("13 minutes", "14 minutes",
                                      "less than a minute", None, None) == [
             "This run: 13 minutes of 14 minutes transcribed, "
-            "less than a minute to go.",
+            "less than a minute to go.",
         ]
 
     def test_nothing_known_says_nothing(self):
         assert presenter.run_details(None, None, None, None, None) == []
+
+    def test_a_speaker_run_prices_the_whole_pipeline_beside_the_pace(self):
+        """One verb, two figures: an hour of audio with speaker
+        identification on costs about twice the transcription alone, and
+        the sentence says both so they cannot read as one promise."""
+        assert presenter.run_details(None, None, None, None, "22 minutes",
+                                     "45 minutes") == [
+            "This computer transcribes an hour of audio in about "
+            "22 minutes — about 45 minutes with speaker identification.",
+        ]
 
     def test_the_speaker_pass_states_what_it_knows(self):
         """Before anything is transcribed the pass has no percentages to
@@ -300,10 +312,10 @@ class TestTheDetailsSentencesCarryTheirFigures:
     def test_the_figures_are_marked_and_the_words_are_not(self):
         first = presenter.run_details_parts(*self.ARGS)[0]
         assert [text for text, figure in first if figure] == [
-            "54 minutes", "2 hours 38 minutes", "50 minutes"]
+            "54 minutes", "2 hours 38 minutes", "50 minutes"]
         assert "".join(t for t, _f in first) == (
             "This run: 54 minutes of 2 hours 38 minutes transcribed, "
-            "about 50 minutes to go.")
+            "about 50 minutes to go.")
 
     def test_the_two_forms_never_drift(self):
         assert ["".join(t for t, _f in line)
@@ -323,10 +335,10 @@ class TestTheTimeLeftLine:
         """Never a promise it cannot keep: the line says what the app is
         doing — sampling the pace — not that an answer is due."""
         assert presenter.time_left_line(None, phase="transcribing") == \
-            "Measuring how long this will take"
+            "Measuring how long this will take…"
         assert presenter.time_left_line(
             None, phase="identifying_speakers") == \
-            "Measuring how long this will take"
+            "Measuring how long this will take…"
 
     def test_before_the_first_file_it_says_nothing(self):
         """No phase means no file: the model is loading, and nothing is

@@ -23,12 +23,24 @@ _RISE_THRESHOLD = 0.25
 # Below the last minute the words are one reading ("less than a minute"),
 # so the display simply follows the estimate down.
 _FLOOR_SEC = 60.0
+# A countdown ages by at most this much per sample. The cap is what keeps
+# a pause — during which no samples arrive at all — from devouring the
+# promise the moment the run resumes.
+_DECAY_CAP_SEC = 15.0
 
 
 class EtaSmoother:
-    """The seconds-left figure the run card displays for one pass."""
+    """The seconds-left figure the run card displays for one pass.
 
-    def __init__(self, warmup: float = 0.0):
+    With *decay* on, the published figure also ages with the clock between
+    samples: a countdown that moves only when a new estimate crosses a
+    threshold holds one number for minutes and then rushes, which reads as
+    a broken clock. Decay is for countdowns only — a throughput figure
+    must not erode with time.
+    """
+
+    def __init__(self, warmup: float = 0.0, decay: bool = False):
+        self._decay = decay
         self.reset(warmup)
 
     def reset(self, warmup: float = 0.0) -> None:
@@ -38,6 +50,7 @@ class EtaSmoother:
         self._first_sample = None
         self._smoothed = None
         self._displayed: Optional[float] = None
+        self._last_now: Optional[float] = None
 
     @property
     def displayed(self) -> Optional[float]:
@@ -51,6 +64,11 @@ class EtaSmoother:
         give leaves the display where it was — the figure is a promise, and
         a promise is not withdrawn over one silent event.
         """
+        if (self._decay and self._displayed is not None
+                and self._last_now is not None):
+            aged = min(max(0.0, now - self._last_now), _DECAY_CAP_SEC)
+            self._displayed = max(0.0, self._displayed - aged)
+        self._last_now = now
         if eta is None or eta < 0:
             return self._displayed
         if self._first_sample is None:

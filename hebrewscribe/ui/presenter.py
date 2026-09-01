@@ -106,7 +106,9 @@ _FLOOR = "less than a minute"
 
 def run_details_parts(audio_done: Optional[str], audio_total: Optional[str],
                       remaining: Optional[str], working_for: Optional[str],
-                      hour_takes: Optional[str]) -> "list[list[tuple]]":
+                      hour_takes: Optional[str],
+                      hour_takes_with_speakers: Optional[str] = None,
+                      ) -> "list[list[tuple]]":
     """The run's own totals behind Details, as sentences in parts.
 
     Each sentence is a list of ``(text, is_figure)`` pairs, so whoever draws
@@ -118,11 +120,16 @@ def run_details_parts(audio_done: Optional[str], audio_total: Optional[str],
     if audio_done and audio_total:
         line = [("This run: ", False), (audio_done, True), (" of ", False),
                 (audio_total, True), (" transcribed", False)]
+        # The whole figure-and-tail is one unbreakable token: a wrap
+        # inside it orphans "go." or severs the numeral from its unit.
         if remaining == _FLOOR:
-            line += [(", ", False), (remaining, True), (" to go.", False)]
+            line += [(", ", False),
+                     (remaining.replace(" ", " "), True),
+                     (" to go.", False)]
         elif remaining:
-            line += [(", about ", False), (remaining, True),
-                     (" to go.", False)]
+            line += [(", about ", False),
+                     (remaining.replace(" ", " "), True),
+                     (" to go.", False)]
         else:
             line.append((".", False))
         lines.append(line)
@@ -130,8 +137,14 @@ def run_details_parts(audio_done: Optional[str], audio_total: Optional[str],
         lines.append([("Running for ", False), (working_for, True),
                       (".", False)])
     if hour_takes:
-        lines.append([("This computer transcribes an hour of audio in "
-                       "about ", False), (hour_takes, True), (".", False)])
+        line = [("This computer transcribes an hour of audio in "
+                 "about ", False), (hour_takes, True)]
+        if hour_takes_with_speakers:
+            line += [(" — about ", False),
+                     (hour_takes_with_speakers, True),
+                     (" with speaker identification", False)]
+        line.append((".", False))
+        lines.append(line)
     return lines
 
 
@@ -156,11 +169,13 @@ def run_settled_parts(audio: str, wall: str) -> "list[list[tuple]]":
 
 def run_details(audio_done: Optional[str], audio_total: Optional[str],
                 remaining: Optional[str], working_for: Optional[str],
-                hour_takes: Optional[str]) -> "list[str]":
+                hour_takes: Optional[str],
+                hour_takes_with_speakers: Optional[str] = None) -> "list[str]":
     """The same sentences as plain text, for anything that cannot weight."""
     return ["".join(text for text, _figure in line)
             for line in run_details_parts(audio_done, audio_total, remaining,
-                                          working_for, hour_takes)]
+                                          working_for, hour_takes,
+                                          hour_takes_with_speakers)]
 
 
 def time_left_line(remaining: Optional[str], paused: bool = False,
@@ -185,7 +200,7 @@ def time_left_line(remaining: Optional[str], paused: bool = False,
         return f"{head} left {tail}"
     # No phase means no file yet — the model is loading, and nothing is
     # being measured that the line could honestly describe.
-    return "Measuring how long this will take" if phase else ""
+    return "Measuring how long this will take…" if phase else ""
 
 
 # -- the state banner ------------------------------------------------------
@@ -203,6 +218,9 @@ _BANNER_WORDS = {
     # ending and never trades one for the other.
     "stopped": "Stopped",
     "cancelled": "Cancelled",
+    # The moment between the click and the engine's answer: every surface
+    # states the request, so none goes on claiming normal work.
+    "cancelling": "Cancelling…",
     "failed": "Run failed",
 }
 
@@ -294,6 +312,9 @@ _QUEUE_STATUS = {
     "done": "Done",
     "failed": "Didn’t work",
     "cancelled": "Cancelled",
+    # Not an engine status: the run's cancel is in flight and the row it
+    # holds says so with the rest of the window.
+    "cancelling": "Cancelling…",
     # Not an engine status: the file in hand while the run is paused. The
     # queue still holds it as running; only the word moves.
     "paused": "Paused",

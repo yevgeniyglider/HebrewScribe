@@ -16,6 +16,7 @@ from tests.helpers import (
 from hebrewscribe.core.worker import (
     RunOptions, run_transcription_worker,
     _validate_opts, _emit_progress, _normalize_segment,
+    _segment_has_content,
     _completion_progress, _auto_batch_size, _get_batched_pipeline,
     _batched_pipeline_cache, preconvert_audio,
     _is_ct2_corruption_error, _find_hf_cache_dir,
@@ -465,6 +466,17 @@ class TestEmitProgress(unittest.TestCase):
 
 class TestNormalizeSegment(unittest.TestCase):
     """Tests for _normalize_segment from both openai dicts and faster-whisper objects."""
+
+    def test_a_punctuation_only_segment_carries_no_content(self):
+        """The model occasionally emits a segment holding only
+        punctuation; as a transcript paragraph or a subtitle cue it
+        renders as debris, so it is dropped before any output."""
+        assert not _segment_has_content("· -")
+        assert not _segment_has_content(". . .")
+        assert not _segment_has_content("")
+        assert _segment_has_content("שלום.")
+        assert _segment_has_content("ok")
+        assert _segment_has_content("42")
 
     def test_from_dict(self):
         seg = {"id": 1, "start": 1.5, "end": 3.2, "text": "  hello  "}

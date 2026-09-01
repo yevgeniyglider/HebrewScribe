@@ -936,6 +936,16 @@ def _emit_progress(host: ProgressHost, file_path: Path, phase: str,
     )
 
 
+def _segment_has_content(text: str) -> bool:
+    """Whether a segment's text says anything a transcript line could.
+
+    The model occasionally emits a segment holding only punctuation; as a
+    transcript paragraph or a subtitle cue it renders as debris, so such a
+    segment is dropped before it reaches any output.
+    """
+    return any(ch.isalnum() for ch in text)
+
+
 def _normalize_segment(seg, from_dict: bool = False) -> dict:
     """Build a canonical segment dict from openai (dict) or faster-whisper (object).
 
@@ -1022,8 +1032,10 @@ def transcribe_openai(host: ProgressHost, model, file_path: Path, opts: RunOptio
         beam_size=opts.beam_size,
     )
 
-    segments = [_normalize_segment(seg, from_dict=True)
-                for seg in result.get("segments", [])]
+    segments = [normed for normed in
+                (_normalize_segment(seg, from_dict=True)
+                 for seg in result.get("segments", []))
+                if _segment_has_content(normed["text"])]
 
     _completion_progress(host, display_path, start_wall, duration, segments)
 
@@ -1114,6 +1126,8 @@ def transcribe_faster(host: ProgressHost, model, file_path: Path, opts: RunOptio
         paused_seconds += wait_if_paused(host)
 
         normed = _normalize_segment(seg, from_dict=False)
+        if not _segment_has_content(normed["text"]):
+            continue
         texts.append(normed["text"])
         segments.append(normed)
 
