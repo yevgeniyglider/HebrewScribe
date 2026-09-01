@@ -130,7 +130,10 @@ class Colors:
     TOOLTIP_FG = "#f0f0f0"
 
     # --- Scrollbar ---
-    SCROLLBAR_BG = "#e8e8e8"       # progressbar trough
+    SCROLLBAR_BG = "#e8e8e8"
+    # The channel a progress fill runs in. Its own colour: sharing the
+    # button face's gray made every trough read as a control.
+    PROGRESS_TROUGH = "#e3e7ef"
     SCROLLBAR_THUMB = "#8a8a8a"    # solid thumb (3:1 on the window ground)
     SCROLLBAR_TROUGH = "#f5f5f5"
     SCROLLBAR_ACTIVE = "#6e6e6e"
@@ -342,7 +345,10 @@ def install_modern_theme(dpi_scale: float = 1.0) -> None:
                     "borderwidth": 0,
                     "relief": "flat",
                     "font": (SYSTEM_FONT, _fs(9), "bold"),
-                    "padding": (8, 4),
+                    # The same 4px the cells inset their text by, so a
+                    # heading sits flush over its column's values at
+                    # either anchor.
+                    "padding": (4, 4),
                 },
                 "map": {
                     "background": [("active", Colors.BTN_SECONDARY_BG)],
@@ -399,8 +405,8 @@ def install_modern_theme(dpi_scale: float = 1.0) -> None:
             "Horizontal.TProgressbar": {
                 "configure": {
                     "background": Colors.ACCENT,
-                    "troughcolor": Colors.SCROLLBAR_BG,
-                    "bordercolor": Colors.SCROLLBAR_BG,
+                    "troughcolor": Colors.PROGRESS_TROUGH,
+                    "bordercolor": Colors.PROGRESS_TROUGH,
                     "lightcolor": Colors.ACCENT,
                     "darkcolor": Colors.ACCENT,
                     "borderwidth": 0,
@@ -412,8 +418,8 @@ def install_modern_theme(dpi_scale: float = 1.0) -> None:
             "Paused.Horizontal.TProgressbar": {
                 "configure": {
                     "background": Colors.STATUS_PAUSED_BAR,
-                    "troughcolor": Colors.SCROLLBAR_BG,
-                    "bordercolor": Colors.SCROLLBAR_BG,
+                    "troughcolor": Colors.PROGRESS_TROUGH,
+                    "bordercolor": Colors.PROGRESS_TROUGH,
                     "lightcolor": Colors.STATUS_PAUSED_BAR,
                     "darkcolor": Colors.STATUS_PAUSED_BAR,
                     "borderwidth": 0,
@@ -453,7 +459,34 @@ def install_modern_theme(dpi_scale: float = 1.0) -> None:
         # Non-fatal: clam's stock indicator remains.
         logger.warning("Could not install modern checkbutton indicator",
                        exc_info=True)
+    try:
+        _install_flat_progressbar(style)
+    except Exception:
+        # Non-fatal: clam's inset bar remains.
+        logger.warning("Could not install flat progressbar elements",
+                       exc_info=True)
     logger.debug("Applied modern ttk theme (base: clam)")
+
+
+def _install_flat_progressbar(style) -> None:
+    """Swap clam's progressbar elements for the default theme's flat ones.
+
+    clam draws both the trough and the fill with a border of their own, so
+    the fill floats three pixels inside its channel whatever borderwidth
+    the style asks for. The default theme's elements honour it, and the
+    fill runs edge to edge. The Paused style derives from the same layout,
+    so both bars follow.
+    """
+    # The leaf names must stay "trough" and "pbar": the widget finds the
+    # fill element by that name to size it with the value, and any other
+    # name leaves the fill at its natural width.
+    style.element_create("Flat.trough", "from", "default",
+                         "Progressbar.trough")
+    style.element_create("Flat.pbar", "from", "default",
+                         "Progressbar.pbar")
+    style.layout("Horizontal.TProgressbar",
+                 [("Flat.trough", {"sticky": "nswe", "children":
+                   [("Flat.pbar", {"side": "left", "sticky": "ns"})]})])
 
 
 # PhotoImages must outlive this function or Tk silently drops them.

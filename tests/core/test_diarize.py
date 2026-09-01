@@ -629,6 +629,24 @@ class TestThePassEta:
         got = eta.sample(last, 20, 100, now=20.0, paused=0.0)
         assert got == 80.0 + diarize._ETA_TAIL_SEC
 
+    def test_follows_a_pace_change_instead_of_averaging_it_away(self):
+        eta = diarize._PassEta()
+        last = diarize._LAST_HOOKED_STEP
+        # 60 s at 1 unit/s, then 60 s at 0.2 units/s. An estimate rated
+        # from the step's first tick would keep promising the early pace.
+        completed = 0.0
+        for t in range(0, 61, 5):
+            completed = float(t)
+            eta.sample(last, completed, 200.0, now=float(t), paused=0.0)
+        got = None
+        for t in range(65, 121, 5):
+            completed += 1.0
+            got = eta.sample(last, completed, 200.0, now=float(t),
+                             paused=0.0)
+        # 128 units to go at the recent 0.2/s: ~640 s, nowhere near the
+        # ~213 s the cumulative rate would claim.
+        assert got is not None and got > 400.0
+
     def test_paused_time_is_not_working_time(self):
         eta = diarize._PassEta()
         last = diarize._LAST_HOOKED_STEP

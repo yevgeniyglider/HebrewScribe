@@ -978,6 +978,42 @@ def _normalize_segment(seg, from_dict: bool = False) -> dict:
     return normed
 
 
+class WindowedRate:
+    """Audio seconds per working second, over a trailing window.
+
+    A cumulative rate carries the model's warm-up forever, so late in a
+    long file it sits stable and wrong and the countdown built on it
+    freezes. The window follows the pace the run is actually making; the
+    caller falls back to the cumulative rate until the window has watched
+    enough to speak. The time axis is working time, so a pause inside the
+    window cannot crater the rate.
+    """
+
+    WINDOW_SEC = 45.0
+    MIN_SPAN_SEC = 10.0
+
+    def __init__(self):
+        self._samples: list = []
+
+    def add(self, worked: float, processed: float) -> None:
+        """Record that *processed* audio seconds were done at working
+        second *worked*."""
+        self._samples.append((worked, processed))
+        while self._samples and worked - self._samples[0][0] > self.WINDOW_SEC:
+            self._samples.pop(0)
+
+    def rate(self) -> Optional[float]:
+        """The window's rate, or None while it has too little to say."""
+        if len(self._samples) < 2:
+            return None
+        first_t, first_p = self._samples[0]
+        last_t, last_p = self._samples[-1]
+        span = last_t - first_t
+        if span < self.MIN_SPAN_SEC or last_p <= first_p:
+            return None
+        return (last_p - first_p) / span
+
+
 def _completion_progress(host: ProgressHost, file_path: Path,
                          start_wall: float, total_seconds,
                          segments: list, paused_seconds: float = 0.0) -> None:
@@ -1111,6 +1147,7 @@ def transcribe_faster(host: ProgressHost, model, file_path: Path, opts: RunOptio
     start_wall = time.time()
     last_emit = start_wall
     paused_seconds = 0.0
+    window = WindowedRate()
     segments = []
     texts = []
 
@@ -1141,7 +1178,11 @@ def transcribe_faster(host: ProgressHost, model, file_path: Path, opts: RunOptio
             processed_seconds = float(seg.end)
             percent = (processed_seconds / total_seconds * 100.0) if total_seconds and total_seconds > 0 else 0.0
             elapsed = max(0.0, now - start_wall - paused_seconds)
-            speed = (processed_seconds / elapsed) if elapsed > 0 else None
+            window.add(elapsed, processed_seconds)
+            # The recent window's pace when it has one; the cumulative
+            # rate only until then.
+            speed = window.rate() or (
+                (processed_seconds / elapsed) if elapsed > 0 else None)
             eta = ((total_seconds - processed_seconds) / speed) if (speed and total_seconds and speed > 0) else None
             _emit_progress(host, display_path, "transcribing",
                            percent, elapsed, eta, speed,

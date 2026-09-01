@@ -98,3 +98,50 @@ def load_icon(name: str, dpi_scale: float = 1.0) -> Optional["tk.PhotoImage"]:
 
     # Icon not found — caller falls back to text-only
     return None
+
+
+def load_icon_faded(name: str, dpi_scale: float = 1.0,
+                    background: str = "#f0f0f0",
+                    strength: float = 0.55) -> Optional["tk.PhotoImage"]:
+    """A washed-out rendering of *name*, for a disabled control.
+
+    Tk dithers a disabled button's image into a checkerboard; blending the
+    glyph toward the face it sits on keeps its shape at reduced weight.
+    *background* is that face's colour, *strength* how far toward it the
+    glyph fades. Fully transparent pixels stay transparent.
+    """
+    cache_key = f"{name}@{dpi_scale}~{background}:{strength}"
+    if cache_key in _icon_cache:
+        return _icon_cache[cache_key]
+    base = load_icon(name, dpi_scale)
+    if base is None:
+        return None
+    try:
+        face = background.lstrip("#")
+        fr, fg, fb = (int(face[0:2], 16), int(face[2:4], 16),
+                      int(face[4:6], 16))
+        width, height = base.width(), base.height()
+        img = tk.PhotoImage(width=width, height=height)
+        clear = []
+        rows = []
+        for y in range(height):
+            row = []
+            for x in range(width):
+                if base.tk.call(str(base), "transparency", "get", x, y):
+                    clear.append((x, y))
+                    row.append("#000000")
+                    continue
+                r, g, b = base.get(x, y)
+                row.append("#%02x%02x%02x" % (
+                    int(r + (fr - r) * strength),
+                    int(g + (fg - g) * strength),
+                    int(b + (fb - b) * strength)))
+            rows.append("{" + " ".join(row) + "}")
+        img.put(" ".join(rows))
+        for x, y in clear:
+            img.tk.call(str(img), "transparency", "set", x, y, 1)
+    except Exception:
+        logger.debug("Failed to fade icon %s", name, exc_info=True)
+        return None
+    _icon_cache[cache_key] = img
+    return img

@@ -55,7 +55,7 @@ from hebrewscribe.core.power import SleepInhibitor
 from hebrewscribe.ui.theme import (
     install_modern_theme, Colors as C, _fs, PAD_TOOLBAR_GAP,
 )
-from hebrewscribe.ui.icons import load_icon
+from hebrewscribe.ui.icons import load_icon, load_icon_faded
 from hebrewscribe.ui.widgets import ToolTip, TaskbarProgress
 
 _HAS_SOUNDDEVICE = False
@@ -778,6 +778,7 @@ class TranscriberApp(tk.Tk):
         defaults.update(kwargs)
         btn = tk.Button(parent, text=text, command=command, **defaults)
         btn._btn_colors = colors  # type: ignore[attr-defined]
+        btn._btn_variant = variant  # type: ignore[attr-defined]
 
         # The icon's name is kept on the button, because which rendering of
         # it the button wears follows the variant, and the variant can change
@@ -846,6 +847,7 @@ class TranscriberApp(tk.Tk):
         if getattr(btn, "_btn_colors", None) is colors:
             return
         btn._btn_colors = colors  # type: ignore[attr-defined]
+        btn._btn_variant = variant  # type: ignore[attr-defined]
         enabled = str(btn.cget("state")) != "disabled"
         btn.configure(activebackground=colors["press_bg"],
                       activeforeground=colors["fg"],
@@ -854,14 +856,28 @@ class TranscriberApp(tk.Tk):
         self._set_button_enabled(btn, enabled)
 
     def _set_button_enabled(self, btn: tk.Button, enabled: bool) -> None:
-        """Enable/disable a styled button, updating colors to match."""
+        """Enable/disable a styled button, updating colors to match.
+
+        The icon swaps with the state: Tk dithers a disabled button's
+        image into a checkerboard, so the disabled state carries its own
+        faded rendering instead.
+        """
         colors = getattr(btn, "_btn_colors", self._BTN_STYLES["secondary"])
         if enabled:
             btn.configure(state="normal", background=colors["bg"],
                          foreground=colors["fg"])
+            if getattr(btn, "_icon_name", ""):
+                self._apply_button_icon(
+                    btn, getattr(btn, "_btn_variant", "secondary"))
         else:
             btn.configure(state="disabled", background=colors["disabled_bg"],
                          foreground=colors["disabled_fg"])
+            if getattr(btn, "_icon_name", ""):
+                faded = load_icon_faded(btn._icon_name, self._dpi_scale,
+                                        colors["disabled_bg"])
+                if faded is not None:
+                    btn.configure(image=faded)
+                    btn._icon_ref = faded  # type: ignore[attr-defined]
 
     def _foot_link(self, parent, text: str, command, side: str) -> tk.Label:
         """One of the two quiet links along the foot of the window."""
@@ -1019,9 +1035,10 @@ class TranscriberApp(tk.Tk):
 
         # State colors + alternating row backgrounds
         self.file_tree.tag_configure("queued", foreground=self.CLR_IDLE_FG)
-        # The active row gets a subtle background so the eye finds it instantly
+        # The active row's tint is the strongest in the queue: the eye
+        # finds the work before it finds anything merely being read.
         self.file_tree.tag_configure("running", foreground=self.CLR_RUNNING_FG,
-                                     background=C.HIGHLIGHT_HOVER)
+                                     background=C.STATUS_RUNNING_BG)
         self.file_tree.tag_configure("done", foreground=self.CLR_SUCCESS_FG)
         self.file_tree.tag_configure("failed", foreground=self.CLR_ERROR_FG)
         self.file_tree.tag_configure("cancelled", foreground=self.CLR_IDLE_FG)
@@ -1031,11 +1048,12 @@ class TranscriberApp(tk.Tk):
         self.file_tree.tag_configure("paused",
                                      foreground=self.CLR_PAUSED_FG,
                                      background=C.STATUS_PAUSED_ROW_BG)
-        # The row whose transcript is open, marked the way the running
-        # row is: this is the file the pane is about.
+        # The row whose transcript is open keeps its green Done word --
+        # finishing is the fact -- and a quiet tint says the pane is
+        # showing it.
         self.file_tree.tag_configure("reading",
-                                     foreground=C.STATUS_RUNNING_FG,
-                                     background=C.STATUS_RUNNING_BG)
+                                     foreground=self.CLR_SUCCESS_FG,
+                                     background=C.HIGHLIGHT_FLASH)
         self.file_tree.tag_configure("stripe", background=C.BG_STRIPE)
 
         self.file_tree.grid(row=0, column=1, sticky="nsew")
@@ -1416,6 +1434,10 @@ class TranscriberApp(tk.Tk):
                  foreground=C.TEXT_SECONDARY, anchor="w",
                  borderwidth=0, padx=0).pack(side="left")
         self._run_details_open = False
+        # What the Details text last rendered, and at what width: the
+        # refresh skips the rewrite when neither moved.
+        self._details_rendered: Optional[str] = None
+        self._details_measured_width: Optional[int] = None
         self._run_details_link = tk.Label(
             info_row, text="Details ▾", font=self.FONT_SMALL,
             background=C.BG_CARD, foreground=self.CLR_RUNNING_ACCENT,
@@ -1436,7 +1458,9 @@ class TranscriberApp(tk.Tk):
             font=self.FONT_LABEL, background=C.BG_CARD,
             foreground=C.TEXT_SECONDARY, relief="flat", borderwidth=0,
             highlightthickness=0, takefocus=0, cursor="",
-            padx=0, pady=0, spacing1=self._s(3))
+            # A paragraph break must read as one: at the wrap pitch it
+            # disappeared, and the sentences ran together as a block.
+            padx=0, pady=0, spacing1=self._s(7))
         self._run_details_text.tag_configure(
             "figure", font=self.FONT_LABEL_BOLD, foreground=C.TEXT_PRIMARY)
         self._run_details_text.pack(fill="x", pady=(_s(11), 0))
@@ -1513,7 +1537,7 @@ class TranscriberApp(tk.Tk):
                                   highlightthickness=1)
         self._copy_preview_btn = tk.Label(
             self._copy_row, text="Copy to clipboard", font=self.FONT_SMALL,
-            background=C.COPY_STRIP_BG, foreground=C.ACCENT_PRESS,
+            background=C.COPY_STRIP_BG, foreground=C.ACCENT,
             cursor="hand2", borderwidth=0,
             padx=self._s(12), pady=self._s(5))
         self._copy_preview_btn.pack(side="right")
@@ -1521,11 +1545,12 @@ class TranscriberApp(tk.Tk):
                                     lambda _e: self._copy_preview_text())
         self._copy_preview_btn.bind(
             "<Enter>",
-            lambda _e: self._copy_preview_btn.configure(foreground=C.ACCENT))
+            lambda _e: self._copy_preview_btn.configure(
+                foreground=C.ACCENT_PRESS))
         self._copy_preview_btn.bind(
             "<Leave>",
             lambda _e: self._copy_preview_btn.configure(
-                foreground=C.ACCENT_PRESS))
+                foreground=C.ACCENT))
 
         self._preview_container = ttk.Frame(preview_tab)
         preview_container = self._preview_container
@@ -2211,7 +2236,14 @@ class TranscriberApp(tk.Tk):
         if len(self._reveal_queue) > self._REVEAL_CAP:
             self._flush_reveal()
             return
-        ticks = self._REVEAL_DRAIN_SEC * 1000.0 / self._REVEAL_INTERVAL_MS
+        drain = self._REVEAL_DRAIN_SEC
+        eta = getattr(self, "_last_file_eta_s", None)
+        if eta is not None:
+            # The backlog must land empty as the pass ends rather than
+            # dump there: near the end, the drain window narrows to the
+            # time that is left.
+            drain = min(drain, max(1.5, eta))
+        ticks = drain * 1000.0 / self._REVEAL_INTERVAL_MS
         self._reveal_credit += max(len(self._reveal_queue) / ticks,
                                    self._REVEAL_MIN_PER_TICK)
         count = int(self._reveal_credit)
@@ -2822,7 +2854,7 @@ class TranscriberApp(tk.Tk):
         _s = self._s
         phrase = tk.Label(tok, text=text, font=font,
                           background=background,
-                          foreground=C.ACCENT_PRESS, cursor="hand2",
+                          foreground=C.ACCENT, cursor="hand2",
                           borderwidth=0, padx=0, pady=0)
         phrase.grid(row=0, column=0, sticky="w")
         # The chevron is drawn, not typed: the triangle glyph renders as a
@@ -2834,7 +2866,7 @@ class TranscriberApp(tk.Tk):
                             borderwidth=0, cursor="hand2")
         chev_id = chevron.create_polygon(
             0, 0, chev_w, 0, chev_w // 2, chev_h,
-            fill=C.ACCENT_PRESS, outline="")
+            fill=C.ACCENT, outline="")
         chevron.grid(row=0, column=1, padx=(_s(3), 0))
         underline = tk.Frame(tok, background=C.CHIP_UNDERLINE, height=_s(2),
                              cursor="hand2")
@@ -2847,7 +2879,7 @@ class TranscriberApp(tk.Tk):
             # not light up under the cursor as though it could.
             if getattr(self, "_run_locked", False):
                 return
-            fg = C.ACCENT if on else C.ACCENT_PRESS
+            fg = C.ACCENT_PRESS if on else C.ACCENT
             phrase.configure(foreground=fg)
             chevron.itemconfigure(chev_id, fill=fg)
             underline.configure(
@@ -3657,6 +3689,14 @@ class TranscriberApp(tk.Tk):
                 and not self._run_active()):
             self._reading_path = path
             self.set_tree_row(path)
+        # The resting view pins to the exact bottom: the tail ramp's last
+        # see() can leave a clipped sliver of a line at the pane's edge.
+        try:
+            if (self._preview_has_content
+                    and self.preview_text.yview()[1] >= 0.98):
+                self.preview_text.yview_moveto(1.0)
+        except tk.TclError:
+            pass
 
     def _keep_a_transcript_on_screen(self) -> None:
         """End a run on text, not on a blank panel.
@@ -5308,7 +5348,10 @@ class TranscriberApp(tk.Tk):
         if self._run_details_open:
             # Packed before the first refresh: the height correction
             # below measures wrapped lines, and an unmapped Text wraps
-            # at no width at all.
+            # at no width at all. The caches reset so the first render
+            # is never skipped as already shown.
+            self._details_rendered = None
+            self._details_measured_width = None
             self._run_details_panel.pack(fill="x", pady=(self._s(12), 0),
                                          before=self._run_footer_rule)
             self._refresh_run_details()
@@ -5320,14 +5363,22 @@ class TranscriberApp(tk.Tk):
     def _refresh_run_details(self) -> None:
         """Restate the run's totals, while anyone is reading them.
 
-        Each figure carries its own weight, so the sentences can be read at
-        a glance for the numbers rather than word by word.
+        Rewritten only when a sentence actually changed, and resized only
+        when the wrapped line count moved: the panel refreshes on every
+        engine report, and a rewrite-and-remeasure on each one resized the
+        card and shook the whole column for the length of a pass.
         """
         if not getattr(self, "_run_details_open", False):
             return
         lines = self._run_details_parts()
+        plain = "\n".join("".join(text for text, _figure in line)
+                          for line in lines)
         text = self._run_details_text
-        text.configure(state="normal", height=max(1, len(lines)))
+        if (plain == self._details_rendered
+                and text.winfo_width() == self._details_measured_width):
+            return
+        self._details_rendered = plain
+        text.configure(state="normal")
         text.delete("1.0", "end")
         for index, line in enumerate(lines):
             if index:
@@ -5337,14 +5388,16 @@ class TranscriberApp(tk.Tk):
         text.configure(state="disabled")
         # Height in display lines: a sentence that wraps takes two of
         # them, and a height counted in sentences clipped the last
-        # sentence out of the box.
+        # sentence out of the box. Set only when the count moved -- the
+        # set itself relays everything beneath the card.
         try:
-            text.update_idletasks()
             if text.winfo_ismapped():
+                text.update_idletasks()
+                self._details_measured_width = text.winfo_width()
                 display = text.count("1.0", "end", "displaylines")
                 if isinstance(display, tuple):
                     display = display[0]
-                if display:
+                if display and int(display) != int(text.cget("height")):
                     text.configure(height=max(1, int(display)))
         except tk.TclError:
             pass
@@ -5354,6 +5407,11 @@ class TranscriberApp(tk.Tk):
     # pass begins. The speaker pass's estimate arrives already gated by
     # the engine and needs no second gate.
     _ETA_WARMUP_TRANSCRIBE = 20.0
+    # How long a calibrated whole-file promise outranks the engine's own
+    # estimate at the start of a pass: thirty seconds of early-pass rate
+    # once pulled a sound promise down two minutes and honesty pushed it
+    # back up. Only a drop is gated; a genuine slip still raises it.
+    _CAL_HOLD_S = 60.0
 
     # What the pane says for each stage of the speaker pass.
     _SPEAKER_STEP_NOTES = {
@@ -5367,6 +5425,18 @@ class TranscriberApp(tk.Tk):
     def _phase_group(self, phase: str) -> str:
         return ("speaker" if phase in presenter.SPEAKER_PHASES
                 else "transcribe")
+
+    def _speaker_share(self) -> Optional[float]:
+        """The speaker pass's measured share of a file's wall time.
+
+        None until both passes have a measured rate, which keeps a first
+        run's headline on the even split.
+        """
+        rate_t = self._cal_rates.get("transcribe")
+        rate_d = self._cal_rates.get("diarize")
+        if not rate_t or not rate_d:
+            return None
+        return rate_t / (rate_t + rate_d)
 
     def _surface_phase(self) -> str:
         """The phase the banner and the running row name.
@@ -5423,7 +5493,8 @@ class TranscriberApp(tk.Tk):
         percent = payload.get("percent", 0.0)
         left, right = presenter.split_progress(phase, percent,
                                                self._run_diarize)
-        whole = presenter.file_percent(phase, percent, self._run_diarize)
+        whole = presenter.file_percent(phase, percent, self._run_diarize,
+                                       self._speaker_share())
         self._run_pct_var.set(f"{whole:.0f}%")
         self._current_file_pct = whole
         if left is not None:
@@ -5600,14 +5671,20 @@ class TranscriberApp(tk.Tk):
                         and not self._transcribe_wall_current)
         remaining = 0.0
         if speaker_owed:
+            rated = max(0.0, dur / rate_d - self._diarize_wall_current)
             if in_speaker and self._last_file_eta_s is not None:
-                remaining += self._last_file_eta_s
+                remaining += (max(self._last_file_eta_s, rated)
+                              if self._diarize_wall_current
+                              < self._CAL_HOLD_S
+                              else self._last_file_eta_s)
             else:
-                remaining += max(0.0, dur / rate_d
-                                 - self._diarize_wall_current)
+                remaining += rated
             remaining += dur / rate_t
         elif self._last_file_eta_s is not None:
-            remaining += self._last_file_eta_s
+            rated = max(0.0, dur / rate_t - self._transcribe_wall_current)
+            remaining += (max(self._last_file_eta_s, rated)
+                          if self._transcribe_wall_current < self._CAL_HOLD_S
+                          else self._last_file_eta_s)
         else:
             remaining += max(0.0, dur / rate_t
                              - self._transcribe_wall_current)
@@ -5664,6 +5741,11 @@ class TranscriberApp(tk.Tk):
                 return presenter.run_settled_parts(
                     presenter.duration_words(audio),
                     presenter.duration_words(self._last_job_wall))
+            if self._last_job_wall > 0:
+                # Ended before anything was transcribed: how long it ran
+                # is the record there is.
+                return presenter.run_cancelled_parts(
+                    presenter.duration_words(self._last_job_wall))
         lines = []
         if (self._run_active()
                 and self._current_phase_code in presenter.SPEAKER_PHASES):
@@ -5671,7 +5753,8 @@ class TranscriberApp(tk.Tk):
                 self._current_file_path or "")
             lines += presenter.speaker_pass_parts(
                 presenter.duration_words(file_audio))
-        lines += presenter.run_details_parts(*self._run_figures())
+        lines += presenter.run_details_parts(
+            *self._run_figures(), measuring=self._run_active())
         return lines  # the figures tuple and the presenter move together
 
     def _run_details_lines(self) -> List[str]:
@@ -5768,7 +5851,7 @@ class TranscriberApp(tk.Tk):
                       after=self._adv_header)
         elif not locked and note.winfo_manager():
             note.pack_forget()
-        fg = C.TEXT_DISABLED if locked else C.ACCENT_PRESS
+        fg = C.TEXT_DISABLED if locked else C.ACCENT
         rule = C.BORDER_LIGHT if locked else C.CHIP_UNDERLINE
         cursor = "" if locked else "hand2"
         for phrase, chevron, chev_id, underline in self._chip_parts.values():
@@ -6794,7 +6877,11 @@ class TranscriberApp(tk.Tk):
         self._hide_result_card()
         self._show_run_card()
         self._set_run_bar_split(self._run_diarize)
-        self._run_pct_var.set("0%")
+        # No figure at all: nothing is being measured while the model
+        # loads — "0%" under a Loading banner reads as a stall, and a
+        # dash at the headline's weight reads as a broken bar. The label
+        # keeps its line, so the card does not jump when the figure lands.
+        self._run_pct_var.set("")
         self._speaker_progress["value"] = 0
         # Both bars: a rerun after a finished run would otherwise open on
         # the previous run's full transcription bar.
@@ -6937,9 +7024,12 @@ class TranscriberApp(tk.Tk):
         if stalled:
             self._stall_cycles += 1
             self._liveness_soft = not self._liveness_soft
-            # The breath fades in over its first cycles, so a borderline
-            # gap never reaches visible intensity.
-            mix = self._STALL_MIX * min(1.0, self._stall_cycles / 4.0)
+            # The first breath is the soft onset; from the second the
+            # trough holds its full depth. A fade that restarted on every
+            # engine report never reached visible intensity between the
+            # reports of a healthy but slow pass.
+            mix = (self._STALL_MIX if self._stall_cycles >= 2
+                   else self._STALL_MIX * 0.5)
             colour = (self._soft_fg(self._liveness_fg(), mix)
                       if self._liveness_soft else self._liveness_fg())
             # Past a real stretch the pulse is not enough: the card says
@@ -7029,6 +7119,10 @@ class TranscriberApp(tk.Tk):
         # Job-level elapsed
         elif self._job_wall_start > 0:
             self._last_file_elapsed_s = self._elapsed(self._job_wall_start)
+        # The Details clock follows this ticker rather than the engine's
+        # reports, so "Running for" holds its pace through a cancel's
+        # teardown and the quiet stretches of a long pass.
+        self._refresh_run_details()
         self._elapsed_ticker_id = self.after(1000, self._tick_elapsed)
 
     def _stop_elapsed_ticker(self) -> None:
@@ -7689,6 +7783,9 @@ class TranscriberApp(tk.Tk):
             self._cancel_progress_anim(self.current_progress)
             self.current_progress["value"] = 0
             self._current_file_pct = 0.0
+            # A file in hand is being measured, so the figure is a real
+            # zero rather than the load state's dash.
+            self._run_pct_var.set("0%")
             self._note_phase(payload.get("phase") or "")
             self._diarize_wall_current = 0.0
             self._transcribe_wall_current = 0.0

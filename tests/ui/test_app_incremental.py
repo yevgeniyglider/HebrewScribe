@@ -910,6 +910,7 @@ class _FileStartedHost:
         self._segments_done = 0
         self._words_transcribed = 0
         self.current_file_var = _FakeVar()
+        self._run_pct_var = _FakeVar()
         self.current_phase_var = _FakeVar()
         self.current_progress = _FakeProgress()
         # What the status map read each time a claim was handed back.

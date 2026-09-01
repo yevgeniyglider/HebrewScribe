@@ -14,6 +14,7 @@ from tests.helpers import (
 )
 
 from hebrewscribe.core.worker import (
+    WindowedRate,
     RunOptions, run_transcription_worker,
     _validate_opts, _emit_progress, _normalize_segment,
     _segment_has_content,
@@ -2265,6 +2266,36 @@ class _PausedHost:
 
     def post_event(self, kind, **payload):
         self.events.append(kind)
+
+
+class TestTheWindowedRate(unittest.TestCase):
+    """The streaming loop's speed follows the recent window, so a slow
+    warm-up cannot freeze the countdown late in a long file."""
+
+    def test_silent_until_the_window_has_enough(self):
+        window = WindowedRate()
+        window.add(0.0, 0.0)
+        window.add(5.0, 10.0)
+        self.assertIsNone(window.rate())
+
+    def test_speaks_the_windows_own_pace(self):
+        window = WindowedRate()
+        window.add(0.0, 0.0)
+        window.add(12.0, 30.0)
+        self.assertAlmostEqual(window.rate(), 2.5)
+
+    def test_follows_a_pace_change_instead_of_averaging_it_away(self):
+        window = WindowedRate()
+        # 60 s at 3.0x, then 60 s at 1.0x: the cumulative rate would say
+        # 2.0x; the window says what the run is doing now.
+        processed = 0.0
+        for t in range(0, 61, 5):
+            processed = t * 3.0
+            window.add(float(t), processed)
+        for t in range(65, 121, 5):
+            processed += 5.0
+            window.add(float(t), processed)
+        self.assertAlmostEqual(window.rate(), 1.0, places=2)
 
 
 class TestWaitIfPausedCancel(unittest.TestCase):

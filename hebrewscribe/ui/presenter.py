@@ -9,6 +9,7 @@ An unknown code renders as itself rather than raising: a new engine event
 must degrade to something visible, never to a dead run.
 """
 
+import re
 from typing import Optional
 
 from hebrewscribe.core.utils import plural
@@ -90,61 +91,101 @@ def split_progress(phase: str, percent: float,
     return 100.0, percent
 
 
-def file_percent(phase: str, percent: float, speakers: bool) -> float:
+def file_percent(phase: str, percent: float, speakers: bool,
+                 speaker_share: Optional[float] = None) -> float:
     """The one figure the run card leads with, over the whole file.
 
-    Evenly split when speakers are on, so a finished speaker pass reads 50%.
+    *speaker_share* is the speaker pass's measured share of the file's wall
+    time, so the figure states how much of the work is behind the run
+    rather than letting the card refute its own clock. Without a measured
+    share the passes split evenly, so a finished speaker pass reads 50%.
     """
     left, right = split_progress(phase, percent, speakers)
     if left is None:
         return right
-    return (left + right) / 2.0
+    share = (speaker_share
+             if speaker_share is not None and 0.0 < speaker_share < 1.0
+             else 0.5)
+    return share * left + (1.0 - share) * right
 
 
 _FLOOR = "less than a minute"
+
+_NUMERAL = re.compile(r"\d+")
+
+
+def _figure(text: str) -> "list[tuple[str, bool]]":
+    """One figure's parts, with only its numerals carrying weight.
+
+    A duration bolded whole turns Details into islands of bold; the
+    numeral is what the eye hunts, so it alone takes the weight and its
+    unit reads on in the sentence's own voice.
+    """
+    parts = []
+    last = 0
+    for match in _NUMERAL.finditer(text):
+        if match.start() > last:
+            parts.append((text[last:match.start()], False))
+        parts.append((match.group(), True))
+        last = match.end()
+    if last < len(text):
+        parts.append((text[last:], False))
+    return parts
 
 
 def run_details_parts(audio_done: Optional[str], audio_total: Optional[str],
                       remaining: Optional[str], working_for: Optional[str],
                       hour_takes: Optional[str],
                       hour_takes_with_speakers: Optional[str] = None,
+                      measuring: bool = False,
                       ) -> "list[list[tuple]]":
     """The run's own totals behind Details, as sentences in parts.
 
     Each sentence is a list of ``(text, is_figure)`` pairs, so whoever draws
     them can weight the numbers without picking them back out of a finished
-    string. A figure the run cannot state yet drops its sentence rather than
-    printing a placeholder.
+    string. A figure the run cannot state yet drops its sentence rather
+    than printing a placeholder — except the pace sentence, whose slot
+    *measuring* holds open so the block does not grow mid-run.
     """
     lines = []
     if audio_done and audio_total:
-        line = [("This run: ", False), (audio_done, True), (" of ", False),
-                (audio_total, True), (" transcribed", False)]
+        line = ([("This run: ", False)] + _figure(audio_done)
+                + [(" of ", False)] + _figure(audio_total)
+                + [(" transcribed", False)])
         # The whole figure-and-tail is one unbreakable token: a wrap
         # inside it orphans "go." or severs the numeral from its unit.
         if remaining == _FLOOR:
-            line += [(", ", False),
-                     (remaining.replace(" ", " "), True),
-                     (" to go.", False)]
+            line += ([(", ", False)]
+                     + _figure(remaining.replace(" ", " "))
+                     + [(" to go.", False)])
         elif remaining:
-            line += [(", about ", False),
-                     (remaining.replace(" ", " "), True),
-                     (" to go.", False)]
+            line += ([(", about ", False)]
+                     + _figure(remaining.replace(" ", " "))
+                     + [(" to go.", False)])
         else:
             line.append((".", False))
         lines.append(line)
     if working_for:
-        lines.append([("Running for ", False), (working_for, True),
-                      (".", False)])
-    if hour_takes:
-        line = [("This computer transcribes an hour of audio in "
-                 "about ", False), (hour_takes, True)]
-        if hour_takes_with_speakers:
-            line += [(" — about ", False),
-                     (hour_takes_with_speakers, True),
-                     (" with speaker identification", False)]
-        line.append((".", False))
-        lines.append(line)
+        lines.append([("Running for ", False)] + _figure(working_for)
+                     + [(".", False)])
+    if hour_takes and hour_takes_with_speakers:
+        # The figure that applies to this run leads the sentence; the
+        # transcription-only pace is the aside.
+        lines.append(
+            [("With speaker identification, this computer gets through "
+              "an hour of audio in about ", False)]
+            + _figure(hour_takes_with_speakers)
+            + [(" — about ", False)] + _figure(hour_takes)
+            + [(" without.", False)])
+    elif hour_takes:
+        lines.append(
+            [("This computer transcribes an hour of audio in "
+              "about ", False)]
+            + _figure(hour_takes) + [(".", False)])
+    elif measuring:
+        # The pace sentence's slot, held open so the block keeps its
+        # shape when the figure lands.
+        lines.append([("Measuring this computer’s pace…", False)])
     return lines
 
 
@@ -154,8 +195,8 @@ def speaker_pass_parts(file_audio: Optional[str]) -> "list[list[tuple]]":
     rather than figures the pass cannot state."""
     line = []
     if file_audio:
-        line += [("This file: ", False), (file_audio, True),
-                 (" of audio. ", False)]
+        line += ([("This file: ", False)] + _figure(file_audio)
+                 + [(" of audio. ", False)])
     line.append(("Identifying the speakers — the first of two passes.", False))
     return [line]
 
@@ -163,19 +204,27 @@ def speaker_pass_parts(file_audio: Optional[str]) -> "list[list[tuple]]":
 def run_settled_parts(audio: str, wall: str) -> "list[list[tuple]]":
     """The Details settlement line once the run is over: what it did, in
     how long."""
-    return [[(audio, True), (" of audio transcribed in ", False),
-             (wall, True), (".", False)]]
+    return [_figure(audio) + [(" of audio transcribed in ", False)]
+            + _figure(wall) + [(".", False)]]
+
+
+def run_cancelled_parts(wall: str) -> "list[list[tuple]]":
+    """The Details receipt for a run ended before it transcribed anything:
+    how long it ran is the one figure there is."""
+    return [[("Ran for ", False)] + _figure(wall) + [(".", False)]]
 
 
 def run_details(audio_done: Optional[str], audio_total: Optional[str],
                 remaining: Optional[str], working_for: Optional[str],
                 hour_takes: Optional[str],
-                hour_takes_with_speakers: Optional[str] = None) -> "list[str]":
+                hour_takes_with_speakers: Optional[str] = None,
+                measuring: bool = False) -> "list[str]":
     """The same sentences as plain text, for anything that cannot weight."""
-    return ["".join(text for text, _figure in line)
+    return ["".join(text for text, _weight in line)
             for line in run_details_parts(audio_done, audio_total, remaining,
                                           working_for, hour_takes,
-                                          hour_takes_with_speakers)]
+                                          hour_takes_with_speakers,
+                                          measuring)]
 
 
 def time_left_line(remaining: Optional[str], paused: bool = False,
@@ -319,7 +368,9 @@ _QUEUE_STATUS = {
     # queue still holds it as running; only the word moves.
     "paused": "Paused",
     # Not an engine status: the row whose transcript the pane is showing.
-    "reading": "Reading",
+    # The word stays Done — finishing is the fact — and the row's
+    # tint alone says the pane is open on it.
+    "reading": "Done",
     # Not an engine status either: a file whose length could not be read,
     # which is how the app finds out there is nothing here to transcribe.
     "unreadable": "Can’t be read",

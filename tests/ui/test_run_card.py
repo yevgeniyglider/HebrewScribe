@@ -6,6 +6,7 @@ halves of its bar, and the line under them. A pause restyles the card — it
 never moves the figures.
 """
 
+import time
 import unittest
 
 from hebrewscribe.ui import presenter
@@ -67,6 +68,8 @@ class RunCardHarness:
     _run_audio_total = TranscriberApp._run_audio_total
     _transcribe_wall = TranscriberApp._transcribe_wall
     _hour_takes_s = TranscriberApp._hour_takes_s
+    _speaker_share = TranscriberApp._speaker_share
+    _CAL_HOLD_S = TranscriberApp._CAL_HOLD_S
     _batch_remaining_s = TranscriberApp._batch_remaining_s
     _overall_rate = TranscriberApp._overall_rate
     _elapsed = TranscriberApp._elapsed
@@ -345,7 +348,8 @@ class TestTheDetailsSentences(unittest.TestCase):
         lines = h._run_details_lines()
         self.assertEqual(lines, ["This file: 14 minutes of audio. "
                                  "Identifying the speakers — the first of "
-                                 "two passes."])
+                                 "two passes.",
+                                 "Measuring this computer’s pace…"])
 
     def test_measured_rates_let_the_card_promise_the_whole_file(self):
         """With this machine's pace on record, the headline states the
@@ -363,10 +367,20 @@ class TestTheDetailsSentences(unittest.TestCase):
                                846.0 / 2.4 + 846.0 / 2.7, places=1)
         self.assertEqual(h._time_left_text(),
                          "About 11 minutes left on this file")
-        # Mid speaker pass: the engine's own estimate leads its half.
+        # Early in the speaker pass the promise holds: a low first
+        # estimate must not drag a calibrated figure down.
         h._current_file_path = "a.wav"
         h._current_phase_code = "identifying_speakers"
         h._last_file_eta_s = 200.0
+        self.assertAlmostEqual(h._calibrated_file_remaining_s(),
+                               846.0 / 2.4 + 846.0 / 2.7, places=1)
+        # A genuine slip raises it even early: only drops are gated.
+        h._last_file_eta_s = 400.0
+        self.assertAlmostEqual(h._calibrated_file_remaining_s(),
+                               400.0 + 846.0 / 2.7, places=1)
+        # Past the gate the engine's own estimate leads its half.
+        h._last_file_eta_s = 200.0
+        h._diarize_wall_current = 90.0
         self.assertAlmostEqual(h._calibrated_file_remaining_s(),
                                200.0 + 846.0 / 2.7, places=1)
         # Transcribing with no engine estimate yet: measured pace, less
@@ -434,8 +448,11 @@ class TestTheDetailsSentences(unittest.TestCase):
         self.assertEqual(h._run_details_lines(),
                          ["14 minutes of audio transcribed in 11 minutes."])
 
-    def test_a_run_that_cannot_measure_itself_yet_says_nothing(self):
-        self.assertEqual(RunCardHarness()._run_details_lines(), [])
+    def test_a_run_that_cannot_measure_itself_yet_says_it_is_measuring(self):
+        """The pace sentence's slot is held from the start, so the block
+        does not grow a sentence mid-run when the figure lands."""
+        self.assertEqual(RunCardHarness()._run_details_lines(),
+                         ["Measuring this computer’s pace…"])
 
 
 class _DispatchHarness(RunCardHarness):
@@ -574,3 +591,153 @@ class TestTheFiguresCannotStateNonsense(unittest.TestCase):
                          "percent": 88.0, "elapsed": 1.0,
                          "speed": 1.0, "eta": 1.0})
         self.assertEqual(h.current_phase_var.get(), before)
+
+
+class _FakeDetailsText:
+    """The Details Text widget as the refresh sees it, recording every
+    operation that would move pixels."""
+
+    def __init__(self):
+        self.ops = []
+        self.height = 3
+        self.content = ""
+
+    def configure(self, **kwargs):
+        if "height" in kwargs:
+            self.height = kwargs["height"]
+            self.ops.append(("height", kwargs["height"]))
+
+    def delete(self, *_args):
+        self.ops.append(("rewrite",))
+        self.content = ""
+
+    def insert(self, _index, text, *_tags):
+        self.content += text
+
+    def cget(self, _key):
+        return self.height
+
+    def winfo_width(self):
+        return 354
+
+    def winfo_ismapped(self):
+        return True
+
+    def update_idletasks(self):
+        self.ops.append(("layout",))
+
+    def count(self, *_args):
+        return (4,)
+
+
+class _RefreshHarness(RunCardHarness):
+    _refresh_run_details = TranscriberApp._refresh_run_details
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._run_details_open = True
+        self._details_rendered = None
+        self._details_measured_width = None
+        self._run_details_text = _FakeDetailsText()
+        self._batch_wall_start = time.time() - 90.0
+
+
+class TestTheDetailsRefreshHoldsStill(unittest.TestCase):
+    """The panel refreshes on every engine report; only a sentence that
+    actually changed may touch the widget. A rewrite-and-remeasure per
+    report resized the card and shook the whole column."""
+
+    def test_an_unchanged_report_touches_nothing(self):
+        h = _RefreshHarness()
+        h._refresh_run_details()
+        self.assertIn(("rewrite",), h._run_details_text.ops)
+        h._run_details_text.ops.clear()
+        h._refresh_run_details()
+        self.assertEqual(h._run_details_text.ops, [])
+
+    def test_a_changed_sentence_rewrites_without_resizing(self):
+        h = _RefreshHarness()
+        h._refresh_run_details()
+        h._run_details_text.ops.clear()
+        h._batch_wall_start -= 120.0  # "Running for" moves a minute
+        h._refresh_run_details()
+        ops = [op[0] for op in h._run_details_text.ops]
+        self.assertIn("rewrite", ops)
+        # The wrapped line count did not move, so the height is not set
+        # -- the set itself relays everything beneath the card.
+        self.assertNotIn("height", ops)
+
+
+class _LivenessHarness:
+    """The breathing ticker's world: a live worker, a still card."""
+
+    _liveness_tick = TranscriberApp._liveness_tick
+    _liveness_fg = TranscriberApp._liveness_fg
+    _soft_fg = TranscriberApp._soft_fg
+    _hex_to_rgb = staticmethod(TranscriberApp._hex_to_rgb)
+    _STALL_AFTER_S = TranscriberApp._STALL_AFTER_S
+    _STALL_ESCALATE_S = TranscriberApp._STALL_ESCALATE_S
+    _STALL_MIX = TranscriberApp._STALL_MIX
+    CLR_RUNNING_FG = "#1a3a7a"
+    CLR_PAUSED_FG = "#92400e"
+
+    class _Alive:
+        def is_alive(self):
+            return True
+
+    def __init__(self, gap):
+        self.worker_thread = self._Alive()
+        self._run_paused = False
+        self._ack_pending = None
+        self._last_progress_mono = time.monotonic() - gap
+        self._stall_cycles = 0
+        self._stall_escalated = False
+        self._liveness_soft = False
+        self._liveness_id = None
+        self._run_time_left_var = _Var("")
+        self.colours = []
+        harness = self
+
+        class _Label:
+            def configure(self, foreground=None, **_kw):
+                harness.colours.append(foreground)
+
+        self._run_pct_label = _Label()
+
+    def after(self, _ms, _fn):
+        return "id"
+
+
+class TestTheBreathReachesFullDepth(unittest.TestCase):
+    """The fade governs the breath's onset, not every gap: from the
+    second cycle the trough holds its full depth, so the pulse stays
+    visible between the reports of a slow but healthy pass."""
+
+    def test_the_second_trough_is_the_full_mix(self):
+        h = _LivenessHarness(gap=10.0)
+        for _ in range(3):
+            h._liveness_tick()
+        full = h._soft_fg(h.CLR_RUNNING_FG, h._STALL_MIX)
+        half = h._soft_fg(h.CLR_RUNNING_FG, h._STALL_MIX * 0.5)
+        self.assertEqual(h.colours[0], half)   # onset, softened
+        self.assertEqual(h.colours[2], full)   # second trough, full depth
+        self.assertEqual(h.colours[1], h.CLR_RUNNING_FG)
+
+    def test_a_long_stall_gets_words(self):
+        h = _LivenessHarness(gap=25.0)
+        h._liveness_tick()
+        self.assertEqual(h._run_time_left_var.get(),
+                         "Still working — a long stretch of audio…")
+        # Said once; the pulse carries on without rewriting the line.
+        h._run_time_left_var.set("marker")
+        h._liveness_tick()
+        self.assertEqual(h._run_time_left_var.get(), "marker")
+
+    def test_a_report_resets_the_breath(self):
+        h = _LivenessHarness(gap=25.0)
+        h._liveness_tick()
+        h._last_progress_mono = time.monotonic()
+        h._liveness_tick()
+        self.assertEqual(h._stall_cycles, 0)
+        self.assertFalse(h._stall_escalated)
+        self.assertEqual(h.colours[-1], h.CLR_RUNNING_FG)

@@ -106,9 +106,11 @@ _HOOK_PHASE_RANGES = {
 _LAST_HOOKED_STEP = max(_HOOK_PHASE_RANGES,
                         key=lambda step: _HOOK_PHASE_RANGES[step][1])
 
-# How much of one step the estimator must see before it speaks, and what it
-# allows for the unhooked clustering tail after the last hooked step.
+# How much of the step the estimator must see before it speaks, the stretch
+# of recent work it measures over, and what it allows for the unhooked
+# clustering tail after the last hooked step.
 _ETA_MIN_WINDOW_SEC = 10.0
+_ETA_WINDOW_SEC = 60.0
 _ETA_TAIL_SEC = 2.0
 
 
@@ -118,23 +120,26 @@ class _PassEta:
     Sampled only inside the last hooked step, which carries nearly all of
     the pass's wall time — an estimate projected from an earlier step would
     claim the whole pass on the evidence of its smallest part. The rate is
-    measured from the step's first tick, over working time only, and the
-    estimator stays silent until it has watched enough of the step to trust
-    it.
+    measured over a trailing window of working time — a rate carried from
+    the step's first tick goes stale as the pace settles, and the estimate
+    built on it freezes — and the estimator stays silent until it has
+    watched enough of the step to trust it.
     """
 
     def __init__(self):
-        self._first = None  # (monotonic, completed, paused) at the step's start
+        self._samples: list = []  # (working seconds, completed) ticks
 
     def sample(self, step_name: str, completed: float, total: float,
                now: float, paused: float) -> Optional[float]:
         if step_name != _LAST_HOOKED_STEP or not total:
             return None
-        if self._first is None:
-            self._first = (now, completed, paused)
-            return None
-        first_now, first_completed, first_paused = self._first
-        window = (now - first_now) - (paused - first_paused)
+        worked = now - paused
+        self._samples.append((worked, completed))
+        while (self._samples
+               and worked - self._samples[0][0] > _ETA_WINDOW_SEC):
+            self._samples.pop(0)
+        first_worked, first_completed = self._samples[0]
+        window = worked - first_worked
         delta = completed - first_completed
         if window < _ETA_MIN_WINDOW_SEC or delta <= 0:
             return None

@@ -234,6 +234,23 @@ class TestTheRunCardsProgress:
             (100.0, 42.0)
         assert presenter.file_percent("transcribing", 42.0, True) == 71.0
 
+    def test_a_measured_share_weights_the_halves(self):
+        """With the passes' costs on record the figure states the work,
+        not the pass count: a finished speaker pass that took 61% of the
+        wall time reads 61%."""
+        assert presenter.file_percent(
+            "identifying_speakers", 100.0, True, speaker_share=0.61) == 61.0
+        assert presenter.file_percent(
+            "transcribing", 0.0, True, speaker_share=0.61) == 61.0
+        # Without a share the halves stay even.
+        assert presenter.file_percent(
+            "transcribing", 0.0, True, speaker_share=None) == 50.0
+
+    def test_the_cancelled_receipt_is_one_figure(self):
+        assert ["".join(t for t, _f in line)
+                for line in presenter.run_cancelled_parts("4 minutes")] == [
+            "Ran for 4 minutes."]
+
     def test_a_percentage_outside_the_bar_is_clamped(self):
         assert presenter.split_progress("transcribing", 140.0, False) == \
             (None, 100.0)
@@ -278,8 +295,8 @@ class TestTheRunCardsDetails:
         the sentence says both so they cannot read as one promise."""
         assert presenter.run_details(None, None, None, None, "22 minutes",
                                      "45 minutes") == [
-            "This computer transcribes an hour of audio in about "
-            "22 minutes — about 45 minutes with speaker identification.",
+            "With speaker identification, this computer gets through an "
+            "hour of audio in about 45 minutes — about 22 minutes without.",
         ]
 
     def test_the_speaker_pass_states_what_it_knows(self):
@@ -311,8 +328,10 @@ class TestTheDetailsSentencesCarryTheirFigures:
 
     def test_the_figures_are_marked_and_the_words_are_not(self):
         first = presenter.run_details_parts(*self.ARGS)[0]
+        # Only the numerals carry weight; their units read in the
+        # sentence's own voice.
         assert [text for text, figure in first if figure] == [
-            "54 minutes", "2 hours 38 minutes", "50 minutes"]
+            "54", "2", "38", "50"]
         assert "".join(t for t, _f in first) == (
             "This run: 54 minutes of 2 hours 38 minutes transcribed, "
             "about 50 minutes to go.")
