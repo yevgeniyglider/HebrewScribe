@@ -452,7 +452,7 @@ class LiveRecorder:
         finally:
             # The mic must never outlive this thread: when the transcriber's
             # model load fails it only sets stop_flag — without this close,
-            # the stream stayed open and the audio queue grew unbounded.
+            # the stream stays open and the audio queue grows unbounded.
             self._close_stream()
             # Flush remaining speech buffer on stop
             if speech_active and speech_buffer and speech_samples >= int(MIN_SPEECH_SECONDS * SAMPLE_RATE):

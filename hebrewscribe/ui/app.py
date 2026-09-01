@@ -365,7 +365,7 @@ class TranscriberApp(tk.Tk):
         self.file_items: Dict[str, str] = {}
         self.file_errors: Dict[str, str] = {}  # path -> error message for failed files
         # path -> the transcripts the run wrote for it, in the order they
-        # were written; what the row's "In folder" reveals.
+        # were written; what the row's "Show in folder" reveals.
         self.file_outputs: Dict[str, List[str]] = {}
         self.file_durations: Dict[str, Optional[float]] = {}  # path -> audio seconds
         self._file_wall_starts: Dict[str, float] = {}  # path -> wall-clock start of transcription
@@ -766,7 +766,7 @@ class TranscriberApp(tk.Tk):
 
         If icon_name is provided and the corresponding PNG exists, the button
         shows icon + text (compound="left"). If the icon is missing, falls
-        back to text-only (zero regression).
+        back to text-only.
         """
         colors = self._BTN_STYLES.get(variant, self._BTN_STYLES["secondary"])
         defaults = dict(
@@ -2260,8 +2260,8 @@ class TranscriberApp(tk.Tk):
             drain = min(drain, max(1.5, eta))
         if getattr(self, "_last_pass_pct", 0.0) >= 93.0:
             # The pass says it is ending, whatever the estimate says: an
-            # overstated ETA once kept the narrowing above from ever
-            # engaging, and the tail landed as a dump. The engine's last
+            # overstated ETA can keep the narrowing above from engaging,
+            # and the tail then lands as a dump. The engine's last
             # throttled report can sit several percent shy of 100, so
             # the threshold leaves that margin.
             drain = min(drain, 2.0)
@@ -4107,9 +4107,9 @@ class TranscriberApp(tk.Tk):
         back as automatic counting. A number above what the menu lists is
         kept: an earlier version took this as free text, the pipeline accepts
         any count, and someone who set 12 for a twelve-person meeting meant
-        it. What was wrong was the menu claiming "Automatic" underneath a
-        chip that said twelve; the menu now ticks nothing when the value is
-        not one of its own.
+        it. The menu must not claim "Automatic" underneath a chip that
+        says twelve, so it ticks nothing when the value is not one of its
+        own.
         """
         try:
             n = int(str(value).strip())
@@ -5201,16 +5201,14 @@ class TranscriberApp(tk.Tk):
         order = list(self.file_paths)
         if direction == "up":
             # Process ascending: each row swaps with the row above if it's
-            # not immovable. Track actual positions as we mutate.
+            # not immovable; positions are tracked as the order mutates.
             positions = list(movable_indices)  # current positions, updated after each swap
             for pi, pos in enumerate(positions):
                 target = pos - 1
                 if target < 0:
                     continue
-                # Check if target is occupied by another movable item (already moved)
                 if target in set(positions[:pi]):
                     continue  # blocked by sibling that couldn't move
-                # Check if target is immovable
                 if not self._is_queued(order[target]):
                     continue  # immovable wall
                 order[pos], order[target] = order[target], order[pos]
@@ -5430,8 +5428,8 @@ class TranscriberApp(tk.Tk):
 
         Rewritten only when a sentence actually changed, and resized only
         when the wrapped line count moved: the panel refreshes on every
-        engine report, and a rewrite-and-remeasure on each one resized the
-        card and shook the whole column for the length of a pass.
+        engine report, and a rewrite-and-remeasure on each one would resize
+        the card and shake the whole column for the length of a pass.
         """
         if not getattr(self, "_run_details_open", False):
             return
@@ -5474,7 +5472,7 @@ class TranscriberApp(tk.Tk):
     _ETA_WARMUP_TRANSCRIBE = 20.0
     # How long a calibrated whole-file promise outranks the engine's own
     # estimate at the start of a pass: thirty seconds of early-pass rate
-    # once pulled a sound promise down two minutes and honesty pushed it
+    # can pull a sound promise down minutes, only for honesty to push it
     # back up. Only a drop is gated; a genuine slip still raises it.
     _CAL_HOLD_S = 60.0
 
@@ -6642,7 +6640,7 @@ class TranscriberApp(tk.Tk):
         if total == 0:
             self.overall_summary_var.set("0 files queued")
         else:
-            # If caller didn't provide counts, scan the tree for truth
+            # With no counts given, read them from the tree.
             cancelled = 0
             if done < 0 or failed < 0 or running < 0:
                 counts = self._count_by_status()
@@ -7842,8 +7840,8 @@ class TranscriberApp(tk.Tk):
             if processed is not None and total_sec is not None and total_sec > 0:
                 self._batch_audio_done_current = float(processed)
         elif kind == "overall_progress":
-            # No args: rescan the tree for truth. The worker's payload counts
-            # are per-run, so on Continue/retry runs they mixed with the
+            # No args: rescan the tree. The worker's payload counts are
+            # per-run, so on a Continue or retry they would mix with the
             # whole-session totals shown everywhere else.
             self.update_overall_summary()
         elif kind == "file_started":

@@ -339,7 +339,7 @@ class TestTheDetailsSentences(unittest.TestCase):
 
     def test_the_to_go_figure_is_the_headline_plus_the_queue(self):
         """One source of truth: the card's headline estimate, plus the
-        waiting files priced at the run's own rate — never a second
+        waiting files estimated at the run's own rate — never a second
         estimator that can contradict the first."""
         h = self._harness()
         h.file_paths.append("c.wav")
@@ -410,10 +410,10 @@ class TestTheDetailsSentences(unittest.TestCase):
         self.assertAlmostEqual(h._calibrated_file_remaining_s(),
                                846.0 / 2.7 - 100.0, places=1)
 
-    def test_the_pipeline_pace_prices_each_pass_over_its_own_audio(self):
+    def test_the_pipeline_pace_counts_each_pass_over_its_own_audio(self):
         """Mid-transcription the speaker pass has already covered the
         whole file; its clock is divided by that audio, never by the
-        fraction transcription has reached — which opened the figure
+        fraction transcription has reached, which would open the figure
         hours too high."""
         h = RunCardHarness(diarize=True)
         h.file_paths.append("a.wav")
@@ -434,10 +434,10 @@ class TestTheDetailsSentences(unittest.TestCase):
         # never hours.
         self.assertLess(got, 2 * 3600.0)
 
-    def test_a_finished_speaker_pass_is_never_billed_again(self):
+    def test_a_finished_speaker_pass_is_not_counted_again(self):
         """At the handover the phase reads "initializing" while the
         engine's estimate resets; the pass that just ran must not be
-        re-priced into the whole-file figure."""
+        re-counted into the whole-file figure."""
         h = RunCardHarness(diarize=True)
         h.file_paths.append("a.wav")
         h.file_status["a.wav"] = "running"
@@ -676,7 +676,7 @@ class _RefreshHarness(RunCardHarness):
 class TestTheDetailsRefreshHoldsStill(unittest.TestCase):
     """The panel refreshes on every engine report; only a sentence that
     actually changed may touch the widget. A rewrite-and-remeasure per
-    report resized the card and shook the whole column."""
+    report would resize the card and shake the whole column."""
 
     def test_an_unchanged_report_touches_nothing(self):
         h = _RefreshHarness()

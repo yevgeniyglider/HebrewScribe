@@ -74,16 +74,13 @@ def parse_model_label(label: str) -> Tuple[str, str, str]:
       "distil-large-v3 [hub] — English · 1.5 GB"
     Returns (friendly, lang_tag, size_str).
     """
-    # Strip star prefix
     text = label.lstrip("★ ")
-    # Split on " — " to separate name+source from metadata
     if " — " in text:
         name_part, meta_part = text.split(" — ", 1)
     else:
         name_part = text
         meta_part = ""
 
-    # Remove [local], [hub], [cached], [download] tags from name
     friendly = re.sub(r"\s*\[(local|hub|cached|download)\]\s*", " ", name_part).strip()
 
     # Parse metadata: "Hebrew · 3.1 GB" or "Multilingual"

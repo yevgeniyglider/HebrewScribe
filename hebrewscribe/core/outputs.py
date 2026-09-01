@@ -131,11 +131,11 @@ def _replace_or_overwrite(tmp: Path, out_path: Path, text: str) -> None:
 
     Renaming over a file needs delete access to it, which a scanner, a search
     indexer or a sync client can hold open without granting — while allowing
-    the plain write this app used before. Those holders let go within
-    milliseconds, so the rename is retried briefly first; if it still cannot
-    be done, the text is written straight to the destination, exactly as it
-    was written before. That gives up the all-or-nothing guarantee for the
-    one case where the alternative is failing a file that used to succeed.
+    a plain write. Those holders let go within milliseconds, so the rename is
+    retried briefly first; if it still cannot be done, the text is written
+    straight to the destination. That gives up the all-or-nothing guarantee
+    for the one case where the alternative is failing a file a plain write
+    would save.
 
     Should that write fail as well, the temporary file is left where it is:
     it holds the whole text, and it is all that stands between the reader and

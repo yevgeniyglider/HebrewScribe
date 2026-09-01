@@ -452,8 +452,8 @@ class TestReplacingATranscriptIsAllOrNothing:
 class TestADestinationHeldOpenIsStillWritten:
     """Renaming over a file needs delete access to it, which a scanner, a
     search indexer or a sync client can hold open without granting — while
-    still allowing the plain write this app used before. Failing the file
-    there would lose a whole transcription that used to succeed."""
+    still allowing a plain write. Failing the file there would lose a whole
+    transcription a plain write would save."""
 
     @staticmethod
     def _refuse_rename(monkeypatch, calls):

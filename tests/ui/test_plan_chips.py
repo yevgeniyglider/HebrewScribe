@@ -471,9 +471,9 @@ class TestAKeyWithNoTable(unittest.TestCase):
     def test_an_unknown_key_offers_nothing(self):
         self.assertEqual(ChipHarness().rows("nonsense"), [])
 
-    def test_a_key_the_window_used_to_carry_offers_nothing(self):
-        """Every everyday choice is on the card now, so the keys the
-        Settings window's own chips answered to are gone."""
+    def test_a_settings_window_chip_key_offers_nothing(self):
+        """Every everyday choice lives on the card; the plan tables
+        carry no rows for a Settings-window chip key."""
         h = ChipHarness()
         for key in ("accuracy", "formats", "translation", "speakers",
                     "overwrite"):

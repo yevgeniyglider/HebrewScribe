@@ -540,8 +540,8 @@ class TestLogEventLevelPassthrough:
 
 class TestASavedSpeakerCountSurvives:
     """An earlier version took this figure as free text and the pipeline
-    accepts any count, so a saved 12 is a real setting. What was wrong was
-    the menu ticking "Automatic" under a sentence that said twelve."""
+    accepts any count, so a saved 12 is a real setting the menu must not
+    relabel "Automatic"."""
 
     @staticmethod
     def _within(value):

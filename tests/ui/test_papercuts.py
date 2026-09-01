@@ -871,8 +871,8 @@ class _FakeTree:
 class TestAnEmptyQueueCarriesNoScrollbar(unittest.TestCase):
     """A run narrows the queue panel, so the columns really do overflow it and
     the bar is right to appear. Clearing the queue afterwards changes no view
-    fraction, so nothing used to take the bar away again — leaving a scrollbar
-    on an empty list for the rest of the session.
+    fraction, so nothing else would take the bar away — an empty list would
+    keep a scrollbar for the rest of the session.
     """
 
     def test_overflow_with_rows_still_shows_the_bar(self):

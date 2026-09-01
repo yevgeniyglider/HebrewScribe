@@ -283,7 +283,7 @@ class TestTheRunCardsDetails:
     def test_nothing_known_says_nothing(self):
         assert presenter.run_details(None, None, None, None, None) == []
 
-    def test_a_speaker_run_prices_the_whole_pipeline_beside_the_pace(self):
+    def test_a_speaker_run_states_the_whole_pipeline_beside_the_pace(self):
         """One verb, two figures: an hour of audio with speaker
         identification on costs about twice the transcription alone, and
         the sentence says both so they cannot read as one promise."""
