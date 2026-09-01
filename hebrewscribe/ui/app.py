@@ -273,7 +273,10 @@ class TranscriberApp(tk.Tk):
         # Set window icon (title bar + taskbar)
         self._icon_path: Optional[str] = None
         try:
-            _base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            # Running from source this file sits at hebrewscribe/ui/app.py,
+            # so the repository root — where icon.ico lives — is three
+            # levels up.
+            _base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
             _ico = os.path.join(_base, 'icon.ico')
             if os.path.isfile(_ico):
                 self.iconbitmap(_ico)
@@ -8177,7 +8180,7 @@ class TranscriberApp(tk.Tk):
         frame = ttk.Frame(dlg, padding=30)
         frame.pack(fill="both", expand=True)
         # App icon
-        _icon_base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        _icon_base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
         _icon_png = os.path.join(_icon_base, 'hebrewscribe', 'ui', 'icon-64.png')
         if not os.path.isfile(_icon_png):
             _icon_png = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icon-64.png')
@@ -8205,7 +8208,7 @@ class TranscriberApp(tk.Tk):
                   font=self.FONT_SMALL, foreground=C.TEXT_TERTIARY, justify="center").pack(pady=(12, 0))
         # License link
         def _open_license(event=None):
-            base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
             path = os.path.join(base, 'LICENSE')
             if os.path.isfile(path):
                 _open_path(path)
@@ -8221,7 +8224,7 @@ class TranscriberApp(tk.Tk):
         # Third-party licenses link
         def _open_licenses(event=None):
             # PyInstaller bundle: file is next to the exe
-            base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
             path = os.path.join(base, 'THIRD-PARTY-LICENSES.md')
             if os.path.isfile(path):
                 _open_path(path)
