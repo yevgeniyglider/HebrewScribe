@@ -203,10 +203,6 @@ class TestTheRunIsNarratedToTheLogFile(unittest.TestCase):
 
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestTheSplitIsTheUsers(unittest.TestCase):
     """The window positions the sash once, at launch. Nothing afterwards
     moves it but the user — and dictation, which puts it back."""
@@ -231,3 +227,7 @@ class TestTheSplitIsTheUsers(unittest.TestCase):
         self.assertEqual(
             len(callers), 2,
             f"_set_panel_ratio has gained a caller: {callers}")
+
+
+if __name__ == "__main__":
+    unittest.main()
