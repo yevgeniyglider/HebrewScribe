@@ -1806,7 +1806,11 @@ def run_selftest(host: ProgressHost, backend: str, device: str,
         # --- 6. Output writing ---
         host.post_event("selftest_progress", step="Testing output writing…")
         try:
-            scratch = tempfile.TemporaryDirectory(dir=output_dir or None)
+            # ignore_cleanup_errors: a sync client or antivirus watching the
+            # output folder can hold a scratch file open at cleanup time,
+            # and a cleanup failure is not a writability failure.
+            scratch = tempfile.TemporaryDirectory(dir=output_dir or None,
+                                                  ignore_cleanup_errors=True)
         except OSError as exc:
             # The folder the transcripts would go to cannot be written, which
             # is the answer the user came for — name it, rather than passing
