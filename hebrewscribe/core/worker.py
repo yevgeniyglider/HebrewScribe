@@ -1016,17 +1016,21 @@ class WindowedRate:
 
 def _completion_progress(host: ProgressHost, file_path: Path,
                          start_wall: float, total_seconds,
-                         segments: list, paused_seconds: float = 0.0) -> None:
+                         processed_end: float,
+                         paused_seconds: float = 0.0) -> None:
     """Emit the final 100% progress event after transcription.
+
+    *processed_end* is the end time of the last segment the model emitted,
+    content or not — the audio actually worked through, which is what the
+    final speed figure divides.
 
     *paused_seconds* is time the file spent waiting on Pause, which is not
     time it spent transcribing — the same subtraction the GUI's own clock
     makes for the batch.
     """
     elapsed = max(0.0, time.time() - start_wall - paused_seconds)
-    processed = segments[-1]["end"] if segments else 0.0
-    speed = (processed / elapsed) if elapsed > 0 else None
-    final_total = total_seconds or processed
+    speed = (processed_end / elapsed) if elapsed > 0 else None
+    final_total = total_seconds or processed_end
     _emit_progress(host, file_path, "transcribing_complete",
                    100, elapsed, 0, speed, final_total, final_total)
 
@@ -1068,12 +1072,12 @@ def transcribe_openai(host: ProgressHost, model, file_path: Path, opts: RunOptio
         beam_size=opts.beam_size,
     )
 
-    segments = [normed for normed in
-                (_normalize_segment(seg, from_dict=True)
-                 for seg in result.get("segments", []))
-                if _segment_has_content(normed["text"])]
+    normed_all = [_normalize_segment(seg, from_dict=True)
+                  for seg in result.get("segments", [])]
+    segments = [n for n in normed_all if _segment_has_content(n["text"])]
 
-    _completion_progress(host, display_path, start_wall, duration, segments)
+    _completion_progress(host, display_path, start_wall, duration,
+                         normed_all[-1]["end"] if normed_all else 0.0)
 
     if preview is not None:
         # This backend has no live stream, so the transcript goes through the
@@ -1093,7 +1097,9 @@ def transcribe_openai(host: ProgressHost, model, file_path: Path, opts: RunOptio
                 text="\n".join(lines[-_OPENAI_PREVIEW_SEGMENTS:]))
 
     return TranscriptionResult(
-        text=(result.get("text") or "").strip(),
+        # Joined from the filtered segments, not whisper's own text field,
+        # so the .txt output drops the same debris the .srt does.
+        text=" ".join(s["text"] for s in segments if s["text"]).strip(),
         segments=segments,
         language=result.get("language"),
         payload_extra={"raw": result},
@@ -1158,20 +1164,23 @@ def transcribe_faster(host: ProgressHost, model, file_path: Path, opts: RunOptio
                     path=str(display_path), phase="transcribing",
                     language=detected_language)
 
+    last_end = 0.0
     for seg in segments_iter:
         check_for_cancel(host)
         paused_seconds += wait_if_paused(host)
 
         normed = _normalize_segment(seg, from_dict=False)
-        if not _segment_has_content(normed["text"]):
-            continue
-        texts.append(normed["text"])
-        segments.append(normed)
+        last_end = float(seg.end)
+        # A contentless segment reaches no output, but it is still audio
+        # worked through — it advances the progress figures below.
+        if _segment_has_content(normed["text"]):
+            texts.append(normed["text"])
+            segments.append(normed)
 
-        if preview is not None:
-            preview.feed(normed)
-        elif normed["text"]:
-            host.post_event("preview", text=normed["text"])
+            if preview is not None:
+                preview.feed(normed)
+            else:
+                host.post_event("preview", text=normed["text"])
 
         now = time.time()
         if now - last_emit >= _PROGRESS_THROTTLE_SEC:
@@ -1189,8 +1198,8 @@ def transcribe_faster(host: ProgressHost, model, file_path: Path, opts: RunOptio
                            processed_seconds, total_seconds)
             last_emit = now
 
-    _completion_progress(host, display_path, start_wall, total_seconds, segments,
-                         paused_seconds)
+    _completion_progress(host, display_path, start_wall, total_seconds,
+                         last_end, paused_seconds)
 
     return TranscriptionResult(
         text=" ".join([t for t in texts if t]).strip(),

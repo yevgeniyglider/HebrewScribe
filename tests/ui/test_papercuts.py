@@ -1060,14 +1060,13 @@ class TestAFilesOwnClockIgnoresThePause(unittest.TestCase):
     def test_the_final_figure_leaves_the_pause_out(self):
         from hebrewscribe.core.worker import _completion_progress
         from pathlib import Path
-        segments = [{"start": 0.0, "end": 60.0, "text": "x"}]
 
         unpaused = _PauseHost()
         _completion_progress(unpaused, Path("a.mp3"),
-                             time.time() - 30.0, 60.0, segments, 0.0)
+                             time.time() - 30.0, 60.0, 60.0, 0.0)
         paused = _PauseHost()
         _completion_progress(paused, Path("a.mp3"),
-                             time.time() - 50.0, 60.0, segments, 20.0)
+                             time.time() - 50.0, 60.0, 60.0, 20.0)
 
         def figures(host):
             _kind, payload = host.events[-1]
@@ -1085,7 +1084,7 @@ class TestAFilesOwnClockIgnoresThePause(unittest.TestCase):
         from pathlib import Path
         host = _PauseHost()
         _completion_progress(host, Path("a.mp3"), time.time(), 60.0,
-                             [{"start": 0.0, "end": 60.0, "text": "x"}], 99.0)
+                             60.0, 99.0)
         self.assertGreaterEqual(host.events[-1][1]["elapsed"], 0.0)
 
     def test_the_pause_is_measured_on_the_clock_it_is_subtracted_from(self):

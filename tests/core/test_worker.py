@@ -524,19 +524,18 @@ class TestCompletionProgress(unittest.TestCase):
 
     def test_emits_100_percent(self):
         app = MockApp()
-        segs = [{"end": 30.0}]
         start = time.time() - 10.0
-        _completion_progress(app, Path("/f.wav"), start, 30.0, segs)
+        _completion_progress(app, Path("/f.wav"), start, 30.0, 30.0)
         kind, payload = app.events[0]
         self.assertEqual(kind, "current_progress")
         self.assertEqual(payload["percent"], 100)
         self.assertEqual(payload["phase"], "transcribing_complete")
         self.assertGreater(payload["elapsed"], 0)
 
-    def test_empty_segments(self):
+    def test_nothing_processed(self):
         app = MockApp()
         start = time.time()
-        _completion_progress(app, Path("/f.wav"), start, 0, [])
+        _completion_progress(app, Path("/f.wav"), start, 0, 0.0)
         payload = app.events[0][1]
         self.assertEqual(payload["percent"], 100)
         self.assertEqual(payload["processed_seconds"], 0)
