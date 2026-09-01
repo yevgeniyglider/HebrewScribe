@@ -28,7 +28,7 @@ def _posted_kinds():
     fails on it.
     """
     posted = []
-    for path in sorted(CORE_DIR.glob("*.py")):
+    for path in sorted(CORE_DIR.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
