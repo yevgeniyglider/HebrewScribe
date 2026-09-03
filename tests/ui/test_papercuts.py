@@ -1758,3 +1758,135 @@ class TestAnIconIsReadableOnTheButtonItSitsOn(unittest.TestCase):
             white = name.replace("add-file_", "add-file-white_")
             self.assertTrue((self.ICON_DIR / white).exists(),
                             f"{white} is missing beside {name}")
+
+
+class _CallOrder:
+    """A stand-in window that records the order it is asked to do things."""
+
+    def __init__(self, calls, req=(400, 300)):
+        self.calls = calls
+        self._req = req
+
+    def __getattr__(self, name):
+        def record(*args, **kwargs):
+            self.calls.append(name)
+            return None
+        return record
+
+    def winfo_reqwidth(self):
+        self.calls.append("winfo_reqwidth")
+        return self._req[0]
+
+    def winfo_reqheight(self):
+        self.calls.append("winfo_reqheight")
+        return self._req[1]
+
+    def winfo_width(self):
+        raise AssertionError("a window that has not been shown has no width")
+
+    def winfo_height(self):
+        raise AssertionError("a window that has not been shown has no height")
+
+
+class TestADialogArrivesInPlace(unittest.TestCase):
+    """A dialog reaches the screen once, already positioned.
+
+    A window mapped first and moved afterwards shows for a frame wherever
+    the window manager first put it.
+    """
+
+    def _centre(self, dlg):
+        app = types.SimpleNamespace(
+            winfo_x=lambda: 100, winfo_y=lambda: 100,
+            winfo_width=lambda: 1000, winfo_height=lambda: 800,
+            winfo_screenwidth=lambda: 1920, winfo_screenheight=lambda: 1080)
+        TranscriberApp._center_dialog(app, dlg)
+
+    def test_the_position_is_set_before_the_window_is_shown(self):
+        calls = []
+        self._centre(_CallOrder(calls))
+        self.assertLess(calls.index("withdraw"), calls.index("geometry"))
+        self.assertLess(calls.index("geometry"), calls.index("deiconify"))
+
+    def test_the_size_comes_from_what_the_content_asks_for(self):
+        placed = []
+
+        class _Dialog(_CallOrder):
+            def geometry(self, spec):
+                self.calls.append("geometry")
+                placed.append(spec)
+
+        self._centre(_Dialog([]))
+        self.assertEqual(placed, ["+400+350"])
+
+    def test_the_settings_window_is_placed_before_it_is_shown(self):
+        calls = []
+
+        class _App:
+            _adv_dialog = _CallOrder(calls)
+
+            def _recording_active(self):
+                return False
+
+            def _update_model_dir_button_state(self):
+                pass
+
+            def _size_advanced_dialog(self, recenter):
+                calls.append("_size_advanced_dialog")
+
+        TranscriberApp._open_advanced_dialog(_App())
+        self.assertLess(calls.index("_size_advanced_dialog"),
+                        calls.index("deiconify"))
+
+
+class _WindowSource(_StartupSource):
+    """Base for the checks that read every window-building method."""
+
+    def _methods_calling(self, name):
+        """Each method of TranscriberApp that calls *name*, by name."""
+        found = {}
+        for node in self.ast.walk(self.tree):
+            if isinstance(node, self.ast.FunctionDef):
+                calls = self._self_calls(node, name)
+                if calls:
+                    found[node.name] = (node, calls)
+        return found
+
+    def _shows_a_window(self, func):
+        """The lines where *func* puts a window of its own on screen."""
+        return (self._self_calls(func, "_center_dialog")
+                + self._self_calls(func, "deiconify"))
+
+
+class TestAWindowIsHiddenBeforeItGetsItsIcon(_WindowSource):
+    """Setting a window's icon is what first puts it on screen, at Tk's own
+    default size and wherever the window manager chooses. Every window is
+    held back above that line, and shown once it is built and placed."""
+
+    def test_every_window_withdraws_before_it_sets_its_icon(self):
+        icons = self._methods_calling("iconbitmap")
+        self.assertTrue(icons, "app.py sets no window icon at all")
+        for method, (func, calls) in icons.items():
+            hides = self._self_calls(func, "withdraw")
+            self.assertTrue(hides, f"{method} sets an icon on a shown window")
+            self.assertLess(min(h.lineno for h in hides),
+                            min(c.lineno for c in calls),
+                            f"{method} sets its icon before hiding the window")
+
+
+class TestAModalGrabsOnceItIsOnScreen(_WindowSource):
+    """A grab belongs on a window the user can see."""
+
+    def test_a_dialog_that_grabs_does_so_after_it_is_placed(self):
+        checked = []
+        for method, (func, grabs) in self._methods_calling("grab_set").items():
+            shown = self._shows_a_window(func)
+            if not shown:
+                # A grab taken on a window this method did not open — its
+                # owner decides when that window reaches the screen.
+                continue
+            checked.append(method)
+            self.assertGreater(min(g.lineno for g in grabs),
+                               max(c.lineno for c in shown),
+                               f"{method} grabs before the window is shown")
+        self.assertTrue(checked, "no dialog opens a window and grabs it")

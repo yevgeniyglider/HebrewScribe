@@ -656,10 +656,10 @@ class TranscriberApp(tk.Tk):
         try:
             tb_text = "".join(_tb.format_exception(exc_type, exc_value, exc_tb))
             dlg = tk.Toplevel(self)
+            dlg.withdraw()
             dlg.title(f"{APP_TITLE} \u2014 Unexpected Error")
             dlg.resizable(True, True)
             dlg.transient(self)
-            dlg.grab_set()
             if self._icon_path:
                 dlg.iconbitmap(self._icon_path)
 
@@ -725,11 +725,8 @@ class TranscriberApp(tk.Tk):
             self._bind_dialog_dismiss(dlg, _on_dismiss)
             close_btn.config(command=_on_dismiss)
 
-            # Center on parent
-            dlg.update_idletasks()
-            x = self.winfo_x() + (self.winfo_width() - dlg.winfo_width()) // 2
-            y = self.winfo_y() + (self.winfo_height() - dlg.winfo_height()) // 2
-            dlg.geometry(f"+{max(0, x)}+{max(0, y)}")
+            self._center_dialog(dlg)
+            dlg.grab_set()
         except Exception:
             # If the crash dialog itself crashes, reset the flag and log
             self._crash_dialog_shown = False
@@ -1953,10 +1950,10 @@ class TranscriberApp(tk.Tk):
         _s = self._s
         size_text = f" ({size_str})" if size_str else ""
         dlg = tk.Toplevel(self)
+        dlg.withdraw()
         dlg.title("Download the transcription model?")
         dlg.resizable(False, False)
         dlg.transient(self)
-        dlg.grab_set()
         if self._icon_path:
             dlg.iconbitmap(self._icon_path)
 
@@ -2022,6 +2019,7 @@ class TranscriberApp(tk.Tk):
         dlg.bind("<Escape>", _key("cancel"))
         dlg.bind("<Return>", _key("download"))
         self._center_dialog(dlg)
+        dlg.grab_set()
         self.wait_window(dlg)
 
         if outcome["action"] == "cancel":
@@ -2084,19 +2082,36 @@ class TranscriberApp(tk.Tk):
         return _dismiss
 
     def _center_dialog(self, dlg) -> None:
-        """Centre a modal on the main window, clamped to the screen.
+        """Centre a modal on the main window and show it there.
+
+        The dialog reaches the screen once, already in place. Callers build
+        it withdrawn — setting a window's icon is enough to put it on
+        screen, at Tk's own default size — and this is what shows it, so
+        the size comes from what the content asks for rather than from a
+        window that has never been measured. Callers take their grab after
+        this returns, on a window the user can see.
 
         A modal holds a grab, so one that landed fully off-screen would look
         like a frozen app. min before max so the top-left corner wins when
-        both bounds conflict.
+        both bounds conflict. Aqua does not always hand a window raised
+        from hidden the focus, and a modal that has not got it takes no
+        keys, so on macOS this asks.
         """
+        dlg.withdraw()
         dlg.update_idletasks()
-        x = self.winfo_x() + (self.winfo_width() - dlg.winfo_width()) // 2
-        y = self.winfo_y() + (self.winfo_height() - dlg.winfo_height()) // 2
-        x = max(0, min(x, self.winfo_screenwidth() - dlg.winfo_width()))
-        y = max(0, min(y, self.winfo_screenheight() - dlg.winfo_height()))
+        w, h = dlg.winfo_reqwidth(), dlg.winfo_reqheight()
+        x = self.winfo_x() + (self.winfo_width() - w) // 2
+        y = self.winfo_y() + (self.winfo_height() - h) // 2
+        x = max(0, min(x, self.winfo_screenwidth() - w))
+        y = max(0, min(y, self.winfo_screenheight() - h))
         dlg.geometry(f"+{x}+{y}")
+        dlg.deiconify()
         dlg.focus_set()
+        if sys.platform == "darwin":
+            try:
+                dlg.focus_force()
+            except tk.TclError:
+                logger.debug("Could not focus the dialog", exc_info=True)
 
     def _reset_preview(self) -> None:
         """Clear the preview pane and the paragraph state that tracks it.
@@ -2441,6 +2456,7 @@ class TranscriberApp(tk.Tk):
         """
         _s = self._s
         self._adv_dialog = tk.Toplevel(self)
+        self._adv_dialog.withdraw()
         self._adv_dialog.title("Settings")
         self._adv_dialog.geometry(f"{_s(620)}x{_s(560)}")
         self._adv_dialog.resizable(True, True)
@@ -2451,7 +2467,6 @@ class TranscriberApp(tk.Tk):
                                   self._dismiss_advanced_dialog)
         # Keep it above its owner instead of drifting behind the main window.
         self._adv_dialog.transient(self)
-        self._adv_dialog.withdraw()
         self._adv_dialog.configure(background=C.BG_PRIMARY)
 
         # --- Header ---
@@ -3389,8 +3404,10 @@ class TranscriberApp(tk.Tk):
             return
         # A model may have been downloaded since the dialog was built.
         self._update_model_dir_button_state()
-        self._adv_dialog.deiconify()
+        # Sized and placed while still hidden: a window shown first and
+        # moved after appears for a frame where the window manager put it.
         self._size_advanced_dialog(recenter=True)
+        self._adv_dialog.deiconify()
         self._adv_dialog.lift()
         self._adv_dialog.focus_set()
 
@@ -3540,6 +3557,7 @@ class TranscriberApp(tk.Tk):
     def _show_selftest_result(self, result: SelfTestResult) -> None:
         """Show a dialog with the full self-test report."""
         dlg = tk.Toplevel(self)
+        dlg.withdraw()
         title = "Check passed" if result.passed else "Check failed"
         dlg.title(title)
         dlg.resizable(True, True)
@@ -3575,6 +3593,7 @@ class TranscriberApp(tk.Tk):
 
         # Size to content, centered on the Advanced dialog, clamped to the
         # primary screen (Tk can't see other monitors' bounds on Windows).
+        # It reaches the screen once it has that geometry, never before.
         dlg.update_idletasks()
         scr_w, scr_h = self.winfo_screenwidth(), self.winfo_screenheight()
         w = min(max(self._s(480), dlg.winfo_reqwidth()), scr_w - self._s(40))
@@ -3586,6 +3605,8 @@ class TranscriberApp(tk.Tk):
             x = max(0, min(x, scr_w - w))
             y = max(0, min(y, scr_h - h))
         dlg.geometry(f"{w}x{h}+{x}+{y}")
+        dlg.deiconify()
+        dlg.focus_set()
 
     def _show_stats(self) -> None:
         """Reveal the run details panel (hidden until first run). Hides idle/recording panels."""
@@ -4836,10 +4857,10 @@ class TranscriberApp(tk.Tk):
         # way to that record belongs.
         _s = self._s
         dlg = tk.Toplevel(self)
+        dlg.withdraw()
         dlg.title(f"Error: {bidi_name(Path(path_str).name)}")
         dlg.resizable(False, False)
         dlg.transient(self)
-        dlg.grab_set()
         if self._icon_path:
             dlg.iconbitmap(self._icon_path)
         frame = ttk.Frame(dlg, padding=_s(16))
@@ -4863,6 +4884,8 @@ class TranscriberApp(tk.Tk):
         self._make_button(btns, text="Close",
                           command=dlg.destroy).pack(side="right")
         self._bind_dialog_dismiss(dlg, dlg.destroy)
+        self._center_dialog(dlg)
+        dlg.grab_set()
 
     def _on_tree_double_click(self, event) -> None:
         """Double-click on a failed row shows its full error."""
@@ -8211,10 +8234,10 @@ class TranscriberApp(tk.Tk):
         """Show a simple About dialog with app name, version, and author."""
         from hebrewscribe import __version__
         dlg = tk.Toplevel(self)
+        dlg.withdraw()
         dlg.title(f"About {APP_TITLE}")
         dlg.resizable(False, False)
         dlg.transient(self)
-        dlg.grab_set()
         if self._icon_path:
             dlg.iconbitmap(self._icon_path)
         frame = ttk.Frame(dlg, padding=30)
@@ -8281,6 +8304,7 @@ class TranscriberApp(tk.Tk):
         ok_btn.pack(pady=(18, 0))
         self._bind_dialog_dismiss(dlg, dlg.destroy)
         self._center_dialog(dlg)
+        dlg.grab_set()
 
     def save_config_from_ui(self) -> None:
         self.config_data["last_output_dir"] = self.output_dir_var.get().strip()
