@@ -68,6 +68,7 @@ class Colors:
     ACCENT_PRESS = "#1a44b0"
     # 3:1 on the card: an affordance boundary, not a decoration.
     CHIP_UNDERLINE = "#6f8ed0"     # underline bar beneath sentence chips
+    ACCENT_FADED = "#9db4ea"       # the About drawing's fade: between the chip underline and the running-row blue
 
     # --- Button styles ---
     BTN_SECONDARY_BG = "#e8e8e8"

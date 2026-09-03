@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+import webbrowser
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -8230,78 +8231,271 @@ class TranscriberApp(tk.Tk):
                 level = "warning"
         getattr(logger, level, logger.info)("%s", message.rstrip())
 
+    # Where the About dialog leads. One table, so what a tile names and what
+    # it opens cannot drift apart.
+    _ABOUT_WEBSITE = "https://yevgeniyglider.com/hebrewscribe/"
+    _ABOUT_WEBSITE_HE = "https://yevgeniyglider.com/he/hebrewscribe/"
+    _ABOUT_REPOSITORY = "https://github.com/yevgeniyglider/HebrewScribe"
+    _ABOUT_LICENSE_ONLINE = (
+        "https://github.com/yevgeniyglider/HebrewScribe/blob/main/LICENSE")
+    _ABOUT_THIRD_PARTY_ONLINE = (
+        "https://github.com/yevgeniyglider/HebrewScribe/blob/main/"
+        "THIRD-PARTY-LICENSES.md")
+    _STORE_LISTING = "https://apps.microsoft.com/detail/9PBS32VWZPBB"
+    _STORE_REVIEW = "ms-windows-store://review/?ProductId=9PBS32VWZPBB"
+
+    @staticmethod
+    def _store_review_available() -> bool:
+        """Whether this run can be rated on the Microsoft Store.
+
+        The packaged Windows build is the one the Store lists; a run from
+        source, or on another platform, has no listing to rate.
+        """
+        return sys.platform == "win32" and bool(getattr(sys, "frozen", False))
+
+    @staticmethod
+    def _open_bundled_or_online(filename: str, url: str) -> None:
+        """Open a document shipped beside the program, or its online copy.
+
+        A packaged build carries the file at its bundle root; a source
+        checkout carries it at the repository root.
+        """
+        base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__)))))
+        path = os.path.join(base, filename)
+        if os.path.isfile(path):
+            _open_path(path)
+        else:
+            webbrowser.open(url)
+
+    def _quiet_link(self, parent: tk.Widget, text: str, command,
+                    background: str) -> tk.Label:
+        """A text action in the foot's own manner: tertiary at rest, accent
+        under the pointer. Returned unpacked, on the ground it is given."""
+        link = tk.Label(parent, text=text, font=self.FONT_SMALL,
+                        background=background, foreground=C.TEXT_TERTIARY,
+                        cursor="hand2")
+        link.bind("<Button-1>", lambda _e: command())
+        link.bind("<Enter>", lambda _e: link.configure(foreground=C.ACCENT))
+        link.bind("<Leave>",
+                  lambda _e: link.configure(foreground=C.TEXT_TERTIARY))
+        return link
+
+    def _about_illustration(self, parent: tk.Widget, width: int) -> tk.Canvas:
+        """Sound becoming Hebrew text: a run of bars fading toward a thin
+        arrow, and the word for transcription at the far edge.
+
+        Drawn rather than loaded, so it follows the display's scale and
+        needs no image file.
+        """
+        _s = self._s
+        height = _s(52)
+        canvas = tk.Canvas(parent, width=width, height=height,
+                           background=C.BG_PRIMARY, highlightthickness=0,
+                           borderwidth=0)
+        heights = (8, 14, 22, 30, 40, 26, 18, 34, 44, 30, 16, 24,
+                   38, 28, 12, 20, 32, 22, 10, 16, 26, 14)
+        fills = ([C.ACCENT] * 16 + [C.CHIP_UNDERLINE] * 2
+                 + [C.ACCENT_FADED] * 2 + [C.STATUS_RUNNING_BG] * 2)
+        mid = height / 2
+        for i, (bar, fill) in enumerate(zip(heights, fills)):
+            x = _s(11 * i)
+            canvas.create_rectangle(x, mid - _s(bar) / 2,
+                                    x + _s(6), mid + _s(bar) / 2,
+                                    fill=fill, outline="")
+        stroke = max(1, _s(1))
+        head = _s(292)
+        canvas.create_line(_s(262), mid, head, mid,
+                           fill=C.TEXT_DISABLED, width=stroke,
+                           capstyle="round")
+        canvas.create_line(head - _s(5), mid - _s(4), head, mid,
+                           head - _s(5), mid + _s(4),
+                           fill=C.TEXT_DISABLED, width=stroke,
+                           joinstyle="round", capstyle="round")
+        canvas.create_text(width, mid, text="\u200f" "תמלול" "\u200f",
+                           anchor="e",
+                           font=(SYSTEM_FONT, _fs(20), "bold"),
+                           fill=C.TEXT_PRIMARY)
+        return canvas
+
+    def _about_icon_image(self):
+        """The app icon for the nameplate, kept on the app so Tk keeps it.
+
+        The 64 px rendering is halved for displays up to 125%, where the
+        plate is drawn for a 32 px mark; from 150% up it is shown whole.
+        """
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "icon-64.png")
+        if not os.path.isfile(path):
+            return None
+        try:
+            img = tk.PhotoImage(file=path)
+            if self._dpi_scale < 1.5:
+                img = img.subsample(2, 2)
+        except tk.TclError:
+            return None
+        self._about_icon = img
+        return img
+
+    def _about_nameplate(self, parent: tk.Widget, version: str) -> tk.Frame:
+        """The identity, on one card: icon, name, version, author, licences."""
+        _s = self._s
+        bg = C.BG_CARD
+        plate = tk.Frame(parent, background=bg, highlightthickness=1,
+                         highlightbackground=C.BORDER_CARD,
+                         highlightcolor=C.BORDER_CARD)
+        inner = tk.Frame(plate, background=bg)
+        inner.pack(fill="x", padx=_s(12), pady=_s(10))
+        icon = self._about_icon_image()
+        if icon is not None:
+            tk.Label(inner, image=icon, background=bg).pack(
+                side="left", padx=(0, _s(10)))
+        text = tk.Frame(inner, background=bg)
+        text.pack(side="left", fill="x", expand=True)
+        name_row = tk.Frame(text, background=bg)
+        name_row.pack(fill="x")
+        tk.Label(name_row, text=APP_TITLE, font=self.FONT_HEADLINE,
+                 background=bg, foreground=C.TEXT_PRIMARY).pack(side="left")
+        tk.Label(name_row, text=version, font=self.FONT_SMALL,
+                 background=bg, foreground=C.TEXT_MUTED).pack(
+            side="left", padx=(_s(8), 0))
+        sub = tk.Frame(text, background=bg)
+        sub.pack(fill="x", pady=(_s(3), 0))
+        tk.Label(sub, text="by Yevgeniy Glider", font=self.FONT_SMALL,
+                 background=bg, foreground=C.TEXT_TERTIARY).pack(side="left")
+        links = (
+            ("MIT license", lambda: self._open_bundled_or_online(
+                "LICENSE", self._ABOUT_LICENSE_ONLINE)),
+            ("Third-party licenses", lambda: self._open_bundled_or_online(
+                "THIRD-PARTY-LICENSES.md", self._ABOUT_THIRD_PARTY_ONLINE)),
+        )
+        for label, command in links:
+            tk.Label(sub, text="·", font=self.FONT_SMALL, background=bg,
+                     foreground=C.TEXT_TERTIARY).pack(side="left",
+                                                      padx=_s(6))
+            self._quiet_link(sub, label, command, bg).pack(side="left")
+        return plate
+
+    def _about_tile(self, parent: tk.Widget, icon_name: str, glyph: str,
+                    label: str, command) -> tk.Frame:
+        """One destination: a glyph over a label, the whole face live.
+
+        The glyph is the rendered icon *icon_name*, or the text *glyph*
+        where there is no icon to render. Tab reaches the tile and Return
+        or Space presses it, so every destination has a keyboard route.
+        """
+        _s = self._s
+        tile = tk.Frame(parent, background=C.BG_PRIMARY, cursor="hand2",
+                        takefocus=1, highlightthickness=1,
+                        highlightbackground=C.BORDER_CARD,
+                        highlightcolor=C.ACCENT)
+        # The glyph sits in a box the size of a rendered icon whether it is
+        # an image or a letter, so the four labels share one baseline.
+        slot = tk.Frame(tile, width=_s(24), height=_s(24),
+                        background=C.BG_PRIMARY, cursor="hand2")
+        slot.pack(pady=(_s(11), 0))
+        slot.pack_propagate(False)
+        image = load_icon(icon_name, self._dpi_scale) if icon_name else None
+        if image is not None:
+            mark = tk.Label(slot, image=image, background=C.BG_PRIMARY,
+                            cursor="hand2")
+        else:
+            mark = tk.Label(slot, text=glyph,
+                            font=(SYSTEM_FONT, _fs(13), "bold"),
+                            background=C.BG_PRIMARY,
+                            foreground=C.TEXT_SECONDARY, cursor="hand2")
+        mark.place(relx=0.5, rely=0.5, anchor="center")
+        caption = tk.Label(tile, text=label, font=self.FONT_SMALL,
+                           background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
+                           cursor="hand2")
+        caption.pack(pady=(_s(4), _s(10)))
+        widgets = [tile, slot, mark, caption]
+
+        def paint(colour: str) -> None:
+            for widget in widgets:
+                widget.configure(background=colour)
+
+        def press(_event=None) -> str:
+            command()
+            return "break"
+
+        for widget in widgets:
+            widget.bind("<Enter>", lambda _e: paint(C.CARD_HOVER_BG))
+            widget.bind("<Leave>", lambda _e: paint(C.BG_PRIMARY))
+            widget.bind("<Button-1>", press)
+        tile.bind("<Return>", press)
+        tile.bind("<space>", press)
+        return tile
+
     def _show_about_dialog(self) -> None:
-        """Show a simple About dialog with app name, version, and author."""
+        """Show the About dialog: the promise first, then the identity, then
+        where to go.
+
+        The headline states what the product is built on. The nameplate
+        carries the name, version, author and licences. Four tiles lead to
+        the website in each language, the repository, and the Store listing.
+        Nothing here counts or prompts: the offer to rate the app is made
+        once, in this dialog, and nowhere else.
+        """
         from hebrewscribe import __version__
+        _s = self._s
         dlg = tk.Toplevel(self)
         dlg.withdraw()
         dlg.title(f"About {APP_TITLE}")
         dlg.resizable(False, False)
         dlg.transient(self)
+        dlg.configure(background=C.BG_PRIMARY)
         if self._icon_path:
             dlg.iconbitmap(self._icon_path)
-        frame = ttk.Frame(dlg, padding=30)
-        frame.pack(fill="both", expand=True)
-        # App icon
-        _icon_base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-        _icon_png = os.path.join(_icon_base, 'hebrewscribe', 'ui', 'icon-64.png')
-        if not os.path.isfile(_icon_png):
-            _icon_png = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icon-64.png')
-        if os.path.isfile(_icon_png):
-            try:
-                dlg._about_icon = tk.PhotoImage(file=_icon_png)  # prevent GC
-                tk.Label(frame, image=dlg._about_icon).pack(pady=(0, 8))
-            except Exception:
-                pass
-        ttk.Label(frame, text=APP_TITLE, font=(SYSTEM_FONT, _fs(18), "bold")).pack(pady=(0, 4))
-        ttk.Label(frame, text=f"Version {__version__}",
-                  font=self.FONT_LABEL, foreground=C.TEXT_MUTED).pack()
-        ttk.Label(frame, text="by Yevgeniy Glider",
-                  font=self.FONT_LABEL, foreground=C.TEXT_MUTED).pack(pady=(2, 0))
-        # Homepage link
-        _home_link = tk.Label(frame, text="yevgeniyglider.com/hebrewscribe",
-                              font=(SYSTEM_FONT, _fs(9), "underline"),
-                              foreground=C.ACCENT, cursor="hand2")
-        _home_link.pack(pady=(2, 0))
-        _home_link.bind("<Button-1>",
-                        lambda e: __import__("webbrowser").open("https://yevgeniyglider.com/hebrewscribe/"))
-        _home_link.bind("<Enter>", lambda e: _home_link.configure(foreground=C.ACCENT_PRESS))
-        _home_link.bind("<Leave>", lambda e: _home_link.configure(foreground=C.ACCENT))
-        ttk.Label(frame, text="Batch Hebrew speech-to-text using local Whisper models",
-                  font=self.FONT_SMALL, foreground=C.TEXT_TERTIARY, justify="center").pack(pady=(12, 0))
-        # License link
-        def _open_license(event=None):
-            base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-            path = os.path.join(base, 'LICENSE')
-            if os.path.isfile(path):
-                _open_path(path)
-            else:
-                __import__("webbrowser").open("https://github.com/yevgeniyglider/HebrewScribe/blob/main/LICENSE")
-        _mit_link = tk.Label(frame, text="Free and open source (MIT)",
-                             font=(SYSTEM_FONT, _fs(9), "underline"),
-                             foreground=C.ACCENT, cursor="hand2")
-        _mit_link.pack(pady=(6, 0))
-        _mit_link.bind("<Button-1>", _open_license)
-        _mit_link.bind("<Enter>", lambda e: _mit_link.configure(foreground=C.ACCENT_PRESS))
-        _mit_link.bind("<Leave>", lambda e: _mit_link.configure(foreground=C.ACCENT))
-        # Third-party licenses link
-        def _open_licenses(event=None):
-            # PyInstaller bundle: file is next to the exe
-            base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-            path = os.path.join(base, 'THIRD-PARTY-LICENSES.md')
-            if os.path.isfile(path):
-                _open_path(path)
-            else:
-                __import__("webbrowser").open("https://github.com/yevgeniyglider/HebrewScribe/blob/main/THIRD-PARTY-LICENSES.md")
-        _lic_link = tk.Label(frame, text="Third-party licenses",
-                             font=(SYSTEM_FONT, _fs(9), "underline"),
-                             foreground=C.ACCENT, cursor="hand2")
-        _lic_link.pack(pady=(2, 0))
-        _lic_link.bind("<Button-1>", _open_licenses)
-        _lic_link.bind("<Enter>", lambda e: _lic_link.configure(foreground=C.ACCENT_PRESS))
-        _lic_link.bind("<Leave>", lambda e: _lic_link.configure(foreground=C.ACCENT))
-        ok_btn = self._make_button(frame, text="OK", command=dlg.destroy)
-        ok_btn.pack(pady=(18, 0))
+        body = tk.Frame(dlg, background=C.BG_PRIMARY)
+        body.pack(fill="both", expand=True, padx=_s(24),
+                  pady=(_s(20), _s(14)))
+        width = _s(472)
+
+        tk.Label(body, text="Everything happens on this computer.",
+                 font=(SYSTEM_FONT, _fs(15), "bold"),
+                 background=C.BG_PRIMARY, foreground=C.TEXT_PRIMARY,
+                 anchor="w", justify="left").pack(fill="x")
+        tk.Label(body,
+                 text=("The models are stored here, recordings are never "
+                       "uploaded, and there is no account and no usage "
+                       "telemetry. Once a model is downloaded, "
+                       f"{APP_TITLE} works with the network off."),
+                 font=self.FONT_LABEL, background=C.BG_PRIMARY,
+                 foreground=C.TEXT_SECONDARY, anchor="w", justify="left",
+                 wraplength=width).pack(fill="x", pady=(_s(6), 0))
+        self._about_illustration(body, width).pack(
+            anchor="w", pady=(_s(14), 0))
+        self._about_nameplate(body, __version__).pack(
+            fill="x", pady=(_s(16), 0))
+
+        tiles = tk.Frame(body, background=C.BG_PRIMARY)
+        tiles.pack(fill="x", pady=(_s(10), 0))
+        for column in range(4):
+            tiles.columnconfigure(column, weight=1, uniform="tile")
+
+        specs = (
+            ("globe", "", "Website", self._ABOUT_WEBSITE),
+            ("", "א", "בעברית", self._ABOUT_WEBSITE_HE),
+            ("code", "", "GitHub", self._ABOUT_REPOSITORY),
+            ("store", "", "Microsoft Store", self._STORE_LISTING),
+        )
+        for column, (icon_name, glyph, label, url) in enumerate(specs):
+            tile = self._about_tile(tiles, icon_name, glyph, label,
+                                    lambda url=url: webbrowser.open(url))
+            tile.grid(row=0, column=column, sticky="nsew",
+                      padx=(0 if column == 0 else _s(8), 0))
+
+        tk.Frame(body, background=C.BORDER_CARD, height=1).pack(
+            fill="x", pady=(_s(12), _s(10)))
+        foot = tk.Frame(body, background=C.BG_PRIMARY)
+        foot.pack(fill="x")
+        if self._store_review_available():
+            self._quiet_link(foot, "Rate on the Microsoft Store",
+                             lambda: webbrowser.open(self._STORE_REVIEW),
+                             C.BG_PRIMARY).pack(side="left")
+        self._make_button(foot, text="OK", command=dlg.destroy,
+                          variant="primary", padx=26).pack(side="right")
         self._bind_dialog_dismiss(dlg, dlg.destroy)
         self._center_dialog(dlg)
         dlg.grab_set()
