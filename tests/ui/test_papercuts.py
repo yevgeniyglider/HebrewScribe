@@ -1890,3 +1890,35 @@ class TestAModalGrabsOnceItIsOnScreen(_WindowSource):
                                max(c.lineno for c in shown),
                                f"{method} grabs before the window is shown")
         self.assertTrue(checked, "no dialog opens a window and grabs it")
+
+
+class TestATooltipArrivesInPlace(unittest.TestCase):
+    """A tip is placed before it is shown.
+
+    Measuring the tip is what puts its window on screen, so a tip measured
+    while visible appears at the corner of the display and jumps.
+    """
+
+    def setUp(self):
+        import ast
+        source = (Path(__file__).resolve().parent.parent.parent
+                  / "hebrewscribe" / "ui" / "widgets.py")
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        self.ast = ast
+        self.show = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "_show")
+
+    def _lines(self, name):
+        return [node.lineno for node in self.ast.walk(self.show)
+                if isinstance(node, self.ast.Call)
+                and isinstance(node.func, self.ast.Attribute)
+                and node.func.attr == name]
+
+    def test_it_is_hidden_before_it_is_measured(self):
+        self.assertLess(min(self._lines("withdraw")),
+                        min(self._lines("update_idletasks")))
+
+    def test_it_is_shown_once_it_has_its_position(self):
+        self.assertGreater(min(self._lines("deiconify")),
+                           max(self._lines("wm_geometry")))

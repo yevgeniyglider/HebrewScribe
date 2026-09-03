@@ -80,6 +80,9 @@ class ToolTip:
         x = self.widget.winfo_rootx() + offset_x
         y = self.widget.winfo_rooty() + self.widget.winfo_height() + round(4 * scale)
         tw = tk.Toplevel(self.widget)
+        # Held back until it is placed: measuring the tip below is what
+        # would otherwise put it on screen, at the corner of the display.
+        tw.withdraw()
         tw.wm_overrideredirect(True)
         label = tk.Label(
             tw, text=resolved, justify="left", wraplength=wrap,
@@ -100,6 +103,7 @@ class ToolTip:
         if y + tip_h > screen_h:
             y = self.widget.winfo_rooty() - tip_h - round(4 * scale)
         tw.wm_geometry(f"+{x}+{y}")
+        tw.deiconify()
         self._tipwindow = tw
 
     def _hide(self) -> None:
