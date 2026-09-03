@@ -111,7 +111,8 @@ class TestTheApiImportsLight(unittest.TestCase):
             "import hebrewscribe.core as core\n"
             "missing = [n for n in core.__all__ if not hasattr(core, n)]\n"
             "assert not missing, missing\n"
-            "heavy = [m for m in ('numpy', 'torch', 'faster_whisper')\n"
+            "heavy = [m for m in ('numpy', 'torch', 'faster_whisper',\n"
+            "                     'whisper')\n"
             "         if m in sys.modules]\n"
             "assert not heavy, heavy\n"
         )

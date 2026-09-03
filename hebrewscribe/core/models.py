@@ -197,6 +197,23 @@ def faster_whisper_repo(model_spec: str) -> str:
     return _MODELS.get(model_spec, model_spec)
 
 
+def is_hub_repo_id(model_spec: str) -> bool:
+    """Whether *model_spec* names a Hugging Face repository rather than a folder.
+
+    A repository id is ``org/name``: one slash, not an absolute path, and
+    nothing on disk by that name — so a cached copy's own path, or a folder
+    the user keeps, is never handed to the download client. Which engines
+    fetch such a name from the hub, and what they fetch, is theirs to
+    decide; this is only the shape of the name.
+    """
+    return (
+        "/" in model_spec
+        and not Path(model_spec).is_absolute()
+        and model_spec.count("/") == 1
+        and not Path(model_spec).exists()
+    )
+
+
 def get_cache_dirs() -> List[Path]:
     """Return the model cache roots this application manages.
 

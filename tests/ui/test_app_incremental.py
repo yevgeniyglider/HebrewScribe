@@ -767,7 +767,7 @@ _OLD_LOCAL_LABEL = "ivrit-ai large-v3 [local] — Hebrew · 3.1 GB"
 
 class TestRefreshModelsReselection:
     def _refresh(self, host, local):
-        with patch("hebrewscribe.ui.app.detect_faster_whisper_local_models",
+        with patch("hebrewscribe.core.models.detect_faster_whisper_local_models",
                    return_value=list(local)):
             host.refresh_models()
         return host.model_var.get()
@@ -825,7 +825,7 @@ class TestSavedSpecSelection:
     list offers that model as a hub id or as a cached copy's path."""
 
     def _pick(self, host, local):
-        with patch("hebrewscribe.ui.app.detect_faster_whisper_local_models",
+        with patch("hebrewscribe.core.models.detect_faster_whisper_local_models",
                    return_value=list(local)):
             host._on_language_changed()
         return host.model_var.get()

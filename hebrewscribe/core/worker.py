@@ -7,6 +7,7 @@ ProgressHost.
 """
 
 import atexit
+import importlib
 import logging
 import os
 import shutil
@@ -19,10 +20,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from hebrewscribe.core import engines
 from hebrewscribe.core.hosts import (
     CancelledByUser, ProgressHost, QueueHost, check_for_cancel, wait_if_paused,
 )
 from hebrewscribe.core.hw import cuda_available
+from hebrewscribe.core.models import is_hub_repo_id
 from hebrewscribe.core.utils import (
     _bundled_bin, _selftest_audio_path, ffmpeg_available,
     ffprobe_available, plural,
@@ -88,14 +91,9 @@ class TranscriptionResult:
 # Option validation
 # ---------------------------------------------------------------------------
 
-_VALID_BACKENDS = {"openai-whisper", "faster-whisper"}
-
-
 def _validate_opts(opts: RunOptions) -> None:
     """Validate RunOptions fields early, before any heavy work."""
-    if opts.backend not in _VALID_BACKENDS:
-        raise ValueError(f"Unknown backend '{opts.backend}'. "
-                         f"Expected one of: {', '.join(sorted(_VALID_BACKENDS))}")
+    engines.engine_named(opts.backend)  # raises for a name the app lacks
     if not opts.model_spec:
         raise ValueError("model_spec must not be empty")
     if opts.beam_size < 1:
@@ -756,52 +754,60 @@ def make_progress_tqdm(on_progress):
 
 
 def load_model(host: ProgressHost, opts: RunOptions):
-    """Load a Whisper model. Returns (model, resolved_device)."""
-    backend = opts.backend
+    """Load the model *opts* names, with the engine *opts* names.
 
-    if backend == "openai-whisper":
-        import whisper
-        device = opts.device
-        if device == "auto":
-            try:
-                import torch
-                if torch.cuda.is_available():
-                    device = "cuda"
-                elif torch.backends.mps.is_available():
-                    device = "mps"
-                else:
-                    device = "cpu"
-            except Exception:
-                logger.debug("torch not available, falling back to CPU", exc_info=True)
+    Returns ``(model, resolved_device)``.
+    """
+    return engines.engine_named(opts.backend).load(host, opts)
+
+
+def load_openai_whisper(host: ProgressHost, opts: RunOptions):
+    """Load an openai-whisper model. Returns (model, resolved_device).
+
+    The library fetches a model it does not have by itself, so a name is
+    handed to it as it is. ``auto`` resolves to CUDA, then Apple's GPU,
+    then the CPU.
+    """
+    import whisper
+    device = opts.device
+    if device == "auto":
+        try:
+            import torch
+            if torch.cuda.is_available():
+                device = "cuda"
+            elif torch.backends.mps.is_available():
+                device = "mps"
+            else:
                 device = "cpu"
-        host.post_event("log", message=f"Loading openai-whisper model: {opts.model_spec}")
-        model = whisper.load_model(opts.model_spec, device=device)
-        return model, device
+        except Exception:
+            logger.debug("torch not available, falling back to CPU", exc_info=True)
+            device = "cpu"
+    host.post_event("log", message=f"Loading openai-whisper model: {opts.model_spec}")
+    model = whisper.load_model(opts.model_spec, device=device)
+    return model, device
 
+
+def load_faster_whisper(host: ProgressHost, opts: RunOptions):
+    """Load a faster-whisper model. Returns (model, resolved_device).
+
+    A hub repository id is fetched into the hub cache first, with progress
+    posted to the host; anything else is a folder handed to the library as
+    it is. ``auto`` resolves to CUDA or the CPU — CTranslate2 has no MPS
+    path, so on Apple Silicon it runs on the CPU with int8 acceleration —
+    and ``auto`` precision follows the device.
+    """
     import faster_whisper
     device = opts.device
     if device == "auto":
-        # CTranslate2 (faster-whisper backend) does not support MPS;
-        # on macOS Apple Silicon it runs on CPU with int8 acceleration.
         device = "cuda" if cuda_available() else "cpu"
 
     compute_type = opts.compute_type
     if compute_type == "auto":
         compute_type = "float16" if device == "cuda" else "int8"
 
-    # Pre-download hub models with progress reporting.
-    # A HuggingFace repo ID looks like "org/model" (one slash, no path separators).
-    # Local filesystem paths are absolute, deeply nested, or already exist on disk.
     model_path = opts.model_spec
-    _spec = opts.model_spec
-    _is_hub_id = (
-        "/" in _spec
-        and not Path(_spec).is_absolute()
-        and _spec.count("/") == 1
-        and not Path(_spec).exists()
-    )
-    if _is_hub_id:
-        model_path = _download_with_progress(host, _spec)
+    if is_hub_repo_id(opts.model_spec):
+        model_path = _download_with_progress(host, opts.model_spec)
 
     # Shorten model spec for log display (full path shown only in debug log)
     _display_spec = opts.model_spec
@@ -1480,14 +1486,10 @@ def _process_one_file(host: ProgressHost, model, opts: RunOptions,
 
     preview = _SpeakerPreview(host, turns, opts) if turns else None
 
-    if opts.backend == "openai-whisper":
-        result = transcribe_openai(host, model, audio_path, opts,
-                                   resolved_device, display_path=source_file,
-                                   preview=preview)
-    else:
-        result = transcribe_faster(host, model, audio_path, opts,
-                                   display_path=source_file, preview=preview,
-                                   word_timestamps=bool(turns))
+    result = engines.engine_named(opts.backend).transcribe(
+        host, model, audio_path, opts, resolved_device,
+        display_path=source_file, preview=preview,
+        word_timestamps=bool(turns))
 
     # An empty turn list is a successful pass that found no speech, and still
     # reports; None means the pass failed and has already warned.
@@ -1524,6 +1526,7 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
 
     try:
         _validate_opts(opts)
+        engine = engines.engine_named(opts.backend)
         host.post_event("job_status", code="loading_model")
         try:
             model, resolved_device = load_model(host, opts)
@@ -1532,7 +1535,7 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
             # This fires when model.bin is missing, truncated, or was written by
             # a different ctranslate2 major version (e.g. after rebuilding the
             # installer against a newer Python/ctranslate2).
-            if _is_ct2_corruption_error(load_exc) and opts.backend == "faster-whisper":
+            if _is_ct2_corruption_error(load_exc) and engine.keeps_hub_cache:
                 host.post_event("log",
                                 message="Model failed to load (cache corrupt or "
                                         "incompatible format). Attempting recovery…")
@@ -1617,7 +1620,7 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
                 if (
                     _is_ct2_corruption_error(file_exc)
                     and not model_recovered
-                    and opts.backend == "faster-whisper"
+                    and engine.keeps_hub_cache
                 ):
                     host.post_event("log",
                                     message=f"Detected model corruption in {p.name}, "
@@ -1687,9 +1690,6 @@ def run_transcription_worker(host: QueueHost, opts: RunOptions) -> None:
 # Self-test: validate the full pipeline with a tiny model and short clip
 # ---------------------------------------------------------------------------
 
-SELFTEST_MODEL = "Systran/faster-whisper-tiny"
-
-
 # Number of checks run_selftest performs — keep in sync with its docstring
 # list; the GUI's "Running N checks…" label reads this.
 SELFTEST_CHECK_COUNT = 7
@@ -1735,8 +1735,9 @@ def run_selftest(host: ProgressHost, backend: str, device: str,
       6. Output files can be written
       7. Speaker identification loads (optional — skipped when not installed)
 
-    Uses Systran/faster-whisper-tiny (~75 MB) regardless of the user's
-    model selection, to keep the test fast (~2-5 seconds on CPU).
+    Loads the engine's own small model — the one its record names, about
+    75 MB — regardless of the user's model selection, to keep the test fast
+    (~2-5 seconds on CPU).
     """
     checks: List[SelfTestCheck] = []
     start = time.time()
@@ -1755,27 +1756,24 @@ def run_selftest(host: ProgressHost, backend: str, device: str,
         else:
             checks.append(SelfTestCheck("warn", "ffmpeg_missing"))
 
-        # --- 3. Backend import ---
-        if backend == "faster-whisper":
-            try:
-                import faster_whisper  # noqa: F401
-                checks.append(SelfTestCheck("ok", "backend_ok", {"backend": "faster-whisper"}))
-            except ImportError:
-                checks.append(SelfTestCheck("fail", "backend_missing", {"backend": "faster-whisper"}))
-                return SelfTestResult(False, checks, None, time.time() - start)
-        else:
-            try:
-                import whisper  # noqa: F401
-                checks.append(SelfTestCheck("ok", "backend_ok", {"backend": "openai-whisper"}))
-            except ImportError:
-                checks.append(SelfTestCheck("fail", "backend_missing", {"backend": "openai-whisper"}))
-                return SelfTestResult(False, checks, None, time.time() - start)
+        # --- 3. Engine import ---
+        # The strict check. Listing an engine only locates its package; this
+        # is where it is imported, so an engine that is present but cannot
+        # load is reported here. The package name comes off the engine's own
+        # record, never off the name the settings hold.
+        engine = engines.engine_named(backend)
+        try:
+            importlib.import_module(engine.package)
+            checks.append(SelfTestCheck("ok", "backend_ok", {"backend": engine.name}))
+        except ImportError:
+            checks.append(SelfTestCheck("fail", "backend_missing", {"backend": engine.name}))
+            return SelfTestResult(False, checks, None, time.time() - start)
 
         # --- 4. Model load ---
         host.post_event("selftest_progress", step="loading_model")
         test_opts = RunOptions(
             backend=backend,
-            model_spec=SELFTEST_MODEL if backend == "faster-whisper" else "tiny",
+            model_spec=engine.selftest_model,
             output_dir="",  # placeholder, overridden below
             language="en",
             task="transcribe",
@@ -1792,10 +1790,8 @@ def run_selftest(host: ProgressHost, backend: str, device: str,
 
         # --- 5. Transcription ---
         host.post_event("selftest_progress", step="transcribing")
-        if backend == "faster-whisper":
-            result = transcribe_faster(host, model, audio, test_opts)
-        else:
-            result = transcribe_openai(host, model, audio, test_opts, resolved_device)
+        result = engine.transcribe(host, model, audio, test_opts,
+                                   resolved_device)
 
         text = (result.text or "").strip()
         seg_count = len(result.segments)

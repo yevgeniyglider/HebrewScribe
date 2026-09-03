@@ -1481,11 +1481,13 @@ class TestNoEngineIsImportedToListIt(_StartupSource):
 
     def test_populate_backends_never_imports(self):
         populate = self._function(self.tree, "TranscriberApp", "_populate_backends")
-        probes = {node.func.id for node in self.ast.walk(populate)
-                  if isinstance(node, self.ast.Call)
-                  and isinstance(node.func, self.ast.Name)}
-        self.assertIn("is_package_installed", probes)
-        self.assertNotIn("is_package_available", probes)
+        asked = {node.func.attr for node in self.ast.walk(populate)
+                 if isinstance(node, self.ast.Call)
+                 and isinstance(node.func, self.ast.Attribute)}
+        self.assertIn("installed_engines", asked)
+        names = {node.id for node in self.ast.walk(populate)
+                 if isinstance(node, self.ast.Name)}
+        self.assertNotIn("is_package_available", names)
 
     def test_app_py_does_not_import_a_package_to_check_for_it(self):
         names = {node.id for node in self.ast.walk(self.tree)
@@ -1494,7 +1496,8 @@ class TestNoEngineIsImportedToListIt(_StartupSource):
 
 
 class TestBackendListing(unittest.TestCase):
-    """What _populate_backends puts in the combobox, and what it remembers."""
+    """What _populate_backends puts in the combobox, what it remembers, and
+    the fine-tune controls it settles for the engine it picks."""
 
     class _Combo(dict):
         pass
@@ -1506,23 +1509,57 @@ class TestBackendListing(unittest.TestCase):
         def set(self, value):
             self.value = value
 
+        def get(self):
+            return self.value
+
+    class _StateWidget:
+        """A control that remembers the state it was configured with."""
+
+        def __init__(self, state):
+            self._state = state
+
+        def cget(self, option):
+            return self._state
+
+        def configure(self, **kwargs):
+            self._state = kwargs["state"]
+
     def _app(self, present, last_backend=""):
+        from hebrewscribe.ui.app import TranscriberApp
         app = types.SimpleNamespace()
         app.backend_combo = self._Combo()
         app.backend_var = self._Var()
         app.config_data = {"last_backend": last_backend}
+        app._run_locked = False
+        app.compute_combo = self._StateWidget("readonly")
+        app.batch_size_entry = self._StateWidget("normal")
+        app.vad_check = self._StateWidget("normal")
+        app._engine_read_controls = [
+            (option, widget, free) for option, (widget, free) in zip(
+                ("compute_type", "batch_size", "vad_filter"),
+                TranscriberApp._free_states([
+                    app.compute_combo, app.batch_size_entry, app.vad_check]))]
+        app._apply_engine_settings = (
+            lambda: TranscriberApp._apply_engine_settings(app))
         self._present = present
         return app
 
+    @staticmethod
+    def _states(app):
+        return (app.compute_combo.cget("state"),
+                app.batch_size_entry.cget("state"),
+                app.vad_check.cget("state"))
+
     @contextlib.contextmanager
     def _probe(self):
-        from hebrewscribe.ui import app as app_module
-        original = app_module.is_package_installed
-        app_module.is_package_installed = lambda name: name in self._present
+        # The registry is what locates each engine's package.
+        from hebrewscribe.core import engines
+        original = engines.is_package_installed
+        engines.is_package_installed = lambda name: name in self._present
         try:
             yield
         finally:
-            app_module.is_package_installed = original
+            engines.is_package_installed = original
 
     def _run(self, app):
         from hebrewscribe.ui.app import TranscriberApp
@@ -1548,6 +1585,22 @@ class TestBackendListing(unittest.TestCase):
         self.assertEqual(app.backend_combo["values"],
                          ["faster-whisper", "openai-whisper"])
         self.assertTrue(app._no_engine_installed)
+
+    def test_filling_the_list_settles_the_controls_on_the_engine(self):
+        """A saved engine that ignores a fine-tune control has it disabled
+        from the moment the list is filled."""
+        app = self._app({"whisper", "faster_whisper"},
+                        last_backend="openai-whisper")
+        self._run(app)
+        self.assertEqual(app.backend_var.value, "openai-whisper")
+        self.assertEqual(self._states(app),
+                         ("disabled", "disabled", "disabled"))
+
+    def test_an_engine_that_reads_them_leaves_them_offered(self):
+        app = self._app({"whisper", "faster_whisper"},
+                        last_backend="faster-whisper")
+        self._run(app)
+        self.assertEqual(self._states(app), ("readonly", "normal", "normal"))
 
 
 class TestTheDeviceIsReadOffTheMainThread(unittest.TestCase):

@@ -20,6 +20,7 @@ import numpy as np
 
 from hebrewscribe.core.utils import download_percent
 from hebrewscribe.core.hw import cuda_available
+from hebrewscribe.core.models import is_hub_repo_id
 
 logger = logging.getLogger("HebrewScribe")
 
@@ -604,14 +605,7 @@ class LiveRecorder:
         # Pre-download if hub ID
         model_path = self._model_spec
         _spec = self._model_spec
-        from pathlib import Path
-        _is_hub_id = (
-            "/" in _spec
-            and not Path(_spec).is_absolute()
-            and _spec.count("/") == 1
-            and not Path(_spec).exists()
-        )
-        if _is_hub_id:
+        if is_hub_repo_id(_spec):
             from huggingface_hub import snapshot_download
 
             from hebrewscribe.core.worker import make_progress_tqdm

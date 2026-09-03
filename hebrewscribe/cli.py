@@ -18,12 +18,10 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
+from hebrewscribe.core import engines
 from hebrewscribe.core.events import (
     DONE, DOWNLOAD_PROGRESS, DOWNLOAD_START, FAILED, FATAL_ERROR,
     FILE_FAILED, FILE_FINISHED, FILE_STARTED, LOG,
-)
-from hebrewscribe.core.models import (
-    FASTER_WHISPER_MODELS, OPENAI_DEFAULT_MODEL, RECOMMENDED_MODEL,
 )
 from hebrewscribe.core.session import (
     FAILED as STATUS_FAILED, FileQueue, TranscriptionSession,
@@ -31,7 +29,7 @@ from hebrewscribe.core.session import (
 from hebrewscribe.core.settings import DEFAULT_PRESET, SPEED_PRESETS
 from hebrewscribe.core.utils import (
     AUDIO_EXTENSIONS, LANGUAGE_OPTIONS, OUTPUT_FORMATS, download_percent,
-    is_package_installed, probe_output_dir, setup_logging,
+    probe_output_dir, setup_logging,
 )
 from hebrewscribe.core.worker import RunOptions
 
@@ -42,23 +40,16 @@ EXIT_CANCELLED = 130
 
 
 def _default_model(language: str, backend: str) -> str:
-    """The model the given engine loads when none is named.
-
-    faster-whisper follows the per-language recommendation. openai-whisper
-    has no recommended entry — its models are named directly — so it has
-    a single default of its own.
-    """
-    if backend == "openai-whisper":
-        return OPENAI_DEFAULT_MODEL
-    return RECOMMENDED_MODEL.get(language) or FASTER_WHISPER_MODELS[0]
+    """The model the given engine loads when none is named."""
+    return engines.engine_named(backend).default_model(language)
 
 
 def _backend_or_exit() -> str:
-    """The installed engine's name, or a message and exit code 2."""
-    if is_package_installed("faster_whisper"):
-        return "faster-whisper"
-    if is_package_installed("whisper"):
-        return "openai-whisper"
+    """The first installed engine's name, in the order the application
+    prefers them, or a message and exit code 2."""
+    installed = engines.installed_engines()
+    if installed:
+        return installed[0].name
     print('No transcription engine is installed. Install one with:\n'
           '  pip install "hebrewscribe[faster]"', file=sys.stderr)
     raise SystemExit(EXIT_ENVIRONMENT)

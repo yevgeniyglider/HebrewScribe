@@ -38,10 +38,9 @@ from hebrewscribe.core.settings import (
     CONFIG_DEFAULTS, SPEED_PRESETS as ENGINE_SPEED_PRESETS, load_config,
     save_config,
 )
+from hebrewscribe.core import engines
 from hebrewscribe.core.models import (
-    OPENAI_MODELS, FASTER_WHISPER_MODELS, KNOWN_MODELS,
-    detect_openai_cached_models,
-    detect_faster_whisper_local_models,
+    KNOWN_MODELS,
     dir_size_bytes, format_gb, model_lang, superseded_by,
     get_primary_model_cache_dir, faster_whisper_repo,
 )
@@ -2749,7 +2748,7 @@ class TranscriberApp(tk.Tk):
             be_row, textvariable=self.backend_var, state="readonly", width=16)
         self.backend_combo.pack(side="left")
         self.backend_combo.bind("<<ComboboxSelected>>",
-                                lambda e: self.refresh_models())
+                                lambda e: self._on_engine_changed())
         hint(ts_inner, "The engine that reads your audio. Change only if "
                        "you installed an alternative.", pady=(0, _s(6)))
 
@@ -2846,6 +2845,13 @@ class TranscriberApp(tk.Tk):
             self.device_combo, self.compute_combo,
             self.diarize_device_combo, self._reset_btn,
         ])
+        # The controls one engine reads and another ignores, each beside
+        # the run option it sets and the state it is free in.
+        self._engine_read_controls = [
+            (option, widget, free) for option, (widget, free) in zip(
+                ("compute_type", "batch_size", "vad_filter"),
+                self._free_states([self.compute_combo, self.batch_size_entry,
+                                   self.vad_check]))]
 
     @staticmethod
     def _free_states(widgets) -> List[tuple]:
@@ -2859,6 +2865,39 @@ class TranscriberApp(tk.Tk):
         """
         return [(widget, str(widget.cget("state")))
                 for widget in widgets if widget is not None]
+
+    def _on_engine_changed(self) -> None:
+        """The engine list chose: the models on offer and the controls the
+        engine reads both follow it."""
+        self.refresh_models()
+        self._apply_engine_settings()
+
+    def _apply_engine_settings(self) -> None:
+        """Offer a fine-tune control only under an engine that reads it.
+
+        Precision, batch size and silence skipping change how one engine
+        transcribes and are ignored by another, and a live control the
+        running engine ignores would say otherwise. The one owner of those
+        controls' state: the engine list calls here when it is filled and
+        whenever it changes, and the run-lock release calls here after it
+        hands every control back, so a control the engine does not read is
+        never offered — not on the first window, and not when a run ends.
+        Disabled, not hidden — the setting stays in view, and why it is
+        greyed can be read off the engine beside it. A run holds every
+        control, so nothing moves while one is locked.
+        """
+        controls = getattr(self, "_engine_read_controls", None)
+        if not controls or getattr(self, "_run_locked", False):
+            return
+        name = self.backend_var.get()
+        if name not in engines.engine_names():
+            return
+        reads = engines.engine_named(name).reads
+        for option, widget, free in controls:
+            try:
+                widget.configure(state=free if option in reads else "disabled")
+            except tk.TclError:
+                pass
 
     def _update_model_dir_button_state(self) -> None:
         """Own the "Open model folder" button's enabled state.
@@ -5977,6 +6016,8 @@ class TranscriberApp(tk.Tk):
                 widget.configure(state="disabled" if locked else free)
             except tk.TclError:
                 pass
+        # Handed back free, a control the engine ignores is taken back.
+        self._apply_engine_settings()
 
     def _update_queue_button_state(self) -> None:
         """Enable/disable Remove and Clear based on selection and queue state."""
@@ -6113,27 +6154,25 @@ class TranscriberApp(tk.Tk):
     def _populate_backends(self) -> None:
         """Fill the engine list from what is on the path.
 
-        Located, not imported: importing an engine costs seconds, because it
-        loads the native libraries it transcribes with, and this runs while
-        the window is still waiting to be drawn. The engine is imported where
-        it is used — by the worker thread at Start, and by Run test, which is
-        the check that reports an engine that is present but cannot load.
+        Located, not imported — this runs while the window is still waiting
+        to be drawn, and the registry only finds each engine's package. The
+        list keeps the registry's order, so with nothing saved the
+        recommended engine is the one selected. The fine-tune controls
+        follow the engine this settles on, as they do every later change
+        of it.
         """
-        backends = []
-        if is_package_installed("whisper"):
-            backends.append("openai-whisper")
-        if is_package_installed("faster_whisper"):
-            backends.append("faster-whisper")
-        # Neither engine present: keep both listed so the combobox is not
+        backends = [engine.name for engine in engines.installed_engines()]
+        # No engine present: keep every engine listed so the combobox is not
         # empty, but remember it so _check_readiness can say so instead of
         # letting Start fail with an ImportError traceback mid-run.
         self._no_engine_installed = not backends
         if not backends:
-            backends = ["faster-whisper", "openai-whisper"]
+            backends = engines.engine_names()
 
         self.backend_combo["values"] = backends
         preferred = self.config_data.get("last_backend")
         self.backend_var.set(preferred if preferred in backends else backends[0])
+        self._apply_engine_settings()
 
     # --- Card colors ---
     _CARD_SELECTED_BG = C.CARD_SELECTED_BG
@@ -6162,33 +6201,19 @@ class TranscriberApp(tk.Tk):
         local_raw: dict[str, tuple[str, str, Optional[str]]] = {}
         hub_raw: dict[str, tuple[str, str, Optional[str]]] = {}
 
-        if backend == "openai-whisper":
-            cached = detect_openai_cached_models()
-            for model in cached:
-                label = friendly_label(model, "local")
-                local_raw[model] = (label, model, model_lang(model))
-            for model in OPENAI_MODELS:
-                if model not in cached:
-                    label = friendly_label(model, "hub")
-                    hub_raw[model] = (label, model, model_lang(model))
-        else:
-            extra_roots = self.config_data.get("extra_model_roots", [])
-            local_models = [
-                (friendly_label(name, "local", path), name, path)
-                for name, path in
-                detect_faster_whisper_local_models(extra_roots)
-            ]
-            local_models.sort(key=lambda x: x[0].lower())
-            for label, name, actual in local_models:
-                # The dedup key is the display name the label leads with
-                friendly, _, _ = parse_model_label(label)
-                local_raw[friendly] = (label, actual, model_lang(name))
-            for repo in FASTER_WHISPER_MODELS:
-                label = friendly_label(repo, "hub")
-                friendly, _, _ = parse_model_label(label)
-                # Only add hub entry if not already local
-                if friendly not in local_raw:
-                    hub_raw[friendly] = (label, repo, model_lang(repo))
+        engine = engines.engine_named(backend)
+        extra_roots = self.config_data.get("extra_model_roots", [])
+        for name, spec, path in engine.detect_local_models(extra_roots):
+            label = friendly_label(name, "local", path)
+            # The dedup key is the display name the label leads with
+            friendly, _, _ = parse_model_label(label)
+            local_raw[friendly] = (label, spec, model_lang(name))
+        for spec in engine.hub_models:
+            label = friendly_label(spec, "hub")
+            friendly, _, _ = parse_model_label(label)
+            # Only add hub entry if not already local
+            if friendly not in local_raw:
+                hub_raw[friendly] = (label, spec, model_lang(spec))
 
         # Phase 2: build deduplicated entry list
         # Each entry: (label, source) where source is "local" or "hub"
@@ -6823,11 +6848,13 @@ class TranscriberApp(tk.Tk):
                 parent=self)
             return None
 
-        if opts.backend == "openai-whisper" and not ffmpeg_available():
+        engine = engines.engine_named(opts.backend)
+        if engine.needs_ffmpeg_on_path and not ffmpeg_available():
             messagebox.showwarning(
                 "FFmpeg not found",
-                "openai-whisper usually needs FFmpeg available in PATH.\n\nYou can still continue, but this backend may fail until FFmpeg is installed.",
-
+                f"{engine.name} usually needs FFmpeg available in PATH.\n\n"
+                "You can still continue, but this backend may fail until "
+                "FFmpeg is installed.",
                 parent=self)
 
         return opts

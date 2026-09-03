@@ -282,6 +282,7 @@ class _LockHarness:
     """The dialog reduced to what _set_dialog_locked touches."""
 
     _set_dialog_locked = TranscriberApp._set_dialog_locked
+    _apply_engine_settings = TranscriberApp._apply_engine_settings
 
     def __init__(self, widgets):
         self._adv_locked_note = _FakeWidget()

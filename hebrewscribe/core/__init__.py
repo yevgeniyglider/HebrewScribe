@@ -10,6 +10,7 @@ so a consumer can reach them before deciding what to run.
 module scope — reach it by its own name.)
 """
 
+from hebrewscribe.core.engines import Engine, engine_named, installed_engines
 from hebrewscribe.core.events import EVENT_KINDS
 from hebrewscribe.core.hosts import CancelledByUser, ProgressHost, QueueHost
 from hebrewscribe.core.session import FileQueue, TranscriptionSession
@@ -27,6 +28,7 @@ __all__ = [
     "CONFIG_PATH",
     "CancelledByUser",
     "EVENT_KINDS",
+    "Engine",
     "FileQueue",
     "ProgressHost",
     "QueueHost",
@@ -35,6 +37,8 @@ __all__ = [
     "SelfTestResult",
     "TranscriptionResult",
     "TranscriptionSession",
+    "engine_named",
+    "installed_engines",
     "load_config",
     "run_selftest",
     "run_transcription_worker",

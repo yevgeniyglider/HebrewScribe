@@ -126,6 +126,51 @@ def as_result(payload):
     )
 
 
+def pretend_engine(name="pretend", **overrides):
+    """An engine that exists only for a test, and the calls it receives.
+
+    Register it with ``patch.object(engines, "ENGINES", (engine,))`` and
+    every consumer sees it: the worker, the computer check, the terminal
+    command and the window. Its hooks load nothing and transcribe a fixed
+    line; each records ``("load", model_spec)`` or ``("transcribe", path)``
+    in the returned list. Its package is this application's own, so it is
+    always found and always imports. Any field can be overridden.
+    """
+    from hebrewscribe.core.engines import Engine
+    calls = []
+
+    def load(host, opts):
+        calls.append(("load", opts.model_spec))
+        return object(), "cpu"
+
+    def transcribe(host, model, file_path, opts, device, *,
+                   display_path=None, preview=None, word_timestamps=None):
+        calls.append(("transcribe", str(file_path)))
+        return as_result({
+            "text": "pretend text",
+            "segments": [{"id": 0, "start": 0.0, "end": 1.0,
+                          "text": "pretend text"}],
+            "language": "en",
+        })
+
+    spec = dict(
+        name=name,
+        package="hebrewscribe",
+        hub_models=("pretend/model",),
+        detect_local_models=lambda extra_roots: [],
+        default_model=lambda language: "pretend/model",
+        selftest_model="pretend/tiny",
+        reads=frozenset({"beam_size"}),
+        may_use_mps=False,
+        keeps_hub_cache=False,
+        needs_ffmpeg_on_path=False,
+        load=load,
+        transcribe=transcribe,
+    )
+    spec.update(overrides)
+    return Engine(**spec), calls
+
+
 def write_wav(path, rate=16000, channels=1, seconds=0.25):
     """Write a small valid PCM WAV clip at *path* and return the path."""
     import struct
