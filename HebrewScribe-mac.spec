@@ -177,11 +177,13 @@ a = Analysis(
     hiddenimports=all_hiddenimports,
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[],
+    # Audio is decoded by the bundled ffmpeg and passed to the engine as
+    # samples. The hook satisfies faster-whisper's module-level av import.
+    runtime_hooks=["scripts/rthook_no_pyav.py"],
     # torchcodec: deliberately excluded (see docstring). matplotlib: pulled by
     # pyannote.core/metrics for notebook plotting only — if the frozen import
     # chain trips on it, drop it from this list and re-freeze.
-    excludes=["torchcodec", "matplotlib", "IPython", "jupyter",
+    excludes=["av", "torchcodec", "matplotlib", "IPython", "jupyter",
               "tensorboard", "triton"],
     noarchive=False,
     cipher=block_cipher,

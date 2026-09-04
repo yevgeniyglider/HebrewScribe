@@ -41,7 +41,7 @@ BUILD_ONLY = {
 
 # Excluded in HebrewScribe.spec -> not in the frozen bundle even if installed.
 SPEC_EXCLUDED = {
-    "torchcodec", "matplotlib", "ipython", "jupyter", "tensorboard", "triton",
+    "av", "torchcodec", "matplotlib", "ipython", "jupyter", "tensorboard", "triton",
     # matplotlib's own dependency cone, pulled only by matplotlib:
     "contourpy", "cycler", "fonttools", "kiwisolver",
 }

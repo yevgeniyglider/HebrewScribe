@@ -132,11 +132,15 @@ a = Analysis(
     hiddenimports=all_hiddenimports,
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[],
+    # PyAV is left out: the application decodes every file with the ffmpeg
+    # it bundles and hands the engine samples, so the FFmpeg libraries the
+    # PyAV wheel carries are not shipped. The hook stands in for the import
+    # faster-whisper makes at module level (see scripts/rthook_no_pyav.py).
+    runtime_hooks=["scripts/rthook_no_pyav.py"],
     # torchcodec: deliberately excluded (see module docstring). matplotlib:
     # pulled by pyannote.core/metrics for notebook plotting only — if the
     # frozen import chain trips on it, drop it from this list and re-freeze.
-    excludes=["torchcodec", "matplotlib", "IPython", "jupyter",
+    excludes=["av", "torchcodec", "matplotlib", "IPython", "jupyter",
               "tensorboard", "triton"],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
