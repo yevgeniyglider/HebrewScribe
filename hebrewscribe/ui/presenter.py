@@ -334,10 +334,9 @@ def job_status_line(code: str, idx: Optional[int] = None,
 def clamp_percent(percent) -> float:
     """*percent* as a figure between 0 and 100.
 
-    A value that is not a number at all reads as 0, not as 100. Python's
-    min() keeps its first argument when a comparison with NaN fails, so the
-    plain clamp turned "no idea" into "finished" — the worst reading of an
-    unknown a progress bar can offer.
+    A value that is not a number reads as 0, never as 100: an unknown must
+    not show as finished. NaN is tested by name, since min() keeps its first
+    argument when the comparison fails and a plain clamp would pass it on.
     """
     try:
         value = float(percent)
