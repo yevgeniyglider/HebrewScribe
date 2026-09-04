@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 import traceback
+import wave
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -29,7 +30,7 @@ from hebrewscribe.core.models import is_hub_repo_id
 from hebrewscribe.core.utils import (
     _bundled_bin, _selftest_audio_path, ffmpeg_available,
     ffprobe_available, plural,
-    probe_duration_seconds, safe_stem, unique_stem,
+    probe_duration_seconds, read_wave_file, safe_stem, unique_stem,
 )
 from hebrewscribe.core.outputs import write_txt, write_srt, write_json
 from hebrewscribe.core.session import CANCELLED, FAILED
@@ -183,9 +184,31 @@ def _preconvert_name(source: Path) -> str:
     return f"{safe_stem(source)}_{hash(str(source)) & 0xFFFFFFFF:08x}.wav"
 
 
+def _wav_needs_conversion(path: Path) -> bool:
+    """Whether a WAV must go through ffmpeg before the engine can take it.
+
+    The engine is handed samples read by read_wave_file, which takes 16 kHz
+    16-bit PCM only, so a float, 24-bit or differently sampled WAV is
+    converted first like any other format. A file that cannot be opened at
+    all is left to the validation that reports it.
+    """
+    try:
+        with wave.open(str(path), "rb") as wf:
+            return wf.getsampwidth() != 2 or wf.getframerate() != 16000
+    except OSError:
+        return False
+    except (wave.Error, EOFError):
+        return True
+
+
 def preconvert_audio(source: Path) -> Path:
-    """Convert audio to 16kHz mono WAV for faster Whisper ingestion."""
-    if source.suffix.lower() == ".wav":
+    """Convert audio to 16 kHz mono 16-bit WAV for the transcription engine.
+
+    A WAV already in that shape is returned as it is. Any other file is
+    converted when ffmpeg is available, and returned unchanged when it is
+    not, for the engine's own decoder.
+    """
+    if source.suffix.lower() == ".wav" and not _wav_needs_conversion(source):
         return source
     if not ffmpeg_available():
         return source
@@ -240,7 +263,7 @@ def discard_preconverted(source: Path) -> None:
     Called once the file is finished with, never between an attempt and its
     retry: the retry reuses this exact file.
     """
-    if _PRECONVERT_DIR is None or source.suffix.lower() == ".wav":
+    if _PRECONVERT_DIR is None:
         return
     out_path = Path(_PRECONVERT_DIR) / _preconvert_name(source)
     for candidate in (out_path, out_path.with_name(out_path.name + ".part")):
@@ -1112,6 +1135,23 @@ def transcribe_openai(host: ProgressHost, model, file_path: Path, opts: RunOptio
     )
 
 
+def _audio_for_engine(path: Path):
+    """What faster-whisper is handed for *path*: its samples, or the path.
+
+    A 16 kHz 16-bit PCM WAV, which every file is by the time it arrives here
+    when ffmpeg is available, is read into float32 samples, so the engine's
+    own decoder is not involved and the Windows package carries none.
+    Anything else is handed over as a path for the engine to decode itself,
+    which a source install without ffmpeg relies on. The samples take the
+    same memory the engine's decoder would use for them.
+    """
+    try:
+        samples, _rate = read_wave_file(path)
+    except (OSError, wave.Error, ValueError, EOFError):
+        return str(path)
+    return samples
+
+
 def transcribe_faster(host: ProgressHost, model, file_path: Path, opts: RunOptions,
                       display_path: Optional[Path] = None,
                       preview=None,
@@ -1153,7 +1193,8 @@ def transcribe_faster(host: ProgressHost, model, file_path: Path, opts: RunOptio
     host.post_event("current_file", name=display_path.name,
                     path=str(display_path), phase="initializing")
     transcriber = _get_batched_pipeline(model) if effective_batch > 1 else model
-    segments_iter, info = transcriber.transcribe(str(file_path), **kwargs)
+    segments_iter, info = transcriber.transcribe(_audio_for_engine(file_path),
+                                                 **kwargs)
 
     total_seconds = getattr(info, "duration", None) or probe_duration_seconds(file_path)
     start_wall = time.time()

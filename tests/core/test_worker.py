@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 
 from tests.helpers import (
     as_result,
-    MockApp, NEEDS_SYMLINKS, SYMLINKS_AVAILABLE, fake_cuda_torch,
+    MockApp, NEEDS_SYMLINKS, SYMLINKS_AVAILABLE, fake_cuda_torch, write_wav,
 )
 
 from hebrewscribe.core.worker import (
@@ -582,6 +582,33 @@ class TestPreconvertAudio(unittest.TestCase):
     def test_ffmpeg_crash_returns_source(self, _mock_run, _mock_ff):
         p = Path("/some/file.mp3")
         self.assertEqual(preconvert_audio(p), p)
+
+    @patch(f"{WORKER_MODULE}.ffmpeg_available", return_value=False)
+    def test_a_16k_pcm_wav_returns_unchanged(self, _mock_ff):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            p = write_wav(Path(tmpdir) / "a.wav", rate=16000)
+            self.assertEqual(preconvert_audio(p), p)
+
+    @patch(f"{WORKER_MODULE}.ffmpeg_available", return_value=True)
+    @patch(f"{WORKER_MODULE}.subprocess.run")
+    def test_a_wav_at_another_rate_is_converted(self, mock_run, _mock_ff):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src = write_wav(Path(tmpdir) / "a.wav", rate=44100)
+
+            def fake_run(cmd, **kw):
+                Path(cmd[-1]).write_bytes(b"RIFF" + b"\x00" * 50)
+                return MagicMock(returncode=0)
+            mock_run.side_effect = fake_run
+            result = preconvert_audio(src)
+            self.assertNotEqual(result, src)
+            self.assertEqual(result.suffix, ".wav")
+            self.assertEqual(Path(mock_run.call_args[0][0][-1]).suffix, ".part")
+
+    @patch(f"{WORKER_MODULE}.ffmpeg_available", return_value=False)
+    def test_a_wav_at_another_rate_stays_without_ffmpeg(self, _mock_ff):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            p = write_wav(Path(tmpdir) / "a.wav", rate=44100)
+            self.assertEqual(preconvert_audio(p), p)
 
 
 # ---------------------------------------------------------------------------
@@ -2479,3 +2506,51 @@ class TestTheSelfTestChecksTheRealOutputFolder(unittest.TestCase):
     def test_with_no_folder_chosen_the_check_still_runs(self):
         result = self._run(None)
         self.assertEqual(self._writing_check(result).status, "ok")
+
+
+def _transcribe(host, model, path, opts):
+    from hebrewscribe.core.worker import transcribe_faster
+    return transcribe_faster(host, model, path, opts)
+
+
+class TestTheEngineIsHandedSamples(unittest.TestCase):
+    """transcribe_faster gives faster-whisper the audio it can take without
+    a decoder of its own: a 16 kHz PCM WAV arrives as float32 samples, and
+    only a file in some other shape arrives as a path."""
+
+    class _Model:
+        def __init__(self):
+            self.audio = None
+
+        def transcribe(self, audio, **kwargs):
+            self.audio = audio
+            info = types.SimpleNamespace(duration=1.0, language="he",
+                                         language_probability=1.0)
+            return iter([]), info
+
+    def _opts(self, tmpdir):
+        return RunOptions(
+            backend="faster-whisper", model_spec="m", output_dir=tmpdir,
+            language="he", task="transcribe", device="cpu",
+            compute_type="int8", beam_size=1, vad_filter=False,
+            condition_on_previous_text=False, batch_size=1, formats=["txt"])
+
+    def test_a_16k_wav_arrives_as_samples(self):
+        import numpy as np
+        with tempfile.TemporaryDirectory() as tmpdir:
+            p = write_wav(Path(tmpdir) / "a.wav", rate=16000, seconds=1)
+            model = self._Model()
+            _transcribe(MockApp(), model, p, self._opts(tmpdir))
+            self.assertIsInstance(model.audio, np.ndarray)
+            self.assertEqual(len(model.audio), 16000)
+            self.assertEqual(str(model.audio.dtype), "float32")
+
+    def test_any_other_file_arrives_as_its_path(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            p = Path(tmpdir) / "a.wav"
+            p.write_bytes(b"RIFF" + b"\x00" * 50)
+            model = self._Model()
+            with patch(f"{WORKER_MODULE}.probe_duration_seconds",
+                       return_value=1.0):
+                _transcribe(MockApp(), model, p, self._opts(tmpdir))
+            self.assertEqual(model.audio, str(p))

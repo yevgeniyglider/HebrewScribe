@@ -114,7 +114,9 @@ FASTER_WHISPER = Engine(
     # CTranslate2 has no MPS path; on Apple Silicon it runs on the CPU.
     may_use_mps=False,
     keeps_hub_cache=True,
-    # Audio is decoded through PyAV, which carries its own FFmpeg.
+    # Audio reaches this engine as samples the app decoded with its bundled
+    # ffmpeg; with none on PATH the engine decodes the file itself, so a run
+    # without ffmpeg is not warned about.
     needs_ffmpeg_on_path=False,
     load=_faster_whisper_load,
     transcribe=_faster_whisper_transcribe,
