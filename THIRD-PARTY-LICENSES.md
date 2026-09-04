@@ -56,11 +56,6 @@ authors.
 - Copyright: (c) 2005-2026 NumPy Developers
 - URL: https://numpy.org
 
-### PyAV
-- License: BSD-3-Clause
-- Copyright: (c) PyAV contributors
-- URL: https://github.com/PyAV-Org/PyAV
-
 ### Protocol Buffers
 - License: BSD-3-Clause
 - Copyright: (c) Google LLC
@@ -244,7 +239,6 @@ than editing it by hand.
 | anyio | MIT |
 | attrs | MIT |
 | autocommand | LGPLv3 |
-| av | BSD-3-Clause |
 | backports.tarfile | MIT License |
 | cffi | MIT |
 | charset-normalizer | MIT |
@@ -322,10 +316,13 @@ than editing it by hand.
 | yarl | Apache-2.0 |
 | zipp | MIT |
 
-Packages excluded from the bundle and therefore from this table: `torchcodec`,
-`matplotlib` (and its dependency cone), `IPython`, `jupyter`, `tensorboard`, `triton`
-(see `excludes` in `HebrewScribe.spec`), and the ASIO-enabled PortAudio DLL, which is
-dropped because the ASIO SDK inside it carries Steinberg's proprietary licence.
+Packages excluded from the bundle and therefore from this table: `av` (PyAV;
+the application decodes audio with the bundled FFmpeg executable and hands the
+engine samples, so PyAV and the FFmpeg libraries its wheel carries are not
+shipped), `torchcodec`, `matplotlib` (and its dependency cone), `IPython`,
+`jupyter`, `tensorboard`, `triton` (see `excludes` in `HebrewScribe.spec`), and
+the ASIO-enabled PortAudio DLL, which is dropped because the ASIO SDK inside it
+carries Steinberg's proprietary licence.
 
 ## Components Downloaded at Runtime
 

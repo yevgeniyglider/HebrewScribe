@@ -1,5 +1,79 @@
 # Changelog
 
+Each release's notes name its controls as that release named them; a
+control renamed later keeps its earlier name in the earlier entries.
+
+## 2.4.0 — 2026-09-04
+
+A rebuilt main window, transcription from the terminal, and a big round
+of fixes.
+
+### New
+
+- Conveniently see the next run's settings before transcription starts —
+  language, accuracy, speakers, formats and where the transcripts go.
+- Change the audio queue order by dragging items around.
+- Clicking a transcribed file in the queue brings its text back into
+  the panel.
+- A finished file offers "Show in folder", which reveals its
+  transcripts.
+- A file that could not be transcribed says so on its own row, and
+  "See why" there gives the reason.
+- HebrewScribe can now run without the application window, through the
+  terminal.
+
+### Improved
+
+- How far a run has got is stated in one place: the percentage of the
+  file being transcribed, how long is left, and the run's own totals
+  behind "Details".
+- Every choice a run makes is on a card in the main window, and
+  Settings holds what belongs to the computer: the computer check,
+  whether it may sleep, the engine and device, and where models are
+  kept.
+- A queue row marks whether it holds audio or video, beside its name.
+- "Reset all settings" in the Settings window returns every transcription
+  choice to the values HebrewScribe ships with, including the choices
+  shown in the main window.
+- The About dialog has a new look.
+
+### Fixed
+
+- The file list keeps its alternating row shading while it fills in and
+  while a run works.
+- Transcribing a file again replaces its transcript. The row opens the
+  attempt that just ran, and the copy holds the same text.
+- The line under the plan names whatever is keeping "Start transcription"
+  from being pressed — an accuracy value out of range, a missing engine,
+  an empty list — and goes back to naming the model once it is fixed.
+- "Start transcription" is released the moment a run ends, even while
+  the engine is still shutting down.
+- The window title comes back after a pause, whether the run is resumed,
+  stopped or cancelled.
+- Every button can be reached and pressed from the keyboard.
+- Quitting while a run is going stops the run before the window closes.
+- Dialogs open centred on the window, and complete.
+- A setting the app cannot read is replaced by its default.
+- "Check it works" runs with the settings shown in the window, and tests
+  the folder the transcripts will go to.
+- A computer check that could not finish says so, and offers no report
+  to open.
+- A model whose download did not finish is not offered as though it had.
+- A segment holding no speech advances the progress figures and writes
+  nothing.
+- Live recording that cannot reach the microphone leaves the window as
+  it was, and "Record" can be pressed again.
+- Stopping live recording brings the plan and "Start transcription" back,
+  with the dictated text still on screen to copy or save.
+- A run that stops before it reaches a file says why, in the panel, and
+  the reason stays there to be read.
+- The graphics-card memory named in Settings refreshes throughout a run.
+
+### Compatibility
+
+- The Windows package decodes audio with its bundled FFmpeg alone. The
+  PyAV library is not part of it, and the package is smaller for it.
+
 ## 2.3.1 — 2026-08-26
 
 A quicker start, and a round of fixes to transcripts, the file list and

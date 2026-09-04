@@ -111,11 +111,24 @@ For dictation from the microphone, add the `recording` extra:
 pip install -e ".[faster,recording]"
 ```
 
+### Transcribing from the terminal
+
+`hebrewscribe transcribe` runs a batch without opening a window:
+
+```bash
+hebrewscribe transcribe lecture.mp3 interview.mp4 -l he -o transcripts
+```
+
+Transcripts land beside the first file unless `-o` names a folder.
+`hebrewscribe transcribe --help` lists the options: language, model, output
+formats, speaker identification, and overwriting. With no arguments,
+`hebrewscribe` opens the application window.
+
 ### Running on a GPU
 
 Transcription runs on CTranslate2 through faster-whisper, which brings its own
-CUDA support. The processing device is chosen in **Settings → Troubleshooting
-& storage**, and the choice matters:
+CUDA support. The processing device is chosen in **Settings → Engine and
+device**, and the choice matters:
 
 - **Automatic** asks PyTorch whether a CUDA device is present. A plain
   `pip install ".[faster]"` has no PyTorch at all, so Automatic resolves to the
@@ -155,8 +168,12 @@ HebrewScribe is a Python desktop application using tkinter for the GUI:
   [Systran](https://huggingface.co/Systran) (multilingual), downloaded from
   Hugging Face Hub
 
-The codebase is a single Python package (`hebrewscribe/`) with a module per
-concern, and a pytest suite covering the core logic.
+HebrewScribe is layered. `hebrewscribe/core` is the transcription engine —
+model management, batch transcription, speaker identification, output
+writing, and the run lifecycle — with no GUI dependencies;
+`hebrewscribe/ui` is the tkinter application built on it. The core is
+exercised headless by the test suite, and `hebrewscribe transcribe` runs
+batches straight from the terminal.
 
 ## Contributing
 
