@@ -44,7 +44,8 @@ from typing import List, Optional
 from hebrewscribe.core.hosts import (ProgressHost, check_for_cancel,
                                      wait_if_paused)
 from hebrewscribe.core.utils import (_bundled_bin, get_models_dir,
-                                     is_package_available, run_command)
+                                     is_package_available, read_wave_file,
+                                     run_command)
 
 logger = logging.getLogger("HebrewScribe")
 
@@ -387,32 +388,6 @@ def load_diarization_pipeline(host: ProgressHost,
     return pipeline
 
 
-def _read_wave_file(path: Path):
-    """Read a 16-bit PCM WAV via the stdlib. Returns (float32 mono ndarray, rate).
-
-    Raises wave.Error / ValueError for shapes the stdlib reader can't handle
-    (float/24-bit/ADPCM WAVs land here and go through ffmpeg instead).
-    """
-    import numpy as np
-
-    with wave.open(str(path), "rb") as wf:
-        nch = wf.getnchannels()
-        width = wf.getsampwidth()
-        rate = wf.getframerate()
-        if width != 2:
-            raise ValueError(f"Unsupported WAV sample width: {width}")
-        # The rate decides whether these frames are usable at all, so it is
-        # asked before they are read: a long file at the wrong rate was
-        # decoded into memory in full and then thrown away for ffmpeg.
-        if rate != 16000:
-            raise ValueError(f"Unsupported WAV sample rate: {rate}")
-        frames = wf.readframes(wf.getnframes())
-    arr = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
-    if nch > 1:
-        arr = arr.reshape(-1, nch).mean(axis=1)
-    return arr, rate
-
-
 def load_waveform(path: Path, host: Optional[ProgressHost] = None) -> dict:
     """Load audio as {"waveform": (1, N) float32 tensor, "sample_rate": 16000}.
 
@@ -429,7 +404,7 @@ def load_waveform(path: Path, host: Optional[ProgressHost] = None) -> dict:
     path = Path(path)
     arr = None
     try:
-        arr, _rate = _read_wave_file(path)
+        arr, _rate = read_wave_file(path)
     except (wave.Error, ValueError, EOFError):
         arr = None  # wrong shape or rate → ffmpeg
     if arr is None:
@@ -471,9 +446,9 @@ def load_waveform(path: Path, host: Optional[ProgressHost] = None) -> dict:
                 raise DiarizationUnavailable(
                     f"ffmpeg could not convert {path.name} for speaker "
                     "identification" + (f": {reason}" if reason else ""))
-            # A rate other than 16 kHz leaves _read_wave_file as a
+            # A rate other than 16 kHz leaves read_wave_file as a
             # ValueError, which the handler below names in full.
-            arr, _rate = _read_wave_file(Path(tmp.name))
+            arr, _rate = read_wave_file(Path(tmp.name))
         except (OSError, subprocess.SubprocessError, wave.Error, ValueError,
                 EOFError) as exc:
             raise DiarizationUnavailable(

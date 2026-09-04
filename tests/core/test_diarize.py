@@ -688,46 +688,8 @@ class TestThePassEta:
 # ---------------------------------------------------------------------------
 
 class TestLoadWaveformStopsEarly:
-    """load_waveform gives up as early as the audio allows.
-
-    A wrong rate is refused before the frames are decoded, and a run that is
+    """load_waveform gives up as early as the audio allows: a run that is
     cancelled stops both before the ffmpeg conversion and during it."""
-
-    def test_the_wrong_rate_is_refused_before_the_frames_are_read(self, tmp_path):
-        from hebrewscribe.core import diarize as dz
-        p = _write_wav(tmp_path / "a.wav", rate=44100, seconds=1)
-        read = []
-        real_open = dz.wave.open
-
-        class _Spy:
-            def __init__(self, wf):
-                self._wf = wf
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *a):
-                self._wf.close()
-
-            def __getattr__(self, name):
-                if name == "readframes":
-                    read.append(True)
-                return getattr(self._wf, name)
-
-        dz.wave.open = lambda *a, **k: _Spy(real_open(*a, **k))
-        try:
-            with pytest.raises(ValueError):
-                dz._read_wave_file(p)
-        finally:
-            dz.wave.open = real_open
-        assert read == [], "the frames were decoded before the rate was checked"
-
-    def test_the_right_rate_is_still_read(self, tmp_path):
-        from hebrewscribe.core import diarize as dz
-        p = _write_wav(tmp_path / "b.wav", rate=16000, seconds=1)
-        arr, rate = dz._read_wave_file(p)
-        assert rate == 16000
-        assert len(arr) == 16000
 
     @pytest.mark.skipif(not _HAS_TORCH, reason="torch not installed")
     def test_a_cancel_is_answered_before_the_conversion(self, tmp_path,

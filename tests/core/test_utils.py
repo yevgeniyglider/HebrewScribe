@@ -14,9 +14,10 @@ from hebrewscribe.core.utils import (
     load_json, save_json, AUDIO_EXTENSIONS, plural, shorten,
     ffprobe_available, probe_duration_seconds, get_log_dir, download_percent,
     setup_logging,
-    run_command,
+    run_command, read_wave_file,
 )
 from hebrewscribe.core import utils as utils_mod
+from tests.helpers import write_wav
 from hebrewscribe.core.outputs import write_txt, write_srt
 
 
@@ -570,3 +571,45 @@ class TestSelfTestAudioPath(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestReadWaveFile(unittest.TestCase):
+    """read_wave_file hands back 16 kHz samples and refuses any other rate
+    before it decodes a frame."""
+
+    def test_the_wrong_rate_is_refused_before_the_frames_are_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = write_wav(Path(tmp) / "a.wav", rate=44100, seconds=1)
+            read = []
+            real_open = utils_mod.wave.open
+
+            class _Spy:
+                def __init__(self, wf):
+                    self._wf = wf
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    self._wf.close()
+
+                def __getattr__(self, name):
+                    if name == "readframes":
+                        read.append(True)
+                    return getattr(self._wf, name)
+
+            utils_mod.wave.open = lambda *a, **k: _Spy(real_open(*a, **k))
+            try:
+                with self.assertRaises(ValueError):
+                    read_wave_file(p)
+            finally:
+                utils_mod.wave.open = real_open
+            self.assertEqual(read, [], "the frames were decoded before the rate was checked")
+
+    def test_the_right_rate_is_read_as_float32_mono(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = write_wav(Path(tmp) / "b.wav", rate=16000, channels=2, seconds=1)
+            arr, rate = read_wave_file(p)
+            self.assertEqual(rate, 16000)
+            self.assertEqual(len(arr), 16000)
+            self.assertEqual(str(arr.dtype), "float32")

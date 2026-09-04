@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import time
+import wave
 from pathlib import Path
 from typing import Callable, List, Optional
 
@@ -476,6 +477,33 @@ def ffprobe_available() -> bool:
     return _tool_available("ffprobe")
 
 
+def read_wave_file(path: Path):
+    """Read a 16 kHz 16-bit PCM WAV via the stdlib. Returns (float32 mono ndarray, rate).
+
+    This is the one shape the transcription engine and speaker identification
+    take as samples; any other raises wave.Error or ValueError, and the
+    caller converts with ffmpeg instead. A multi-channel file is averaged
+    down to one channel. The rate is checked before the frames are read, so
+    a long file at the wrong rate is not decoded into memory only to be
+    thrown away.
+    """
+    import numpy as np
+
+    with wave.open(str(path), "rb") as wf:
+        nch = wf.getnchannels()
+        width = wf.getsampwidth()
+        rate = wf.getframerate()
+        if width != 2:
+            raise ValueError(f"Unsupported WAV sample width: {width}")
+        if rate != 16000:
+            raise ValueError(f"Unsupported WAV sample rate: {rate}")
+        frames = wf.readframes(wf.getnframes())
+    arr = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+    if nch > 1:
+        arr = arr.reshape(-1, nch).mean(axis=1)
+    return arr, rate
+
+
 def probe_duration_seconds(path: Path) -> Optional[float]:
     """Length of the audio in *path*, in seconds, or None if it cannot be read.
 
@@ -530,7 +558,6 @@ def probe_duration_seconds(path: Path) -> Optional[float]:
 
     try:
         if path.suffix.lower() == ".wav":
-            import wave
             with wave.open(str(path), "rb") as wf:
                 frames = wf.getnframes()
                 rate = wf.getframerate()
