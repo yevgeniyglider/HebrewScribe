@@ -1363,20 +1363,28 @@ class _RecTextHarness:
     _handle_event = TranscriberApp._handle_event
     _bidi_display = staticmethod(TranscriberApp._bidi_display)
 
-    def __init__(self, enabled=True):
+    def __init__(self, enabled=True, view=(0.0, 1.0)):
         self._experimental_recording_var = _FakeVar(enabled)
-        self._rec_text = _FakeInsertText()
+        self._rec_text = _FakeInsertText(view)
 
 
 class _FakeInsertText:
-    def __init__(self):
+    """The dictation pane as the event path uses it: append, ask where the
+    view sits, and scroll to the end. ``followed`` counts the scrolls."""
+
+    def __init__(self, view=(0.0, 1.0)):
         self.inserted = []
+        self.view = view
+        self.followed = 0
 
     def insert(self, index, text, tag=None):
         self.inserted.append(text)
 
+    def yview(self):
+        return self.view
+
     def see(self, index):
-        pass
+        self.followed += 1
 
 
 class TestLateDictationTextHasNowhereToGo:
@@ -1394,3 +1402,80 @@ class TestLateDictationTextHasNowhereToGo:
         app._handle_event("rec_text", {"text": "shalom", "language": "he"})
         assert len(app._rec_text.inserted) == 1
         assert "shalom" in app._rec_text.inserted[0]
+
+
+class TestDictationTextDoesNotDragTheReaderDown:
+    """Someone scrolled back to re-read an earlier line stays on it while the
+    next line arrives underneath; a reader already at the bottom goes on being
+    carried along with the speech."""
+
+    def test_a_reader_scrolled_up_is_left_where_they_are(self):
+        app = _RecTextHarness(view=(0.0, 0.157))
+        app._handle_event("rec_text", {"text": "shalom", "language": "he"})
+        assert app._rec_text.followed == 0
+        assert len(app._rec_text.inserted) == 1
+
+    def test_a_reader_at_the_bottom_is_carried_along(self):
+        app = _RecTextHarness(view=(0.845, 1.0))
+        app._handle_event("rec_text", {"text": "shalom", "language": "he"})
+        assert app._rec_text.followed == 1
+
+    def test_an_empty_pane_counts_as_the_bottom(self):
+        app = _RecTextHarness(view=(0.0, 1.0))
+        app._handle_event("rec_text", {"text": "shalom", "language": "he"})
+        assert app._rec_text.followed == 1
+
+
+class _SaveRecTextHarness:
+    """Carries only what the dictation save handler reads."""
+
+    _save_rec_text = TranscriberApp._save_rec_text
+
+    def __init__(self, text="shalom", output_dir=""):
+        self._rec_text = _FakeText(text)
+        self.output_dir_var = _FakeVar(output_dir)
+        self._rec_saved_text = ""
+
+
+class TestSavingDictationOpensAUsableDialog:
+    """The save dialog is anchored to the window that raised it and opens with
+    a name already in the field, so the transcript can be kept in one press."""
+
+    @staticmethod
+    def _kwargs(harness):
+        seen = {}
+
+        def capture(*args, **kw):
+            seen.update(kw)
+            return ""
+
+        with patch("tkinter.filedialog.asksaveasfilename", capture,
+                   create=True):
+            harness._save_rec_text()
+        return seen
+
+    def test_the_dialog_is_anchored_to_the_window(self):
+        app = _SaveRecTextHarness()
+        assert self._kwargs(app)["parent"] is app
+
+    def test_the_field_opens_with_a_dated_name(self):
+        import re
+        name = self._kwargs(_SaveRecTextHarness())["initialfile"]
+        assert re.match(r"transcript-\d{4}-\d{2}-\d{2}\.txt$", name)
+
+    def test_the_name_carries_no_character_a_file_may_not_have(self):
+        name = self._kwargs(_SaveRecTextHarness())["initialfile"]
+        assert not set(name) & set(':*?"<>|/\\')
+
+    def test_the_dialog_opens_where_the_transcripts_go(self):
+        app = _SaveRecTextHarness(output_dir="D:/recordings")
+        assert self._kwargs(app)["initialdir"] == "D:/recordings"
+
+    def test_the_output_folder_is_read_and_not_written_back(self):
+        app = _SaveRecTextHarness(output_dir="D:/recordings")
+        self._kwargs(app)
+        assert app.output_dir_var.get() == "D:/recordings"
+
+    def test_an_empty_pane_raises_no_dialog(self):
+        app = _SaveRecTextHarness(text="   ")
+        assert self._kwargs(app) == {}

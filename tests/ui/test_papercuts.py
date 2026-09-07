@@ -680,6 +680,99 @@ class TestQueueScrollbarsFollowTheirContent(unittest.TestCase):
         self.assertEqual(bar.fractions, (0.2, 0.6))
 
 
+class _PackedBar:
+    """Stands in for a packed ttk.Scrollbar, recording its geometry calls."""
+
+    def __init__(self, packed=False):
+        self.fractions = None
+        self.pack_calls = []
+        self.forgotten = 0
+        self._manager = "pack" if packed else ""
+
+    def set(self, first, last):
+        self.fractions = (first, last)
+
+    def winfo_manager(self):
+        return self._manager
+
+    def pack(self, **kwargs):
+        self.pack_calls.append(kwargs)
+        self._manager = "pack"
+
+    def pack_forget(self):
+        self.forgotten += 1
+        self._manager = ""
+
+
+class _PackedBox:
+    """A transcript box as its scrollbar reads it: a height, and identity."""
+
+    def __init__(self, height=500):
+        self._height = height
+
+    def winfo_height(self):
+        return self._height
+
+
+class TestATranscriptBarIsThereOnlyWhenThereIsMoreToRead(unittest.TestCase):
+    """The live transcript and the batch preview each carry a bar while their
+    text runs past the box, and none while all of it is on screen. The bar
+    goes into the cavity ahead of the box, so a box asking for more width
+    than its pane has cannot squeeze it out."""
+
+    def test_a_transcript_that_fits_carries_no_bar(self):
+        from hebrewscribe.ui.app import sync_transcript_scrollbar
+        bar, box = _PackedBar(), _PackedBox()
+        self.assertFalse(sync_transcript_scrollbar(bar, box, 0.0, 1.0))
+        self.assertEqual(bar.pack_calls, [])
+
+    def test_a_transcript_past_the_box_brings_the_bar_on_screen(self):
+        from hebrewscribe.ui.app import sync_transcript_scrollbar
+        bar, box = _PackedBar(), _PackedBox()
+        self.assertTrue(sync_transcript_scrollbar(bar, box, 0.0, 0.2))
+        self.assertEqual(len(bar.pack_calls), 1)
+
+    def test_the_bar_takes_its_width_ahead_of_the_box_it_serves(self):
+        from hebrewscribe.ui.app import sync_transcript_scrollbar
+        bar, box = _PackedBar(), _PackedBox()
+        sync_transcript_scrollbar(bar, box, 0.0, 0.2)
+        self.assertIs(bar.pack_calls[0]["before"], box)
+        self.assertEqual(bar.pack_calls[0]["side"], "right")
+
+    def test_a_transcript_read_back_to_one_screen_puts_the_bar_away(self):
+        from hebrewscribe.ui.app import sync_transcript_scrollbar
+        bar, box = _PackedBar(packed=True), _PackedBox()
+        self.assertFalse(sync_transcript_scrollbar(bar, box, 0.0, 1.0))
+        self.assertEqual(bar.forgotten, 1)
+
+    def test_a_bar_already_on_screen_is_not_packed_a_second_time(self):
+        from hebrewscribe.ui.app import sync_transcript_scrollbar
+        bar, box = _PackedBar(), _PackedBox()
+        sync_transcript_scrollbar(bar, box, 0.0, 0.2)
+        sync_transcript_scrollbar(bar, box, 0.1, 0.3)
+        self.assertEqual(len(bar.pack_calls), 1)
+
+    def test_the_thumb_tracks_the_view_even_while_the_bar_is_away(self):
+        from hebrewscribe.ui.app import sync_transcript_scrollbar
+        bar, box = _PackedBar(), _PackedBox()
+        sync_transcript_scrollbar(bar, box, 0.0, 1.0)
+        self.assertEqual(bar.fractions, (0.0, 1.0))
+
+    def test_a_box_with_no_height_yet_carries_no_bar(self):
+        from hebrewscribe.ui.app import sync_transcript_scrollbar
+        # Tk answers 1 for a box it has not laid out, and 0 for one with no
+        # window at all; neither is a pane a bar may be measured against.
+        for height in (0, 1):
+            bar, box = _PackedBar(), _PackedBox(height=height)
+            self.assertFalse(sync_transcript_scrollbar(bar, box, 0.0, 0.2))
+            self.assertEqual(bar.pack_calls, [])
+
+    def test_the_bar_reads_the_fractions_tk_hands_a_scroll_command(self):
+        from hebrewscribe.ui.app import sync_transcript_scrollbar
+        bar, box = _PackedBar(), _PackedBox()
+        self.assertTrue(sync_transcript_scrollbar(bar, box, "0.0", "0.2"))
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -229,5 +229,92 @@ class TestTheSplitIsTheUsers(unittest.TestCase):
             f"_set_panel_ratio has gained a caller: {callers}")
 
 
+class TestTheDictationControlsKeepTheirRoom(unittest.TestCase):
+    """Copy, Clear and Save to file are the only way a spoken transcript is
+    kept, and the quit prompt warns that closing loses it. Their row is
+    packed against the bottom of the panel and packed before the transcript
+    box, so its height is taken out of the cavity first. The box asks for
+    more height than the panel is ever given, and pack hands a row that
+    comes after it nothing at all — at which point the transcript is on
+    screen with no way to keep it."""
+
+    def setUp(self):
+        import inspect
+        from hebrewscribe.ui.app import TranscriberApp
+        self.source = inspect.getsource(TranscriberApp._build_ui)
+
+    def _pack_line(self, needle):
+        for line in self.source.splitlines():
+            if needle in line and ".pack(" in line:
+                return line.strip()
+        self.fail(f"no pack call found for {needle}")
+
+    def test_the_row_is_packed_against_the_bottom(self):
+        self.assertIn('side="bottom"', self._pack_line("rec_toolbar"))
+
+    def test_the_row_is_packed_before_the_transcript_box(self):
+        lines = self.source.splitlines()
+        toolbar = next(i for i, line in enumerate(lines)
+                       if "rec_toolbar.pack(" in line)
+        box = next(i for i, line in enumerate(lines)
+                   if "rec_text_frame.pack(" in line)
+        self.assertLess(toolbar, box,
+                        "the transcript box claims the cavity first and the "
+                        "row of controls is handed nothing")
+
+
+class TestBothTranscriptBarsAnswerToTheirText(unittest.TestCase):
+    """A transcript's scrollbar reaches the screen through the show-on-overflow
+    rule and through nothing else. Handed Tk's plain ``set`` instead, or packed
+    once while the window is built, it is back to being squeezed out by a box
+    that asks for more width than its pane has — and every test of the rule
+    itself goes on passing, because the rule is no longer what the pane calls.
+    So these read the wiring rather than the rule."""
+
+    def setUp(self):
+        import ast
+        import inspect
+        import textwrap
+        from hebrewscribe.ui.app import TranscriberApp
+        self.ast = ast
+        self.tree = ast.parse(textwrap.dedent(
+            inspect.getsource(TranscriberApp._build_ui)))
+
+    def _wired_pairs(self):
+        """The (bar, box) pair of every call to the show-on-overflow rule."""
+        ast = self.ast
+        pairs = set()
+        for node in ast.walk(self.tree):
+            if (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "sync_transcript_scrollbar"
+                    and len(node.args) >= 2):
+                pairs.add(tuple(
+                    arg.attr if isinstance(arg, ast.Attribute) else "?"
+                    for arg in node.args[:2]))
+        return pairs
+
+    def _bars_given_a_geometry_manager(self):
+        ast = self.ast
+        placed = set()
+        for node in ast.walk(self.tree):
+            if (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in ("pack", "grid", "place")
+                    and isinstance(node.func.value, ast.Attribute)
+                    and node.func.value.attr in ("_rec_vsb", "_preview_vsb")):
+                placed.add(node.func.value.attr)
+        return placed
+
+    def test_the_live_transcript_is_wired_to_the_rule(self):
+        self.assertIn(("_rec_vsb", "_rec_text"), self._wired_pairs())
+
+    def test_the_batch_preview_is_wired_to_the_rule(self):
+        self.assertIn(("_preview_vsb", "preview_text"), self._wired_pairs())
+
+    def test_neither_bar_is_put_on_screen_while_the_window_is_built(self):
+        self.assertEqual(self._bars_given_a_geometry_manager(), set())
+
+
 if __name__ == "__main__":
     unittest.main()

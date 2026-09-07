@@ -229,10 +229,13 @@ def hidden_scroll_px(first: float, last: float, viewport_px: int) -> float:
 
 
 def queue_overflows(first: float, last: float, viewport_px: int) -> bool:
-    """True when enough of the queue sits outside the view to be worth a bar.
+    """True when enough content sits outside the view to be worth a bar.
 
-    Reads the same on either axis: ``viewport_px`` is the tree's width for the
-    horizontal bar and its height for the vertical one.
+    Reads the same on either axis and in any pane: ``viewport_px`` is the
+    tree's width for the horizontal bar and its height for the vertical one,
+    and a transcript box's height for the bar beside it. One rule decides
+    whether a bar is worth showing; the panes differ only in the geometry
+    call that acts on the answer.
     """
     return hidden_scroll_px(first, last, viewport_px) > QUEUE_OVERFLOW_SLACK_PX
 
@@ -257,6 +260,33 @@ def sync_queue_scrollbar(bar, first: float, last: float, viewport_px: int,
     else:
         bar.grid_remove()
     return shown
+
+
+def sync_transcript_scrollbar(bar, text, first, last) -> bool:
+    """Track *bar* to the view *text* reports and show it only while the
+    transcript runs past the bottom of the box. Returns whether it is shown.
+
+    The bar is packed **before** the box, so it takes its width out of the
+    cavity first and the box is offered what is left. Packed the other way
+    round, a box that asks for more width than its pane has leaves nothing
+    for the bar, and no amount of text can bring it on screen.
+
+    The queue's bars are gridded and these are packed, so the two share the
+    decision — :func:`queue_overflows` — and nothing else. Calling the
+    queue's own helper on a packed bar raises, and unhooks the bar from its
+    geometry manager on the way out, which loses it for the rest of the run.
+    """
+    bar.set(first, last)
+    # A box Tk has not laid out yet answers 1, and a bar decided on that
+    # would be put on screen before the pane it belongs to is.
+    height = text.winfo_height()
+    wanted = height > 1 and queue_overflows(first, last, height)
+    shown = bool(bar.winfo_manager())
+    if wanted and not shown:
+        bar.pack(side="right", fill="y", before=text)
+    elif shown and not wanted:
+        bar.pack_forget()
+    return wanted
 
 
 class TranscriberApp(tk.Tk):
@@ -1364,6 +1394,17 @@ class TranscriberApp(tk.Tk):
         self._rec_level_bar = tk.Frame(self._rec_level_frame, background=C.BTN_DESTRUCTIVE_FG, width=0)
         self._rec_level_bar.place(x=0, y=0, relheight=1.0, width=0)
 
+        # Recording toolbar (copy, clear, save). It is packed against the
+        # bottom, and packed before the transcript, so the row that keeps
+        # the user's words has its height reserved before the box is
+        # offered what is left. The box asks for more height than this
+        # panel ever has, and a row packed after it is handed nothing.
+        rec_toolbar = tk.Frame(rec_inner, background=C.BG_PRIMARY)
+        rec_toolbar.pack(side="bottom", fill="x", pady=(6, 0))
+        self._make_button(rec_toolbar, text="Copy", command=self._copy_rec_text).pack(side="left", padx=(0, 6))
+        self._make_button(rec_toolbar, text="Clear", command=self._clear_rec_text).pack(side="left", padx=(0, 6))
+        self._make_button(rec_toolbar, text="Save to file", command=self._save_rec_text).pack(side="left")
+
         # Recording text area (same pattern as preview_text)
         rec_text_frame = tk.Frame(rec_inner, background=C.BG_PRIMARY)
         rec_text_frame.pack(fill="both", expand=True)
@@ -1380,17 +1421,14 @@ class TranscriberApp(tk.Tk):
         )
         self._rec_text.tag_configure("rtl", justify="right")
         self._rec_text.tag_configure("ltr", justify="left")
-        rec_vsb = ttk.Scrollbar(rec_text_frame, orient="vertical", command=self._rec_text.yview)
-        self._rec_text.configure(yscrollcommand=rec_vsb.set)
+        self._rec_vsb = ttk.Scrollbar(rec_text_frame, orient="vertical",
+                                      command=self._rec_text.yview)
         self._rec_text.pack(side="left", fill="both", expand=True)
-        rec_vsb.pack(side="right", fill="y")
-
-        # Recording toolbar (copy, clear, save)
-        rec_toolbar = tk.Frame(rec_inner, background=C.BG_PRIMARY)
-        rec_toolbar.pack(fill="x", pady=(6, 0))
-        self._make_button(rec_toolbar, text="Copy", command=self._copy_rec_text).pack(side="left", padx=(0, 6))
-        self._make_button(rec_toolbar, text="Clear", command=self._clear_rec_text).pack(side="left", padx=(0, 6))
-        self._make_button(rec_toolbar, text="Save to file", command=self._save_rec_text).pack(side="left")
+        # The bar is left unpacked: sync_transcript_scrollbar puts it on
+        # screen, and only while the transcript runs past the box.
+        self._rec_text.configure(
+            yscrollcommand=lambda first, last: sync_transcript_scrollbar(
+                self._rec_vsb, self._rec_text, first, last))
 
         # --- Run details (hidden initially, replace idle panel on first run) ---
         self._run_details_frame = ttk.Frame(details_frame)
@@ -1595,10 +1633,14 @@ class TranscriberApp(tk.Tk):
         # the Details text does. Selection and Copy still work on a
         # disabled Text; the caret and the keystrokes go.
         self.preview_text.configure(state="disabled", takefocus=0)
-        preview_vsb = ttk.Scrollbar(preview_container, orient="vertical", command=self.preview_text.yview)
-        self.preview_text.configure(yscrollcommand=preview_vsb.set)
+        self._preview_vsb = ttk.Scrollbar(preview_container, orient="vertical",
+                                          command=self.preview_text.yview)
         self.preview_text.pack(side="left", fill="both", expand=True)
-        preview_vsb.pack(side="right", fill="y")
+        # Shown by the same rule the live transcript uses, and left unpacked
+        # until the text runs past the box.
+        self.preview_text.configure(
+            yscrollcommand=lambda first, last: sync_transcript_scrollbar(
+                self._preview_vsb, self.preview_text, first, last))
 
         # The queue is empty at launch, and the list has to say so before
         # anything has been added for it to react to.
@@ -7626,9 +7668,17 @@ class TranscriberApp(tk.Tk):
             return
         from tkinter import filedialog
         path = filedialog.asksaveasfilename(
+            parent=self,
             defaultextension=".txt",
             filetypes=[("Text files", "*.txt"), ("All files", "*.*")],
             title="Save recording text",
+            # A name and a folder to start from, so the dialog opens ready
+            # to accept. The date carries no time: a colon cannot appear in
+            # a Windows file name, and the dialog drops a name that has one.
+            initialfile=f"transcript-{time.strftime('%Y-%m-%d')}.txt",
+            # Read from the chip that owns the output folder, never written
+            # back to it — a run reads that value, and it keeps one owner.
+            initialdir=self.output_dir_var.get().strip() or str(Path.home()),
         )
         if path:
             try:
@@ -8148,9 +8198,15 @@ class TranscriberApp(tk.Tk):
             if text and self._experimental_recording_var.get():
                 lang = payload.get("language", "")
                 tag = "rtl" if lang == "he" else "ltr"
+                # Follow the text only for a reader already at the bottom —
+                # the same rule the batch preview keeps. A line arriving
+                # while someone is scrolled up to re-read would drag them
+                # away from what they are reading.
+                at_bottom = self._rec_text.yview()[1] >= 0.98
                 self._rec_text.insert(
                     "end", self._bidi_display(text, tag == "rtl") + "\n", tag)
-                self._rec_text.see("end")
+                if at_bottom:
+                    self._rec_text.see("end")
         elif kind == "rec_status":
             code = payload["code"]
             msg = presenter.rec_status_line(code, spec=payload.get("spec"),
