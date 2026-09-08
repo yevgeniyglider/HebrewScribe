@@ -849,6 +849,54 @@ def load_faster_whisper(host: ProgressHost, opts: RunOptions):
     return model, device
 
 
+# The files a CTranslate2 Whisper model is made of. Every fetch and every
+# cache lookup names this list, so the copy on disk holds what the next
+# lookup goes looking for — asked for a wider set, a download leaves files
+# behind that the probe then has to ignore.
+CT2_ALLOW_PATTERNS = [
+    "config.json", "preprocessor_config.json",
+    "model.bin", "tokenizer.json", "vocabulary.*",
+]
+
+
+def probe_model_cache(repo_id: str) -> tuple[Optional[str], Optional[str]]:
+    """Find *repo_id* in the local hub cache without reaching the network.
+
+    Three answers, and they are not interchangeable:
+
+    * ``(path, detail)`` — a complete model, ready to load where it lies.
+    * ``(None, detail)`` — the folder is there but the weights are not
+      finished, so a fetch has to resume. The short ``model.bin`` is
+      discarded on the way out: huggingface_hub returns early for a file
+      that merely exists, comparing presence and not length, so a retry
+      over the top of it would transfer nothing and still report success.
+    * ``(None, None)`` — nothing cached. A first install, which has no
+      incomplete download to report.
+
+    Every model load asks the cache through here, so the offline lookup and
+    the pattern list cannot come to differ between one caller and the next.
+    A load that skips it goes online for a model that is already on disk.
+    """
+    import huggingface_hub
+
+    try:
+        local = huggingface_hub.snapshot_download(
+            repo_id, local_files_only=True,
+            allow_patterns=CT2_ALLOW_PATTERNS,
+        )
+        ok, detail = _model_bin_status(Path(local))
+        if ok:
+            return local, detail
+        _discard_short_model_bin(Path(local))
+    except Exception:
+        # Anything the lookup itself cannot answer is answered as "no cache".
+        # The caller then fetches, which is the outcome that works whatever
+        # went wrong; a lookup that raised must never be the reason a model
+        # fails to load.
+        return None, None
+    return None, detail
+
+
 def _download_with_progress(host: ProgressHost, repo_id: str) -> str:
     """Download a HuggingFace model with progress events posted to the GUI.
 
@@ -859,33 +907,14 @@ def _download_with_progress(host: ProgressHost, repo_id: str) -> str:
     A folder created before ``model.bin`` finished is not treated as a cache
     hit: the download is retried rather than raising, so a half-finished
     fetch completes itself instead of failing the batch.
-
-    A ``model.bin`` that exists but is too short is deleted first.
-    huggingface_hub returns early for any file that merely exists (it compares
-    presence, not length), so without the delete the retry would transfer zero
-    bytes and still report success.
     """
     import huggingface_hub
 
-    _allow = [
-        "config.json", "preprocessor_config.json",
-        "model.bin", "tokenizer.json", "vocabulary.*",
-    ]
-
-    # Check if already cached (fast path — no download events emitted)
-    try:
-        local = huggingface_hub.snapshot_download(
-            repo_id, local_files_only=True,
-            allow_patterns=_allow,
-        )
-        ok, detail = _model_bin_status(Path(local))
-        if ok:
-            host.post_event("log", message=f"Model already cached: {repo_id}")
-            return local
-        # Remove a short model.bin before retrying: huggingface_hub skips any
-        # file that already exists, so leaving it in place would make the
-        # retry a no-op that still reports "Download complete".
-        _discard_short_model_bin(Path(local))
+    local, detail = probe_model_cache(repo_id)
+    if local is not None:
+        host.post_event("log", message=f"Model already cached: {repo_id}")
+        return local
+    if detail is not None:
         host.post_event(
             "log",
             message=(
@@ -893,15 +922,13 @@ def _download_with_progress(host: ProgressHost, repo_id: str) -> str:
                 f"Resuming download…"
             ),
         )
-    except Exception:
-        pass  # Not cached — proceed with download
 
     host.post_event("download_start", repo_id=repo_id)
     host.post_event("log", message=f"Downloading model: {repo_id}")
 
     local = huggingface_hub.snapshot_download(
         repo_id,
-        allow_patterns=_allow,
+        allow_patterns=CT2_ALLOW_PATTERNS,
         tqdm_class=make_progress_tqdm(
             lambda downloaded, total, desc: host.post_event(
                 "download_progress", downloaded=downloaded, total=total,

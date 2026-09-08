@@ -588,3 +588,193 @@ def test_the_stop_sentinel_is_not_a_microphone_coming_back():
 
     assert rec._mic_stalled is True
     assert rec._mic_last_chunk is None
+
+
+# ---------------------------------------------------------------------------
+# A cached model is used where it lies
+# ---------------------------------------------------------------------------
+
+def _cached_ct2_dir(root):
+    """A directory that satisfies the engine's rule for a usable model."""
+    from hebrewscribe.core.models import MIN_MODEL_BIN_BYTES
+    from hebrewscribe.core.worker import _CT2_REQUIRED_FILES
+
+    root.mkdir(parents=True, exist_ok=True)
+    for name in _CT2_REQUIRED_FILES:
+        (root / name).write_text("{}", encoding="utf-8")
+    (root / "model.bin").write_bytes(b"x" * (MIN_MODEL_BIN_BYTES + 1))
+    return root
+
+
+def _fake_hub(recorder_calls, probe_result, download_result):
+    """A huggingface_hub whose snapshot_download records how it was asked."""
+    import types
+
+    def snapshot_download(repo_id=None, **kwargs):
+        recorder_calls.append({"repo_id": repo_id, **kwargs})
+        if kwargs.get("local_files_only"):
+            if probe_result is None:
+                raise OSError("not cached")
+            return str(probe_result)
+        return str(download_result)
+
+    module = types.ModuleType("huggingface_hub")
+    module.snapshot_download = snapshot_download
+    return module
+
+
+def _fake_faster_whisper(loaded):
+    import types
+
+    class WhisperModel:
+        def __init__(self, path, **kwargs):
+            loaded.append(path)
+
+    module = types.ModuleType("faster_whisper")
+    module.WhisperModel = WhisperModel
+    return module
+
+
+def test_a_cached_model_loads_without_reaching_the_hub(tmp_path):
+    """A model already on disk is loaded from where it lies. The one call
+    made is the offline probe, and nothing claims to be downloading — the
+    status the user reads through it is the model-loading line already
+    posted before the load begins."""
+    from unittest.mock import patch
+
+    cached = _cached_ct2_dir(tmp_path / "snapshot")
+    calls, loaded = [], []
+
+    sink = _EventSink()
+    rec = _make_recorder(sink)
+    rec._model_spec = "acme/some-model"
+
+    with patch.dict("sys.modules", {
+            "huggingface_hub": _fake_hub(calls, cached, tmp_path / "fetched"),
+            "faster_whisper": _fake_faster_whisper(loaded)}):
+        rec._load_transcription_model()
+
+    downloading = [p for k, p in sink.events
+                   if k == "rec_status" and p.get("code") == "downloading"]
+    assert downloading == [], downloading
+    assert len(calls) == 1, calls
+    assert calls[0].get("local_files_only") is True, calls[0]
+    assert loaded == [str(cached)], loaded
+
+
+def test_a_model_not_yet_cached_is_still_downloaded(tmp_path):
+    """The probe is a fast path, not a refusal: with nothing cached the
+    download runs, says so, and asks only for the files a model needs."""
+    from unittest.mock import patch
+
+    fetched = _cached_ct2_dir(tmp_path / "fetched")
+    calls, loaded = [], []
+
+    sink = _EventSink()
+    rec = _make_recorder(sink)
+    rec._model_spec = "acme/some-model"
+
+    with patch.dict("sys.modules", {
+            "huggingface_hub": _fake_hub(calls, None, fetched),
+            "faster_whisper": _fake_faster_whisper(loaded)}):
+        rec._load_transcription_model()
+
+    specs = [p.get("spec") for k, p in sink.events
+             if k == "rec_status" and p.get("code") == "downloading"]
+    assert "acme/some-model" in specs, sink.events
+    assert len(calls) == 2, calls
+    assert calls[1].get("tqdm_class") is not None, calls[1]
+    assert calls[1].get("allow_patterns"), calls[1]
+    assert loaded == [str(fetched)], loaded
+
+
+def test_both_model_loads_ask_the_cache_the_same_question(tmp_path):
+    """The batch path and the live one probe with one set of arguments. Two
+    copies of this question drift, and the copy that drifts goes online.
+
+    The offline calls are picked out by their own flag rather than by
+    position, so a path that stops probing fails here for having no probe
+    rather than for having a different first call.
+    """
+    from unittest.mock import MagicMock, patch
+
+    from hebrewscribe.core.worker import _download_with_progress
+
+    cached = _cached_ct2_dir(tmp_path / "snapshot")
+
+    def record(calls):
+        return _fake_hub(calls, cached, cached)
+
+    def probes_in(calls):
+        return [c for c in calls if c.get("local_files_only")]
+
+    batch_calls = []
+    with patch.dict("sys.modules", {"huggingface_hub": record(batch_calls)}):
+        _download_with_progress(MagicMock(), "acme/some-model")
+
+    live_calls, loaded = [], []
+    sink = _EventSink()
+    rec = _make_recorder(sink)
+    rec._model_spec = "acme/some-model"
+    with patch.dict("sys.modules", {
+            "huggingface_hub": record(live_calls),
+            "faster_whisper": _fake_faster_whisper(loaded)}):
+        rec._load_transcription_model()
+
+    batch, live = probes_in(batch_calls), probes_in(live_calls)
+    assert len(batch) == 1, batch_calls
+    assert len(live) == 1, live_calls
+    assert batch == live, (batch, live)
+
+
+def test_nothing_cached_is_not_reported_as_an_unfinished_download(tmp_path):
+    """A first install has no half-finished fetch to resume, and must not be
+    told it has one. The cache lookup answers three ways, and the two that
+    return no path mean different things: one resumes, one starts."""
+    from unittest.mock import MagicMock, patch
+
+    from hebrewscribe.core.worker import _download_with_progress
+
+    fetched = _cached_ct2_dir(tmp_path / "fetched")
+    calls = []
+    host = MagicMock()
+
+    with patch.dict("sys.modules", {
+            "huggingface_hub": _fake_hub(calls, None, fetched)}):
+        result = _download_with_progress(host, "acme/some-model")
+
+    messages = [c.kwargs.get("message", "")
+                for c in host.post_event.call_args_list
+                if c.args and c.args[0] == "log"]
+    assert result == str(fetched), result
+    assert not any("incomplete" in m.lower() for m in messages), messages
+    assert not any("already cached" in m.lower() for m in messages), messages
+    assert any("downloading" in m.lower() for m in messages), messages
+
+
+def test_a_cache_lookup_that_cannot_answer_falls_through_to_the_fetch(tmp_path):
+    """The lookup is an optimisation, never a gate. Whatever it fails on —
+    an unreadable folder, a path that went away under it — the model is
+    fetched and the load goes on."""
+    from unittest.mock import MagicMock, patch
+
+    from hebrewscribe.core import worker
+
+    fetched = _cached_ct2_dir(tmp_path / "fetched")
+    calls = []
+    host = MagicMock()
+
+    def boom(_dir):
+        raise RuntimeError("cannot read the cache")
+
+    with patch.dict("sys.modules", {
+            "huggingface_hub": _fake_hub(calls, fetched, fetched)}), \
+            patch.object(worker, "_model_bin_status", boom):
+        result = worker._download_with_progress(host, "acme/some-model")
+
+    assert result == str(fetched), result
+    messages = [c.kwargs.get("message", "")
+                for c in host.post_event.call_args_list
+                if c.args and c.args[0] == "log"]
+    assert any("downloading" in m.lower() for m in messages), messages
+    assert not any("incomplete" in m.lower() for m in messages), messages

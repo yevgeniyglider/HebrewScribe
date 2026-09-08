@@ -608,24 +608,36 @@ class LiveRecorder:
         if is_hub_repo_id(_spec):
             from huggingface_hub import snapshot_download
 
-            from hebrewscribe.core.worker import make_progress_tqdm
+            from hebrewscribe.core.worker import (
+                CT2_ALLOW_PATTERNS, make_progress_tqdm, probe_model_cache)
 
-            self._event(kind="rec_status", code="downloading", spec=_spec)
+            # A model already on disk is loaded from where it lies. Asking
+            # the hub about one costs a round-trip that a session with no
+            # network waits out in full, and the status line it needs in
+            # order to ask says the model is downloading when it is not.
+            cached, _detail = probe_model_cache(_spec)
+            if cached is not None:
+                model_path = cached
+            else:
+                self._event(kind="rec_status", code="downloading", spec=_spec)
 
-            def _report(downloaded, total, _desc):
-                # Percent rather than bytes: this is a one-line status label,
-                # not the batch panel's progress bar. The figure comes from
-                # the shared helper, so every download in the app rounds the
-                # same way and refuses the same unknowable totals.
-                pct = download_percent(downloaded, total)
-                if pct is not None:
-                    self._event(kind="rec_status", code="downloading",
-                                percent=pct)
+                def _report(downloaded, total, _desc):
+                    # Percent rather than bytes: this is a one-line status
+                    # label, not the batch panel's progress bar. The figure
+                    # comes from the shared helper, so every download in the
+                    # app rounds the same way and refuses the same
+                    # unknowable totals.
+                    pct = download_percent(downloaded, total)
+                    if pct is not None:
+                        self._event(kind="rec_status", code="downloading",
+                                    percent=pct)
 
-            # tqdm_class is required, not cosmetic: huggingface_hub's own bar
-            # writes to sys.stderr, which the packaged app does not have.
-            model_path = snapshot_download(
-                repo_id=_spec, tqdm_class=make_progress_tqdm(_report))
+                # tqdm_class is required, not cosmetic: huggingface_hub's own
+                # bar writes to sys.stderr, which the packaged app does not
+                # have.
+                model_path = snapshot_download(
+                    repo_id=_spec, allow_patterns=CT2_ALLOW_PATTERNS,
+                    tqdm_class=make_progress_tqdm(_report))
 
         logger.info("Recording: loading model %s (device=%s, compute=%s)",
                      self._model_spec, device, compute_type)

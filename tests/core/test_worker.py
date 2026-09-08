@@ -2554,3 +2554,23 @@ class TestTheEngineIsHandedSamples(unittest.TestCase):
                        return_value=1.0):
                 _transcribe(MockApp(), model, p, self._opts(tmpdir))
             self.assertEqual(model.audio, str(p))
+
+
+class TestOneOwnerForTheOfflineCacheLookup(unittest.TestCase):
+    """Asking the hub whether a model is cached must happen in one place.
+
+    A second copy of the lookup is how a caller ends up going online for a
+    model that is already on disk: the copy is written without the offline
+    flag, or keeps it and drifts on the pattern list. The rule is checked
+    over the source because a behavioural test passes just as happily with
+    two lookups that currently agree.
+    """
+
+    def test_local_files_only_appears_in_one_module(self):
+        package = Path(__file__).parent.parent.parent / "hebrewscribe"
+        owners = sorted(
+            path.relative_to(package).as_posix()
+            for path in package.rglob("*.py")
+            if "local_files_only" in path.read_text(encoding="utf-8")
+        )
+        self.assertEqual(owners, ["core/worker.py"], owners)
