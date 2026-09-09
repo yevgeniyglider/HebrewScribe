@@ -3,6 +3,26 @@
 Each release's notes name its controls as that release named them; a
 control renamed later keeps its earlier name in the earlier entries.
 
+## 2.4.1 — 2026-09-09
+
+A small release of fixes: starting up on Windows, and live recording.
+
+### Fixed
+
+- HebrewScribe starts with the Visual C++ runtime it ships with, whichever
+  version the computer already has.
+- Live recording keeps "Copy", "Clear" and "Save to file" on screen at
+  every window size, and shows a scrollbar while part of the text is out
+  of view.
+- A line of dictated text arriving while you read earlier text leaves the
+  view where it is; the text follows along only when you are at the end.
+- "Save to file" opens on the HebrewScribe window, suggests a name with
+  today's date, and starts in the folder the transcripts go to.
+- Live recording uses a model already on this computer without going
+  online.
+- A model download for live recording fetches only the files the model
+  needs, and one that stopped part-way is completed on the next start.
+
 ## 2.4.0 — 2026-09-04
 
 A rebuilt main window, transcription from the terminal, and a big round
