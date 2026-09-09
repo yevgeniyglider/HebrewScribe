@@ -22,6 +22,7 @@ the exe (installer/HebrewScribeSetup.iss), mirroring the ffmpeg pattern.
 
 import importlib.util
 import os as _os
+import shutil as _shutil
 
 from PyInstaller.utils.hooks import (collect_all, collect_data_files,
                                      collect_submodules, copy_metadata)
@@ -185,3 +186,27 @@ coll = COLLECT(
     upx_exclude=_UPX_EXCLUDE,
     name="HebrewScribe",
 )
+
+# ---------------------------------------------------------------------------
+# The Visual C++ runtime, beside the executable as well
+# ---------------------------------------------------------------------------
+# A module's dependencies are resolved by name, and the first DLL of a given
+# name to enter the process is the one every later module binds to. torch's
+# c10.dll needs a runtime at least as new as the one it was built with. A
+# packaged (MSIX) process resolves a plain name from the package, then the
+# executable's folder, then System32; the contents directory is reached only
+# by a load that names it or passes the search flags. The executable's folder
+# comes before System32 in the standard and the flag-based orders, packaged or
+# not, so the runtime PyInstaller collected is copied there too. The copies
+# under the contents directory stay: the interpreter library's own
+# dependencies resolve from that directory and never from the executable's
+# folder.
+_VC_RUNTIME_PREFIXES = ("msvcp", "vcruntime", "vcomp", "vcamp", "concrt", "vccorlib")
+
+if coll.contents_directory:
+    _contents_dir = _os.path.join(coll.name, coll.contents_directory)
+    for _dll in sorted(_os.listdir(_contents_dir)):
+        if (_dll.lower().startswith(_VC_RUNTIME_PREFIXES)
+                and _dll.lower().endswith(".dll")):
+            _shutil.copy2(_os.path.join(_contents_dir, _dll),
+                          _os.path.join(coll.name, _dll))
